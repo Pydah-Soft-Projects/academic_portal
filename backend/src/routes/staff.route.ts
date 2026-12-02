@@ -239,7 +239,10 @@ staffRouter.post(
   requirePermission("faculty.view", "students.view", "workload.view", "dashboard.view"),
   async (req: AuthedRequest, res, next) => {
     try {
-      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      let id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      if (id === "me" || !id) {
+        id = req.authUser?.hrmsEmployeeId || req.authUser?.username || String(req.authUser?.id);
+      }
       const roleId = await createStaffSemesterRole(id, req.body, req.authUser?.id);
       res.status(201).json({ success: true, roleId, message: "Semester role assigned successfully" });
     } catch (error) {
@@ -269,7 +272,10 @@ staffRouter.post(
   requirePermission("faculty.view", "students.view", "workload.view", "dashboard.view"),
   async (req: AuthedRequest, res, next) => {
     try {
-      const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      let id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      if (id === "me" || !id) {
+        id = req.authUser?.hrmsEmployeeId || req.authUser?.username || String(req.authUser?.id);
+      }
       const docId = await uploadStaffDocument(id, req.body, req.authUser?.id);
       res.status(201).json({ success: true, docId, message: "Document uploaded successfully" });
     } catch (error) {

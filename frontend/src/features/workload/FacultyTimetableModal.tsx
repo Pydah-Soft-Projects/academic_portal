@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { X, ExternalLink, Calendar, AlertCircle } from "lucide-react";
+import { X, ExternalLink, Calendar, AlertCircle, UserCheck } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { FacultyAvatar } from "@/components/ui/FacultyAvatar";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { Button } from "@/components/ui/Button";
+import { StaffProfileModal } from "@/features/staff/StaffProfileModal";
 import {
   WorkloadTimetableGrid,
   type FacultyTimetable,
@@ -50,6 +51,7 @@ export function FacultyTimetableModal({ faculty, open, onClose }: Props) {
   const [detail, setDetail] = useState<FacultyDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dossierOpen, setDossierOpen] = useState(false);
 
   useEffect(() => {
     if (!open || !faculty) {
@@ -158,6 +160,16 @@ export function FacultyTimetableModal({ faculty, open, onClose }: Props) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDossierOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-navy-900 transition-colors shadow-2xs cursor-pointer"
+              title="View Faculty Dossier"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
+              <span className="hidden sm:inline">Dossier</span>
+            </button>
+
             <Link
               href={`/staff-workload/${faculty.id}`}
               target="_blank"
@@ -216,6 +228,14 @@ export function FacultyTimetableModal({ faculty, open, onClose }: Props) {
           </Button>
         </div>
       </div>
+
+      {dossierOpen && faculty && (
+        <StaffProfileModal
+          identifier={faculty.hrmsEmployeeId || faculty.code || String(faculty.id)}
+          isOpen={dossierOpen}
+          onClose={() => setDossierOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -190,17 +190,57 @@ export function TimingEditorDrawer({
 
   const activeSlots = slotsByDay.get(activeDay) ?? [];
 
+  const renumberDaySlotsIgnoringBreaks = (allSlots: SlotDraft[], targetDay?: DayCode): SlotDraft[] => {
+    const daysToUpdate = targetDay ? [targetDay] : DAYS.map((d) => d.code);
+    const updatedByKey = new Map<string, SlotDraft>();
+
+    for (const day of daysToUpdate) {
+      const daySlots = allSlots
+        .filter((s) => s.dayOfWeek === day)
+        .sort((a, b) => a.slotOrder - b.slotOrder || a.startTime.localeCompare(b.startTime));
+      let classIndex = 0;
+      daySlots.forEach((slot, idx) => {
+        let nextLabel = slot.label.trim();
+        if (slot.slotType === "BREAK") {
+          nextLabel = "Break";
+        } else if (slot.slotType === "LUNCH") {
+          nextLabel = "Lunch Break";
+        } else if (slot.slotType === "CLASS") {
+          classIndex += 1;
+          if (!nextLabel || /^P\d+$/i.test(nextLabel) || nextLabel === "Break" || nextLabel === "Lunch Break") {
+            nextLabel = `P${classIndex}`;
+          }
+        }
+        updatedByKey.set(slot.key, { ...slot, slotOrder: idx + 1, label: nextLabel });
+      });
+    }
+
+    return allSlots.map((s) => updatedByKey.get(s.key) ?? s);
+  };
+
   const updateSlot = (key: string, patch: Partial<SlotDraft>) => {
-    setSlots((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+    setSlots((prev) => {
+      const target = prev.find((s) => s.key === key);
+      const next = prev.map((s) => (s.key === key ? { ...s, ...patch } : s));
+      if (patch.slotType && target) {
+        return renumberDaySlotsIgnoringBreaks(next, target.dayOfWeek);
+      }
+      return next;
+    });
   };
 
   const removeSlot = (key: string) => {
-    setSlots((prev) => prev.filter((s) => s.key !== key));
+    setSlots((prev) => {
+      const target = prev.find((s) => s.key === key);
+      const filtered = prev.filter((s) => s.key !== key);
+      return target ? renumberDaySlotsIgnoringBreaks(filtered, target.dayOfWeek) : filtered;
+    });
   };
 
   const addSlot = () => {
     const nextOrder =
       activeSlots.length === 0 ? 1 : Math.max(...activeSlots.map((s) => s.slotOrder)) + 1;
+    const nextClassNumber = activeSlots.filter((s) => s.slotType === "CLASS").length + 1;
     setSlots((prev) => [
       ...prev,
       {
@@ -208,7 +248,7 @@ export function TimingEditorDrawer({
         id: null,
         dayOfWeek: activeDay,
         slotOrder: nextOrder,
-        label: `P${nextOrder}`,
+        label: `P${nextClassNumber}`,
         startTime: "09:00",
         endTime: "09:50",
         slotType: "CLASS",
@@ -254,15 +294,7 @@ export function TimingEditorDrawer({
     setError(null);
     setDetails([]);
     try {
-      const normalized: SlotDraft[] = [];
-      for (const day of DAYS) {
-        const daySlots = [...(slotsByDay.get(day.code) ?? [])].sort(
-          (a, b) => a.slotOrder - b.slotOrder || a.startTime.localeCompare(b.startTime),
-        );
-        daySlots.forEach((slot, index) => {
-          normalized.push({ ...slot, slotOrder: index + 1 });
-        });
-      }
+      const normalized = renumberDaySlotsIgnoringBreaks(slots);
 
       const response = await apiFetch(`/timings/for-context`, {
         method: "PUT",

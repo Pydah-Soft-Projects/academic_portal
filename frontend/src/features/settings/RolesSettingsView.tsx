@@ -17,7 +17,7 @@ export function RolesSettingsView() {
         description="Define Academic Portal roles and their permission matrix. User assignments are managed from User Management."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Link href="/user-management">
+            <Link href="/settings/user-management">
               <Button size="sm" variant="secondary">
                 User Management
               </Button>

@@ -3,10 +3,10 @@
 import { useMemo } from "react";
 import { Bell, Menu, Calendar, ChevronDown } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { breadcrumbsForPath } from "@/lib/navigation";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { isTeachingStaffOnly, isPrincipalOrVpUser, isHodUser } from "@/lib/teaching-scope";
+import { isTeachingStaffOnly, isPrincipalOrVpUser, isSuperAdminUser, isHodUser } from "@/lib/teaching-scope";
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { useLoading } from "@/context/LoadingContext";
 import { FacultyAvatar } from "@/components/ui/FacultyAvatar";
@@ -17,6 +17,7 @@ type Props = {
 };
 
 export function TopHeader({ onMenuClick }: Props) {
+  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, authorization } = useAuth();
@@ -29,6 +30,7 @@ export function TopHeader({ onMenuClick }: Props) {
   const isDashboard = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   const showDateAndScopeControls = isDashboard || teachingStaffOnly;
   const isPrincipal = isPrincipalOrVpUser(authorization);
+  const isSuperAdmin = isSuperAdminUser(authorization);
   const accessibleColleges = useMemo(() => {
     const allColleges = masters?.colleges ?? [];
     if (!authorization?.scope) return allColleges;
@@ -37,17 +39,11 @@ export function TopHeader({ onMenuClick }: Props) {
     if (!cIds || cIds.length === 0) return allColleges;
     return allColleges.filter((c) => cIds.includes(c.id));
   }, [masters?.colleges, authorization?.scope]);
-  const hasMultipleColleges = isPrincipal && accessibleColleges.length >= 2;
+  const hasMultipleColleges = (isPrincipal || isSuperAdmin) && accessibleColleges.length >= 2;
   const isHod = isHodUser(authorization);
   const accessibleBranches = useMemo(() => {
     return masters?.branches ?? [];
   }, [masters?.branches]);
-
-  const currentAY =
-    filters.academicYear ||
-    masters?.defaults?.academicYear ||
-    masters?.academicYears?.find((y) => y.isActive)?.label ||
-    "AY 2024-25";
 
   return (
     <header className="sticky top-0 z-20 shrink-0 border-b border-navbar-border bg-navbar/95 backdrop-blur-md shadow-2xs">
@@ -158,68 +154,19 @@ export function TopHeader({ onMenuClick }: Props) {
               </div>
             )}
 
-            {/* Interactive Date Range Picker */}
+            {/* Single Date Picker */}
             <div className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg border border-border-strong bg-background text-[10.5px] sm:text-xs font-semibold text-text-main shadow-2xs hover:bg-primary-light/60 transition-colors h-7 sm:h-8">
               <Calendar className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-text-sub shrink-0" />
               <input
                 type="date"
-                value={filters.startDate || filters.date}
+                value={filters.date || filters.startDate || ""}
                 onChange={(e) => {
-                  const newStart = e.target.value;
-                  const newEnd = (filters.endDate && filters.endDate < newStart) ? newStart : (filters.endDate || newStart);
-                  setFilters({ startDate: newStart, endDate: newEnd, date: newStart });
+                  const newDate = e.target.value;
+                  setFilters({ date: newDate, startDate: newDate, endDate: newDate });
                 }}
-                className="bg-transparent text-[10.5px] sm:text-xs font-semibold text-text-main outline-none cursor-pointer w-[92px] sm:w-[110px]"
-                title="Start Date"
+                className="bg-transparent text-[10.5px] sm:text-xs font-semibold text-text-main outline-none cursor-pointer w-[108px] sm:w-[118px]"
+                title="Select Date"
               />
-              <span className="text-text-muted font-normal select-none text-[10px] sm:text-[11px]">to</span>
-              <input
-                type="date"
-                value={filters.endDate || filters.startDate || filters.date}
-                min={filters.startDate || filters.date}
-                onChange={(e) => {
-                  const newEnd = e.target.value;
-                  const newStart = (filters.startDate && filters.startDate > newEnd) ? newEnd : (filters.startDate || newEnd);
-                  setFilters({ startDate: newStart, endDate: newEnd, date: newStart });
-                }}
-                className="bg-transparent text-[10.5px] sm:text-xs font-semibold text-text-main outline-none cursor-pointer w-[92px] sm:w-[110px]"
-                title="End Date"
-              />
-            </div>
-
-            {/* Academic Year Dropdown */}
-            <div className="relative">
-              <select
-                value={currentAY}
-                onChange={(e) => setFilters({ academicYear: e.target.value })}
-                className="appearance-none h-7 sm:h-8 rounded-lg border border-border-strong bg-background pl-2 pr-5 text-[10.5px] sm:text-xs font-semibold text-text-main outline-none hover:bg-primary-light/60 transition-colors cursor-pointer max-w-[100px] sm:max-w-none truncate"
-                title="Academic Year"
-              >
-                {(masters?.academicYears ?? []).length > 0 ? (
-                  masters?.academicYears.map((y) => (
-                    <option key={y.id} value={y.label}>
-                      {y.label}
-                    </option>
-                  ))
-                ) : (
-                  <option value={currentAY}>{currentAY}</option>
-                )}
-              </select>
-              <ChevronDown className="absolute right-1 top-2 h-3 w-3 text-text-muted pointer-events-none" />
-            </div>
-
-            {/* Semester Dropdown */}
-            <div className="relative">
-              <select
-                value={filters.semester === 2 ? 2 : 1}
-                onChange={(e) => setFilters({ semester: Number(e.target.value) })}
-                className="appearance-none h-7 sm:h-8 rounded-lg border border-border-strong bg-background pl-2 pr-5 text-[10.5px] sm:text-xs font-semibold text-text-main outline-none hover:bg-primary-light/60 transition-colors cursor-pointer"
-                title="Semester"
-              >
-                <option value={1}>Sem I</option>
-                <option value={2}>Sem II</option>
-              </select>
-              <ChevronDown className="absolute right-1 top-2 h-3 w-3 text-text-muted pointer-events-none" />
             </div>
           </div>
         )}
@@ -237,7 +184,7 @@ export function TopHeader({ onMenuClick }: Props) {
           )}
 
           <Link
-            href="/alerts"
+            href="/settings/alerts"
             aria-label="Alerts"
             className="relative rounded-lg border border-border p-2 text-text-sub hover:bg-primary-light/60 hover:text-primary active:scale-95 transition-transform"
             title="Alerts"
@@ -247,13 +194,21 @@ export function TopHeader({ onMenuClick }: Props) {
 
           {/* User Profile Mini Badge rendering HRMS Photo */}
           {user?.name && (
-            <FacultyAvatar
-              name={user.name}
-              photo={user.profilePhoto}
-              hrmsEmployeeId={user.hrmsEmployeeId}
-              size="sm"
-              className="cursor-default"
-            />
+            <button
+              type="button"
+              onClick={() => router.push("/staff/me")}
+              className="group flex items-center gap-2 rounded-full p-0.5 focus:outline-hidden focus:ring-2 focus:ring-primary/40 hover:opacity-90 transition cursor-pointer"
+              title={`View Profile & Faculty Dossier — ${user.name}`}
+              aria-label="View Profile & Faculty Dossier"
+            >
+              <FacultyAvatar
+                name={user.name}
+                photo={user.profilePhoto}
+                hrmsEmployeeId={user.hrmsEmployeeId}
+                size="sm"
+                className="ring-1 ring-border group-hover:ring-primary/50 transition cursor-pointer"
+              />
+            </button>
           )}
         </div>
       </div>

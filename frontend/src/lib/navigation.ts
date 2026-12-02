@@ -1,11 +1,9 @@
 import {
   AlertTriangle,
   Award,
-  Bell,
   BookOpen,
   CalendarCheck,
   CalendarDays,
-  CalendarRange,
   ClipboardCheck,
   FileBarChart2,
   Gauge,
@@ -17,14 +15,12 @@ import {
   Briefcase,
   LineChart,
   Layers3,
-  UserCog,
   Clock3,
   ArrowLeftRight,
   GitMerge,
   UserCheck,
   MessageSquare,
   FileSpreadsheet,
-  SlidersHorizontal,
 } from "lucide-react";
 
 export type NavItem = {
@@ -247,62 +243,36 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: "Operations",
-    icon: AlertTriangle,
-    items: [
-      {
-        label: "Pending & Exceptions",
-        href: "/pending-exceptions",
-        icon: AlertTriangle,
-        permissions: ["pending_exceptions.view"],
-      },
-      {
-        label: "Alerts",
-        href: "/alerts",
-        icon: Bell,
-        permissions: ["alerts.view"],
-      },
-    ],
-  },
-  {
     title: "System",
     icon: Settings,
     items: [
       {
-        label: "Attendance Calendar",
-        href: "/attendance-calendar",
-        icon: CalendarRange,
-        permissions: ["attendance_calendar.view"],
-      },
-      {
-        label: "Faculty & Departments",
-        href: "/faculty-departments",
-        icon: Users,
-        permissions: ["faculty.view"],
-      },
-      {
-        label: "Curriculum & Subjects",
-        href: "/curriculum-subjects",
-        icon: BookOpen,
-        permissions: ["catalog.view"],
-      },
-      {
-        label: "Attendance Percentages",
-        href: "/settings/attendance-thresholds",
-        icon: SlidersHorizontal,
-        permissions: ["settings.view", "attendance.view"],
-      },
-      {
-        label: "User Management",
-        href: "/user-management",
-        icon: UserCog,
-        permissions: ["user_management.view", "user_management.manage_users"],
-      },
-      {
         label: "Settings",
         href: "/settings",
         icon: Settings,
-        permissions: ["settings.view"],
+        permissions: [
+          "settings.view",
+          "settings.edit",
+          "user_management.manage_users",
+          "roles.view",
+          "roles.manage",
+          "faculty.view",
+          "request.workflow.manage",
+          "pending_exceptions.view",
+          "alerts.view",
+        ],
+      },
+    ],
+  },
+  {
+    title: "Account",
+    icon: UserCheck,
+    items: [
+      {
+        label: "My Profile",
+        href: "/staff/me",
+        icon: UserCheck,
+        permissions: ["dashboard.view", "my_timetable.view"],
       },
     ],
   },
@@ -321,13 +291,15 @@ export const TEACHING_STAFF_NAV_HREFS = new Set([
   "/timetable-requests",
   "/class-teacher-assignment",
   "/mentoring-risks",
-  "/user-management",
+  "/staff/me",
 ]);
 
 /** Sidebar routes hidden for global super admin (institute oversight only). */
 export const SUPER_ADMIN_HIDDEN_NAV_HREFS = new Set([
   "/my-timetable",
   "/attendance-posting",
+  "/my-subjects",
+  "/achievements",
 ]);
 
 /** Resolve the most specific nav item for a pathname (longest href wins). */
@@ -406,6 +378,9 @@ export function breadcrumbsForPath(
     const SETTINGS_LABELS: Record<string, string> = {
       "/settings/course-exclusions": "Timetable Course Exclusions",
       "/settings/roles": "Roles & Permissions",
+      "/settings/user-management": "User Management",
+      "/settings/faculty-departments": "Faculty & Departments",
+      "/settings/curriculum-subjects": "Curriculum & Subjects",
       "/settings/semester-dates": "Semester Dates",
       "/settings/faculty-display": "Faculty & Departments Display",
       "/settings/attendance-calendar": "Attendance Calendar",
@@ -414,6 +389,8 @@ export function breadcrumbsForPath(
       "/settings/complaint-types": "Mentoring Complaint Types",
       "/settings/feedback-forms": "Academic Feedback Forms",
       "/settings/attendance-thresholds": "Attendance Percentage Setup & Thresholds",
+      "/settings/pending-exceptions": "Pending & Exceptions",
+      "/settings/alerts": "Alerts",
     };
 
     const label = SETTINGS_LABELS[pathname] || pathname.split("/").pop()?.replace(/-/g, " ");

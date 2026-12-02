@@ -52,6 +52,10 @@ import {
   TrendingUp,
   ArrowRightLeft,
   Users,
+  Search,
+  ChevronDown,
+  ChevronUp,
+  Crown,
 } from "lucide-react";
 import { FacultyAvatar } from "@/components/ui/FacultyAvatar";
 import { Button } from "@/components/ui/Button";
@@ -82,6 +86,7 @@ type Props = {
   onClose: () => void;
   initialTab?: string;
   selectedDate?: string;
+  inline?: boolean;
 };
 
 const ACHIEVEMENT_CATEGORIES = [
@@ -233,6 +238,7 @@ export function StaffProfileModal({
   onClose,
   initialTab = "overview",
   selectedDate: initialDate,
+  inline = false,
 }: Props) {
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [data, setData] = useState<StaffDetailResponse | null>(null);
@@ -290,11 +296,17 @@ export function StaffProfileModal({
     docFileUrl: "",
   });
 
+  const [expandedStudentRoleIds, setExpandedStudentRoleIds] = useState<Record<string, boolean>>({});
+  const [studentSearchByRoleId, setStudentSearchByRoleId] = useState<Record<string, string>>({});
+
   const [roleForm, setRoleForm] = useState({
     academic_year: "2026-2027",
     semester: "1",
     role_name: "Class Teacher",
     department: "",
+    section: "",
+    student_count: "",
+    student_scope: "",
     college: "",
     assigned_by: "Principal",
     start_date: "",
@@ -508,9 +520,13 @@ export function StaffProfileModal({
     e.preventDefault();
     setSubmitting(true);
     try {
+      const payload = {
+        ...roleForm,
+        student_count: roleForm.student_count ? Number(roleForm.student_count) : null,
+      };
       const res = await apiFetch(`/staff/${encodeURIComponent(identifier)}/roles`, {
         method: "POST",
-        body: JSON.stringify(roleForm),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -522,6 +538,9 @@ export function StaffProfileModal({
         semester: "1",
         role_name: "Class Teacher",
         department: "",
+        section: "",
+        student_count: "",
+        student_scope: "",
         college: "",
         assigned_by: "Principal",
         start_date: "",
@@ -538,7 +557,7 @@ export function StaffProfileModal({
   };
 
   // Delete Role
-  const handleDeleteRole = async (roleId: number) => {
+  const handleDeleteRole = async (roleId: number | string) => {
     if (!confirm("Are you sure you want to remove this role assignment?")) return;
     try {
       const res = await apiFetch(`/staff/${encodeURIComponent(identifier)}/roles/${roleId}`, {
@@ -652,14 +671,25 @@ export function StaffProfileModal({
   const firstDayDowIndex = calendarDays.length > 0 ? new Date(calendarDays[0].date).getDay() : 0; // 0=Sun, 1=Mon, ...
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-3 md:p-4 animate-in fade-in duration-200">
-      {/* ─── MODAL CONTAINER: EXPANDED WIDTH (max-w-[1540px]) ─── */}
+    <div
+      className={cn(
+        inline
+          ? "w-full space-y-4"
+          : "fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-3 md:p-4 animate-in fade-in duration-200",
+      )}
+    >
+      {/* ─── MODAL CONTAINER / INLINE PAGE CONTENT ─── */}
       <div
-        className="w-[97vw] max-w-[1540px] max-h-[95vh] h-[95vh] flex flex-col bg-slate-50 rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+        className={cn(
+          "flex flex-col bg-slate-50 border border-slate-200 overflow-hidden",
+          inline
+            ? "w-full rounded-2xl shadow-xs"
+            : "w-[97vw] max-w-[1540px] max-h-[95vh] h-[95vh] rounded-2xl shadow-2xl",
+        )}
         onClick={(e) => e.stopPropagation()}
       >
         {loading && !data ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-12">
+          <div className={cn("flex-1 flex flex-col items-center justify-center p-12", inline && "min-h-[420px]")}>
             <InlineLoader />
             <p className="text-xs text-slate-500 mt-2 font-medium">Loading comprehensive faculty dossier...</p>
           </div>
@@ -673,7 +703,7 @@ export function StaffProfileModal({
                 Retry
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-                Close
+                {inline ? "Back" : "Close"}
               </Button>
             </div>
           </div>
@@ -798,14 +828,28 @@ export function StaffProfileModal({
                       <span>Assign Role</span>
                     </Button>
 
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition ml-1 cursor-pointer"
-                      aria-label="Close modal"
-                    >
-                      <X className="h-5 w-5" />
-                    </button>
+                    {inline ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={onClose}
+                        className="gap-1.5 text-xs rounded-lg px-2.5 py-1 shadow-2xs hover:bg-slate-100 cursor-pointer"
+                        aria-label="Back"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <span>Back</span>
+                      </Button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition ml-1 cursor-pointer"
+                        aria-label="Close modal"
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -904,9 +948,16 @@ export function StaffProfileModal({
             </div>
 
             {/* ─── Split Layout: Left Content Headers Sidebar & Right Content Pane ─── */}
-            <div className="flex-1 flex overflow-hidden min-h-0 bg-slate-100/60">
+            <div className={cn("flex-1 flex bg-slate-100/60", inline ? "flex-col lg:flex-row min-h-[700px]" : "overflow-hidden min-h-0")}>
               {/* ─── LEFT SIDEBAR: CONTENT HEADERS ─── */}
-              <aside className="w-64 sm:w-72 shrink-0 bg-white border-r border-slate-200/90 flex flex-col justify-between overflow-y-auto p-3">
+              <aside
+                className={cn(
+                  "shrink-0 bg-white border-slate-200/90 flex flex-col justify-between p-3",
+                  inline
+                    ? "w-full lg:w-64 xl:w-72 border-b lg:border-b-0 lg:border-r"
+                    : "w-64 sm:w-72 border-r overflow-y-auto",
+                )}
+              >
                 <div className="space-y-1">
                   <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Dossier Sections
@@ -972,7 +1023,7 @@ export function StaffProfileModal({
               </aside>
 
               {/* ─── RIGHT MAIN CONTENT AREA ─── */}
-              <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 bg-slate-50/60 space-y-4">
+              <main className={cn("flex-1 min-w-0 p-4 sm:p-6 bg-slate-50/60 space-y-4", inline ? "" : "overflow-y-auto")}>
 
               {/* ══════════════════════════════════════════════════════════════════════
                   TAB 1: ACADEMIC OVERVIEW
@@ -2139,13 +2190,18 @@ export function StaffProfileModal({
                   ══════════════════════════════════════════════════════════════════════ */}
               {activeTab === "roles" && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200">
+                  <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs">
                     <div>
-                      <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
-                        Semester Institutional Responsibilities
-                      </h3>
+                      <div className="flex items-center gap-2">
+                        <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
+                          Semester & Institutional Responsibilities
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-700 border border-brand-200">
+                          {semesterRoles.length} Active {semesterRoles.length === 1 ? "Role" : "Roles"}
+                        </span>
+                      </div>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Roles assigned across semesters: Class Teacher, Mentor, Coordinator, HOD.
+                        Institutional leadership, academic section in-charge, student mentoring, and departmental committee responsibilities.
                       </p>
                     </div>
                     <Button
@@ -2161,50 +2217,227 @@ export function StaffProfileModal({
                   </div>
 
                   {semesterRoles.length === 0 ? (
-                    <div className="p-10 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-400">
-                      No institutional semester roles assigned yet.
+                    <div className="p-10 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-400 space-y-1">
+                      <Briefcase className="h-8 w-8 mx-auto text-slate-300 mb-2" />
+                      <p className="font-semibold text-slate-600">No institutional semester roles assigned yet.</p>
+                      <p className="text-[11px] text-slate-400">Class teacher, HOD, principal, mentor, and committee roles will appear here once assigned.</p>
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      {semesterRoles.map((role) => (
-                        <div key={role.id} className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-2">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-slate-900 text-sm">{role.roleName}</span>
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 capitalize">
-                                {role.status}
-                              </span>
+                    <div className="space-y-3.5">
+                      {semesterRoles.map((role) => {
+                        const isExpanded = Boolean(expandedStudentRoleIds[String(role.id)]);
+                        const studentFilter = (studentSearchByRoleId[String(role.id)] || "").toLowerCase().trim();
+                        const filteredStudents = (role.students || []).filter((s) =>
+                          !studentFilter ||
+                          (s.studentName && s.studentName.toLowerCase().includes(studentFilter)) ||
+                          (s.pinNo && s.pinNo.toLowerCase().includes(studentFilter)) ||
+                          (s.admissionNumber && s.admissionNumber.toLowerCase().includes(studentFilter))
+                        );
+
+                        // Icon selection
+                        const RoleIcon =
+                          role.roleType === "class_teacher" ? UserCheck :
+                          role.roleType === "mentor" ? Users :
+                          role.roleType === "hod" ? Award :
+                          role.roleType === "principal" || role.roleType === "vice_principal" ? Crown :
+                          Briefcase;
+
+                        const iconBg =
+                          role.roleType === "class_teacher" ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
+                          role.roleType === "mentor" ? "bg-indigo-50 text-indigo-700 border-indigo-200" :
+                          role.roleType === "hod" ? "bg-purple-50 text-purple-700 border-purple-200" :
+                          role.roleType === "principal" || role.roleType === "vice_principal" ? "bg-amber-50 text-amber-700 border-amber-200" :
+                          "bg-blue-50 text-blue-700 border-blue-200";
+
+                        return (
+                          <div key={role.id} className="bg-white rounded-xl border border-slate-200 p-4.5 shadow-2xs space-y-3 transition-all hover:border-slate-300">
+                            {/* Card Header */}
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-start gap-3">
+                                <div className={cn("p-2 rounded-lg border shrink-0 mt-0.5", iconBg)}>
+                                  <RoleIcon className="h-5 w-5" />
+                                </div>
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <h4 className="font-bold text-slate-900 text-sm">{role.roleName}</h4>
+                                    {role.category && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                        {role.category}
+                                      </span>
+                                    )}
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 capitalize">
+                                      {role.status}
+                                    </span>
+                                    {role.source && (
+                                      <span className="px-2 py-0.5 rounded-full text-[9px] font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                                        {role.source}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                                    {role.college && <span className="font-semibold text-slate-700">{role.college}</span>}
+                                    {role.college && role.department && <span>&bull;</span>}
+                                    {role.department && <span className="font-semibold text-slate-700">{role.department}</span>}
+                                    <span>&bull;</span>
+                                    <span>AY: <strong className="text-slate-700">{role.academicYear}</strong></span>
+                                    {role.semester && (
+                                      <>
+                                        <span>&bull;</span>
+                                        <span>Sem: <strong className="text-slate-700">{role.semester}</strong></span>
+                                      </>
+                                    )}
+                                    {role.section && (
+                                      <>
+                                        <span>&bull;</span>
+                                        <span>Sec: <strong className="text-brand-700">{role.section}</strong></span>
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {role.canDelete !== false && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteRole(role.id)}
+                                  className="text-slate-400 hover:text-rose-600 transition cursor-pointer p-1 rounded hover:bg-rose-50"
+                                  title="Remove role assignment"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              )}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteRole(role.id)}
-                              className="text-slate-400 hover:text-rose-600 transition cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
 
-                          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-3">
-                            <span>AY: <strong className="text-slate-700">{role.academicYear}</strong></span>
-                            <span>&bull;</span>
-                            <span>Sem: <strong className="text-slate-700">{role.semester}</strong></span>
-                            <span>&bull;</span>
-                            <span>Assigned By: <strong className="text-slate-700">{role.assignedBy || "Principal"}</strong></span>
-                            {role.startDate && (
-                              <>
-                                <span>&bull;</span>
-                                <span>Period: {role.startDate} to {role.endDate || "Present"}</span>
-                              </>
+                            {/* Student Scope & Cohort Callout */}
+                            {role.studentScope && (
+                              <div className="bg-slate-50/80 rounded-lg p-3 border border-slate-200/80 space-y-2">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-2">
+                                    <GraduationCap className="h-4 w-4 text-brand-600 shrink-0" />
+                                    <div>
+                                      <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                                        Student Oversight &amp; Target Cohort
+                                      </span>
+                                      <p className="text-xs font-semibold text-slate-800">
+                                        {role.studentScope}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  {role.students && role.students.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedStudentRoleIds((prev) => ({
+                                          ...prev,
+                                          [String(role.id)]: !prev[String(role.id)],
+                                        }))
+                                      }
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 hover:border-slate-400 transition cursor-pointer shadow-2xs"
+                                    >
+                                      <Users className="h-3.5 w-3.5 text-brand-600" />
+                                      <span>
+                                        {isExpanded ? "Hide Student Roster" : `View ${role.students.length} Students Roster`}
+                                      </span>
+                                      {isExpanded ? (
+                                        <ChevronUp className="h-3.5 w-3.5 text-slate-500" />
+                                      ) : (
+                                        <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* Expanded Student Roster Table */}
+                                {isExpanded && role.students && role.students.length > 0 && (
+                                  <div className="pt-2 border-t border-slate-200 space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-[11px] font-semibold text-slate-600">
+                                        Assigned Student List ({filteredStudents.length} of {role.students.length})
+                                      </span>
+                                      <div className="relative w-48">
+                                        <Search className="h-3 w-3 absolute left-2 top-2 text-slate-400" />
+                                        <input
+                                          type="text"
+                                          placeholder="Filter by name / PIN..."
+                                          value={studentSearchByRoleId[String(role.id)] || ""}
+                                          onChange={(e) =>
+                                            setStudentSearchByRoleId((prev) => ({
+                                              ...prev,
+                                              [String(role.id)]: e.target.value,
+                                            }))
+                                          }
+                                          className="w-full text-[11px] pl-6 pr-2 py-1 rounded border border-slate-200 bg-white focus:outline-brand-500"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                                      <table className="w-full text-left text-[11px] border-collapse">
+                                        <thead className="bg-slate-100/80 sticky top-0 border-b border-slate-200 text-slate-600 font-semibold">
+                                          <tr>
+                                            <th className="py-1.5 px-3 w-10">#</th>
+                                            <th className="py-1.5 px-3">PIN Number</th>
+                                            <th className="py-1.5 px-3">Student Name</th>
+                                            <th className="py-1.5 px-3">Roll / Admission</th>
+                                            <th className="py-1.5 px-3">Class / Section</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-slate-100">
+                                          {filteredStudents.map((st, idx) => (
+                                            <tr key={st.id || idx} className="hover:bg-slate-50/60">
+                                              <td className="py-1.5 px-3 text-slate-400">{idx + 1}</td>
+                                              <td className="py-1.5 px-3 font-mono font-bold text-slate-900">
+                                                {st.pinNo || "—"}
+                                              </td>
+                                              <td className="py-1.5 px-3 font-medium text-slate-800">
+                                                {st.studentName || "—"}
+                                              </td>
+                                              <td className="py-1.5 px-3 text-slate-500 font-mono text-[10px]">
+                                                {st.admissionNumber || "—"}
+                                              </td>
+                                              <td className="py-1.5 px-3">
+                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                                  {st.branch || role.department || "DECE"}{st.currentYear ? ` Yr ${st.currentYear}` : ""}{st.section ? ` - Sec ${st.section}` : ""}
+                                                </span>
+                                              </td>
+                                            </tr>
+                                          ))}
+                                          {filteredStudents.length === 0 && (
+                                            <tr>
+                                              <td colSpan={5} className="py-4 text-center text-slate-400 text-xs">
+                                                No students matched the filter.
+                                              </td>
+                                            </tr>
+                                          )}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
                             )}
-                          </div>
 
-                          {role.responsibilities && (
-                            <p className="text-xs text-slate-600 bg-slate-50 p-2 rounded border border-slate-100">
-                              {role.responsibilities}
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                            {/* Duties & Responsibilities */}
+                            {role.responsibilities && (
+                              <p className="text-xs text-slate-600 bg-slate-50/60 p-2.5 rounded-lg border border-slate-100 leading-relaxed">
+                                {role.responsibilities}
+                              </p>
+                            )}
+
+                            {/* Footer / Meta */}
+                            <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-3 pt-1 border-t border-slate-100">
+                              <span>Assigned By: <strong className="text-slate-600">{role.assignedBy || "Principal / Management"}</strong></span>
+                              {role.startDate && (
+                                <>
+                                  <span>&bull;</span>
+                                  <span>Tenure: <strong className="text-slate-600">{role.startDate}</strong> to <strong className="text-slate-600">{role.endDate || "Present"}</strong></span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -2477,6 +2710,63 @@ export function StaffProfileModal({
                     className="w-full p-2 border rounded-lg text-slate-800"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Department / Branch</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. ECE, CSE"
+                    value={roleForm.department}
+                    onChange={(e) => setRoleForm((prev) => ({ ...prev, department: e.target.value }))}
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Section (optional)</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Sec A, Sec B"
+                    value={roleForm.section}
+                    onChange={(e) => setRoleForm((prev) => ({ ...prev, section: e.target.value }))}
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-2">
+                  <label className="font-semibold text-slate-700 block mb-1">Target Student Scope / Cohort</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 56 Students in Sec B, 25 Mentees"
+                    value={roleForm.student_scope}
+                    onChange={(e) => setRoleForm((prev) => ({ ...prev, student_scope: e.target.value }))}
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Student Count</label>
+                  <input
+                    type="number"
+                    placeholder="e.g. 56"
+                    value={roleForm.student_count}
+                    onChange={(e) => setRoleForm((prev) => ({ ...prev, student_count: e.target.value }))}
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Assigned By</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Principal, Academic Dean, Management"
+                  value={roleForm.assigned_by}
+                  onChange={(e) => setRoleForm((prev) => ({ ...prev, assigned_by: e.target.value }))}
+                  className="w-full p-2 border rounded-lg text-slate-800"
+                />
               </div>
 
               <div>

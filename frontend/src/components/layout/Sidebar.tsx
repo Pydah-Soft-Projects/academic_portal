@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -43,9 +43,9 @@ type Props = {
 export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { user, authorization, refresh, hasAnyPermission, hasPermission } =
+  const router = useRouter();
+  const { user, authorization, hasAnyPermission } =
     useAuth();
-  const [profileOpen, setProfileOpen] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [hoveredItem, setHoveredItem] = useState<{
@@ -144,10 +144,7 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
     return getUniqueSingleRoleLabel(authorization);
   }, [authorization]);
 
-  const canOpenProfile =
-    Boolean(user) &&
-    (hasPermission("user_management.view") ||
-      hasPermission("user_management.manage_users"));
+  const canOpenProfile = Boolean(user);
 
   return (
     <>
@@ -383,7 +380,7 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
                 disabled={!canOpenProfile}
                 onClick={() => {
                   if (!canOpenProfile) return;
-                  setProfileOpen(true);
+                  router.push("/staff/me");
                   onClose();
                 }}
                 onMouseEnter={(e) =>
@@ -435,7 +432,7 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
                 disabled={!canOpenProfile}
                 onClick={() => {
                   if (!canOpenProfile) return;
-                  setProfileOpen(true);
+                  router.push("/staff/me");
                   onClose();
                 }}
                 className={cn(
@@ -497,17 +494,6 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
         </div>
       </aside>
 
-      {profileOpen && user && canOpenProfile ? (
-        <SelfProfileModal
-          userId={user.id}
-          onClose={() => setProfileOpen(false)}
-          onSaved={async () => {
-            await refresh();
-            setProfileOpen(false);
-          }}
-        />
-      ) : null}
-
       <LogoutConfirmModal
         isOpen={logoutModalOpen}
         onClose={() => setLogoutModalOpen(false)}
@@ -542,10 +528,11 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
   );
 }
 
-function SelfProfileModal(props: {
+export function SelfProfileModal(props: {
   userId: number;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  inline?: boolean;
 }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -690,9 +677,24 @@ function SelfProfileModal(props: {
     : activeYearLabels.join(", ");
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <button type="button" className="absolute inset-0" aria-label="Close" onClick={props.onClose} />
-      <div className="relative flex w-full max-w-xl flex-col max-h-[90vh] rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <div
+      className={cn(
+        props.inline
+          ? "w-full"
+          : "fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs",
+      )}
+    >
+      {!props.inline && (
+        <button type="button" className="absolute inset-0" aria-label="Close" onClick={props.onClose} />
+      )}
+      <div
+        className={cn(
+          "relative flex w-full flex-col rounded-2xl border border-slate-200 bg-white overflow-hidden",
+          props.inline
+            ? "max-w-4xl shadow-xs"
+            : "max-w-xl max-h-[90vh] shadow-2xl animate-in fade-in zoom-in-95 duration-150",
+        )}
+      >
         {/* Modal Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-slate-100 bg-gradient-to-r from-slate-50 to-white px-6 py-4">
           <div className="flex items-center gap-3">
@@ -713,13 +715,20 @@ function SelfProfileModal(props: {
               </p>
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={props.onClose} className="text-slate-400 hover:text-slate-700">
-            <X className="h-4 w-4" />
-          </Button>
+          {props.inline ? (
+            <Button variant="secondary" size="sm" onClick={props.onClose} className="gap-1 text-xs">
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>Back</span>
+            </Button>
+          ) : (
+            <Button variant="ghost" size="sm" onClick={props.onClose} className="text-slate-400 hover:text-slate-700">
+              <X className="h-4 w-4" />
+            </Button>
+          )}
         </div>
 
         {/* Modal Body */}
-        <div className="overflow-y-auto space-y-4 px-6 py-5">
+        <div className={cn("space-y-4 px-6 py-5", !props.inline && "overflow-y-auto")}>
           {loading ? (
             <div className="space-y-3 py-2 portal-fade-in" aria-busy="true" aria-label="Loading profile…">
               <Skeleton className="h-4 w-24 rounded" />
@@ -999,7 +1008,7 @@ function SelfProfileModal(props: {
               {/* Action Buttons */}
               <div className="flex justify-end gap-2.5 border-t border-slate-100 pt-4">
                 <Button variant="secondary" onClick={props.onClose} className="text-xs">
-                  Cancel
+                  {props.inline ? "Back" : "Cancel"}
                 </Button>
                 <Button disabled={busy} onClick={() => void save()} className="text-xs">
                   {busy ? "Saving…" : "Save Changes"}

@@ -166,6 +166,17 @@ export function DashboardView() {
   }, [filters]);
 
   useEffect(() => {
+    if (
+      dashboardMode === "hod" ||
+      dashboardMode === "class_teacher" ||
+      dashboardMode === "teacher" ||
+      dashboardMode === "principal" ||
+      dashboardMode === "vice_principal" ||
+      dashboardMode === "admin"
+    ) {
+      return;
+    }
+
     let cancelled = false;
     async function loadData() {
       setLoading(true);
@@ -420,14 +431,21 @@ export function DashboardView() {
     );
   }
 
-  // Principal / Vice Principal Dashboard
+  // Super Admin / Principal / Vice Principal Dashboard
   if (
+    dashboardMode === "admin" ||
     dashboardMode === "principal" ||
     dashboardMode === "vice_principal"
   ) {
     return (
       <PrincipalDashboard
-        roleType={dashboardMode === "vice_principal" ? "vice_principal" : "principal"}
+        roleType={
+          dashboardMode === "admin"
+            ? "admin"
+            : dashboardMode === "vice_principal"
+              ? "vice_principal"
+              : "principal"
+        }
         customUserName={user?.name}
       />
     );

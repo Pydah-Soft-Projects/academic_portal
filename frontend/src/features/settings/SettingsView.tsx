@@ -17,7 +17,7 @@ const sections: SettingsSection[] = [
   {
     title: "User Management",
     description: "Create portal users, link HRMS staff, assign roles, and set college/branch scope.",
-    href: "/user-management",
+    href: "/settings/user-management",
     permissions: ["user_management.view", "user_management.manage_users"],
   },
   {
@@ -35,8 +35,20 @@ const sections: SettingsSection[] = [
   {
     title: "Attendance Calendar",
     description: "Configure working days, institutional holidays, events, and monthly attendance calendar schedules.",
-    href: "/attendance-calendar",
+    href: "/settings/attendance-calendar",
     permissions: ["attendance_calendar.view", "settings.view"],
+  },
+  {
+    title: "Faculty & Departments",
+    description: "Browse departments, division mappings, and HRMS-linked faculty profiles across colleges.",
+    href: "/settings/faculty-departments",
+    permissions: ["settings.view", "faculty.view"],
+  },
+  {
+    title: "Curriculum & Subjects",
+    description: "Inspect regulation-wise subject mappings, credits, and curriculum structure.",
+    href: "/settings/curriculum-subjects",
+    permissions: ["settings.view", "catalog.view"],
   },
   {
     title: "Semester Dates",
@@ -79,6 +91,18 @@ const sections: SettingsSection[] = [
     description: "Configure student academic feedback forms, questions, rating scales, and activation periods.",
     href: "/settings/feedback-forms",
     permissions: ["settings.view", "settings.edit"],
+  },
+  {
+    title: "Pending & Exceptions",
+    description: "Review pending attendance postings, unconfigured sections, and operational exceptions.",
+    href: "/settings/pending-exceptions",
+    permissions: ["pending_exceptions.view"],
+  },
+  {
+    title: "Alerts",
+    description: "Inspect operational notifications and signals across attendance, timetable, and mentoring.",
+    href: "/settings/alerts",
+    permissions: ["alerts.view"],
   },
   {
     title: "Academic Configuration",

@@ -21,9 +21,9 @@ export function AlertsView() {
         description="There is no alerts API wired to this portal yet. Check Pending & Exceptions for actionable items derived from live modules, or the Dashboard for scope-level signals."
         action={
           <div className="flex flex-wrap justify-center gap-2">
-            <Link href="/pending-exceptions">
+            <Link href="/settings/pending-exceptions">
               <Button size="sm" variant="secondary">
-                Pending & Exceptions
+                Pending &amp; Exceptions
               </Button>
             </Link>
             <Link href="/dashboard">

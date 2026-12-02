@@ -1,7 +1,8 @@
 import type { RowDataPacket, ResultSetHeader } from "mysql2";
-import { getHrmsDb, queryAcademic, executeAcademic } from "../db/pools.js";
+import { getHrmsDb, queryAcademic, executeAcademic, queryStudent } from "../db/pools.js";
 import { getStaffMemberDetail } from "./staff.service.js";
 import { getFacultyWorkloadDetail } from "./workload.service.js";
+import { getCurrentAcademicYearLabel } from "./masters.service.js";
 
 // ─── Interfaces ────────────────────────────────────────────────────────────────
 
@@ -62,6 +63,9 @@ export type StaffSemesterRoleInput = {
   semester: string;
   role_name: string;
   department?: string | null;
+  section?: string | null;
+  student_count?: number | null;
+  student_scope?: string | null;
   college?: string | null;
   assigned_by?: string | null;
   start_date?: string | null;
@@ -535,21 +539,321 @@ export async function getStaffDetailedProfile(
     feedbackSummary: Number(fb.avg_rating || 0) >= 4.5 ? "Outstanding" : Number(fb.avg_rating || 0) >= 4.0 ? "Very Good" : Number(fb.avg_rating || 0) >= 3.0 ? "Good" : "Needs Improvement",
   }));
 
-  // Format semester-wise roles
-  const semesterRoles = roleRows.map((r) => ({
-    id: Number(r.id),
-    academicYear: String(r.academic_year || ""),
-    semester: String(r.semester || ""),
-    roleName: String(r.role_name || ""),
-    department: String(r.department || base.staff.department),
-    college: String(r.college || base.staff.college),
-    assignedBy: r.assigned_by ? String(r.assigned_by) : "Principal",
-    startDate: r.start_date ? String(r.start_date).split("T")[0] : null,
-    endDate: r.end_date ? String(r.end_date).split("T")[0] : null,
-    responsibilities: r.responsibilities ? String(r.responsibilities) : null,
-    status: String(r.status || "active"),
-    supportingDocUrl: r.supporting_doc_url ? String(r.supporting_doc_url) : null,
-  }));
+  // ─── Format Comprehensive Semester & Institutional Roles ───────────────────────
+  const [collegesList, branchesList] = await Promise.all([
+    queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+      `SELECT id, name FROM colleges`,
+    ).catch(() => []),
+    queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+      `SELECT id, name FROM course_branches`,
+    ).catch(() => []),
+  ]);
+  const collegeById = new Map(collegesList.map((c) => [Number(c.id), String(c.name)]));
+  const branchById = new Map(branchesList.map((b) => [Number(b.id), String(b.name)]));
+
+  // 1. Institutional RBAC Roles (HOD, Principal, Vice Principal, etc.)
+  const rbacRoles = await queryAcademic<
+    (RowDataPacket & {
+      id: number;
+      user_id: number;
+      role_id: number;
+      college_id: number | null;
+      branch_id: number | null;
+      created_at: string;
+      role_key: string;
+    })[]
+  >(
+    `SELECT ur.id, ur.user_id, ur.role_id, ur.college_id, ur.branch_id, ur.created_at,
+            r.role_key
+     FROM ap_users u
+     JOIN ap_user_roles ur ON ur.user_id = u.id
+     JOIN ap_roles r ON r.id = ur.role_id
+     WHERE u.hrms_employee_id = ? OR u.username = ? OR u.email = ?`,
+    [hrmsId, base.staff.code || hrmsId, base.staff.email || ""],
+  ).catch(() => []);
+
+  // 2. Active Class Teacher & Mentor assignments
+  const mentorAssignments = staffLinkId
+    ? await queryAcademic<
+        (RowDataPacket & {
+          id: number;
+          student_db_id: number;
+          academic_year_label: string | null;
+          notes: string | null;
+          created_at: string;
+        })[]
+      >(
+        `SELECT id, student_db_id, academic_year_label, notes, created_at
+         FROM ap_mentor_assignments
+         WHERE faculty_staff_link_id = ? AND is_active = 1`,
+        [staffLinkId],
+      ).catch(() => [])
+    : [];
+
+  const unifiedRoles: any[] = [];
+  const currentAy = getCurrentAcademicYearLabel();
+
+  // Process RBAC Leadership roles
+  const leadershipRoles = rbacRoles.filter((r) =>
+    ["principal", "vice_principal", "hod"].includes(r.role_key),
+  );
+  for (const ur of leadershipRoles) {
+    if (ur.role_key === "principal" || ur.role_key === "vice_principal") {
+      const collegeName =
+        (ur.college_id ? collegeById.get(Number(ur.college_id)) : null) ||
+        base.staff.college ||
+        "College";
+      let totalStudents = 0;
+      if (ur.college_id) {
+        const countRes = await queryStudent<(RowDataPacket & { cnt: number })[]>(
+          `SELECT COUNT(*) as cnt FROM students WHERE college_id = ? AND (student_status = 'Active' OR student_status = 'Regular' OR student_status IS NULL)`,
+          [ur.college_id],
+        ).catch(() => []);
+        totalStudents = Number(countRes[0]?.cnt || 0);
+      }
+      unifiedRoles.push({
+        id: `rbac_${ur.role_key}_${ur.id}`,
+        roleType: ur.role_key,
+        roleName: ur.role_key === "principal" ? "Principal / Head of Institution" : "Vice Principal",
+        category: "Institutional Leadership",
+        academicYear: currentAy,
+        semester: "All Semesters",
+        department: "All Academic Departments",
+        college: collegeName,
+        section: null,
+        batch: null,
+        studentScope: `All College Programs & Branches (${totalStudents > 0 ? `${totalStudents.toLocaleString()} Total Students` : "Institution-wide Oversight"})`,
+        studentCount: totalStudents,
+        students: [],
+        assignedBy: "Governing Body / Management",
+        startDate: ur.created_at ? String(ur.created_at).split("T")[0] : null,
+        endDate: null,
+        responsibilities: `Institutional academic leadership overseeing college governance, accreditation standards, faculty administration, examinations, and student success across all departments.`,
+        status: "active",
+        source: "Institutional RBAC",
+        canDelete: false,
+      });
+    } else if (ur.role_key === "hod") {
+      const collegeName =
+        (ur.college_id ? collegeById.get(Number(ur.college_id)) : null) ||
+        base.staff.college ||
+        "College";
+      const branchName =
+        (ur.branch_id ? branchById.get(Number(ur.branch_id)) : null) ||
+        base.staff.department ||
+        "Department";
+      let totalStudents = 0;
+      if (ur.branch_id) {
+        const countRes = await queryStudent<(RowDataPacket & { cnt: number })[]>(
+          `SELECT COUNT(*) as cnt FROM students WHERE branch_id = ? AND (student_status = 'Active' OR student_status = 'Regular' OR student_status IS NULL)`,
+          [ur.branch_id],
+        ).catch(() => []);
+        totalStudents = Number(countRes[0]?.cnt || 0);
+      }
+      unifiedRoles.push({
+        id: `rbac_hod_${ur.id}`,
+        roleType: "hod",
+        roleName: "Head of Department (HOD)",
+        category: "Department Leadership",
+        academicYear: currentAy,
+        semester: "All Semesters",
+        department: branchName,
+        college: collegeName,
+        section: null,
+        batch: null,
+        studentScope: `All Students in ${branchName} (${totalStudents > 0 ? `${totalStudents.toLocaleString()} Students across all years` : "Department-wide Oversight"})`,
+        studentCount: totalStudents,
+        students: [],
+        assignedBy: "Governing Body / Principal",
+        startDate: ur.created_at ? String(ur.created_at).split("T")[0] : null,
+        endDate: null,
+        responsibilities: `Department head responsible for academic delivery, departmental faculty workload, syllabus completion, student performance oversight, timetable management, and laboratories for ${branchName}.`,
+        status: "active",
+        source: "Institutional RBAC",
+        canDelete: false,
+      });
+    }
+  }
+
+  // Process Class Teacher assignments
+  const ctRows = mentorAssignments.filter((m) => m.notes && m.notes.includes('"type":"class_teacher"'));
+  if (ctRows.length > 0) {
+    const sectionGroups = new Map<string, typeof ctRows>();
+    for (const r of ctRows) {
+      let key = "default";
+      try {
+        const parsed = JSON.parse(r.notes || "{}");
+        key = `${parsed.collegeId || 0}_${parsed.branchId || 0}_${parsed.batch || ""}_${parsed.year || ""}_${parsed.semester || ""}_${parsed.section || "A"}`;
+      } catch {
+        key = `notes_${r.notes}`;
+      }
+      const list = sectionGroups.get(key) || [];
+      list.push(r);
+      sectionGroups.set(key, list);
+    }
+
+    for (const [key, rows] of sectionGroups) {
+      let meta: any = {};
+      try {
+        meta = JSON.parse(rows[0].notes || "{}");
+      } catch {
+        meta = {};
+      }
+      const collegeName = (meta.collegeId ? collegeById.get(Number(meta.collegeId)) : null) || base.staff.college || "College";
+      const branchName = (meta.branchId ? branchById.get(Number(meta.branchId)) : null) || base.staff.department || "Department";
+      const secName = meta.section || "A";
+      const batch = meta.batch || "";
+      const yr = meta.year ? `Year ${meta.year}` : "";
+      const sem = meta.semester ? `Semester ${meta.semester}` : "";
+      const sids = rows.map((r) => Number(r.student_db_id)).filter((id) => id > 0);
+
+      let studentsRoster: any[] = [];
+      if (sids.length > 0) {
+        studentsRoster = await queryStudent<(RowDataPacket & {
+          id: number;
+          pin_no: string | null;
+          student_name: string | null;
+          admission_number: string | null;
+          section: string | null;
+          current_year: number | null;
+          current_semester: number | null;
+          branch: string | null;
+        })[]>(
+          `SELECT id, pin_no, student_name, admission_number, section, current_year, current_semester, branch
+           FROM students
+           WHERE id IN (${sids.map(() => "?").join(",")})
+           ORDER BY pin_no ASC, admission_number ASC
+           LIMIT 150`,
+          sids,
+        ).then((res) =>
+          res.map((s) => ({
+            id: Number(s.id),
+            pinNo: s.pin_no ? String(s.pin_no) : null,
+            studentName: s.student_name ? String(s.student_name) : null,
+            admissionNumber: s.admission_number ? String(s.admission_number) : null,
+            section: s.section ? String(s.section) : secName,
+            currentYear: s.current_year ? Number(s.current_year) : meta.year || null,
+            currentSemester: s.current_semester ? Number(s.current_semester) : meta.semester || null,
+            branch: s.branch ? String(s.branch) : branchName,
+          })),
+        ).catch(() => []);
+      }
+
+      const count = sids.length || studentsRoster.length;
+      if (count === 0 && sids.length === 0) continue; // Skip empty placeholder records if no actual students are linked
+      unifiedRoles.push({
+        id: `ct_${key}`,
+        roleType: "class_teacher",
+        roleName: "Class Teacher & Section In-Charge",
+        category: "Academic Section In-Charge",
+        academicYear: rows[0].academic_year_label || currentAy,
+        semester: [yr, sem].filter(Boolean).join(" • ") || "Current Semester",
+        department: branchName,
+        college: collegeName,
+        section: secName,
+        batch: batch,
+        studentScope: `${count} Students in ${branchName} Sec ${secName}${batch ? ` (${batch} Batch)` : ""}`,
+        studentCount: count,
+        students: studentsRoster,
+        assignedBy: "Academic Dean / Section Assignment",
+        startDate: rows[0].created_at ? String(rows[0].created_at).split("T")[0] : null,
+        endDate: null,
+        responsibilities: `Designated Class Teacher & Section In-Charge for ${branchName} Section ${secName}. Responsible for student roll call, daily attendance monitoring, subject timetable adherence, parent communication, and student academic progress.`,
+        status: "active",
+        source: "Section Assignment",
+        canDelete: false,
+      });
+    }
+  }
+
+  // Process Mentoring assignments
+  const mentorRows = mentorAssignments.filter((m) => !m.notes || !m.notes.includes('"type":"class_teacher"'));
+  const menteeSids = mentorRows.map((r) => Number(r.student_db_id)).filter((id) => id > 0);
+  if (menteeSids.length > 0) {
+    const menteeRoster = await queryStudent<(RowDataPacket & {
+      id: number;
+      pin_no: string | null;
+      student_name: string | null;
+      admission_number: string | null;
+      section: string | null;
+      current_year: number | null;
+      current_semester: number | null;
+      branch: string | null;
+    })[]>(
+      `SELECT id, pin_no, student_name, admission_number, section, current_year, current_semester, branch
+       FROM students
+       WHERE id IN (${menteeSids.map(() => "?").join(",")})
+       ORDER BY pin_no ASC, admission_number ASC
+       LIMIT 150`,
+      menteeSids,
+    ).then((res) =>
+      res.map((s) => ({
+        id: Number(s.id),
+        pinNo: s.pin_no ? String(s.pin_no) : null,
+        studentName: s.student_name ? String(s.student_name) : null,
+        admissionNumber: s.admission_number ? String(s.admission_number) : null,
+        section: s.section ? String(s.section) : null,
+        currentYear: s.current_year ? Number(s.current_year) : null,
+        currentSemester: s.current_semester ? Number(s.current_semester) : null,
+        branch: s.branch ? String(s.branch) : null,
+      })),
+    ).catch(() => []);
+
+    unifiedRoles.push({
+      id: `mentor_${staffLinkId}`,
+      roleType: "mentor",
+      roleName: "Faculty Mentor / Counselor",
+      category: "Student Mentorship",
+      academicYear: mentorRows[0]?.academic_year_label || currentAy,
+      semester: "Academic Mentorship",
+      department: base.staff.department || "Faculty Department",
+      college: base.staff.college || "College",
+      section: null,
+      batch: null,
+      studentScope: `${menteeSids.length} Mentees / Students assigned across department`,
+      studentCount: menteeSids.length,
+      students: menteeRoster,
+      assignedBy: "HOD / Principal",
+      startDate: mentorRows[0].created_at ? String(mentorRows[0].created_at).split("T")[0] : null,
+      endDate: null,
+      responsibilities: `Designated faculty mentor for ${menteeSids.length} students. Providing continuous academic guidance, monitoring attendance warnings, counseling at-risk students, and coordinating with parents.`,
+      status: "active",
+      source: "Mentoring System",
+      canDelete: false,
+    });
+  }
+
+  // Process Direct/Manual semester roles from ap_staff_semester_roles
+  for (const r of roleRows) {
+    unifiedRoles.push({
+      id: Number(r.id),
+      roleType: "institutional",
+      roleName: String(r.role_name || "Institutional Role"),
+      category: "Department Responsibility",
+      academicYear: String(r.academic_year || ""),
+      semester: String(r.semester || ""),
+      department: String(r.department || base.staff.department),
+      college: String(r.college || base.staff.college),
+      section: r.section ? String(r.section) : null,
+      studentScope: r.student_scope
+        ? String(r.student_scope)
+        : r.responsibilities
+          ? "Assigned responsibilities & student cohort"
+          : "Institutional Scope",
+      studentCount: Number(r.student_count || 0),
+      students: [],
+      assignedBy: r.assigned_by ? String(r.assigned_by) : "Principal",
+      startDate: r.start_date ? String(r.start_date).split("T")[0] : null,
+      endDate: r.end_date ? String(r.end_date).split("T")[0] : null,
+      responsibilities: r.responsibilities ? String(r.responsibilities) : null,
+      status: String(r.status || "active"),
+      supportingDocUrl: r.supporting_doc_url ? String(r.supporting_doc_url) : null,
+      source: "Direct Assignment",
+      canDelete: true,
+    });
+  }
+
+  const semesterRoles = unifiedRoles;
 
   // Format career history
   const careerHistory = careerRows.map((r) => ({
@@ -919,14 +1223,17 @@ export async function createStaffSemesterRole(
 ) {
   const res = (await executeAcademic(
     `INSERT INTO ap_staff_semester_roles 
-     (hrms_employee_id, academic_year, semester, role_name, department, college, assigned_by, start_date, end_date, responsibilities, status, supporting_doc_url, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     (hrms_employee_id, academic_year, semester, role_name, department, section, student_count, student_scope, college, assigned_by, start_date, end_date, responsibilities, status, supporting_doc_url, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       hrmsEmployeeId,
       input.academic_year,
       input.semester,
       input.role_name,
       input.department || null,
+      input.section || null,
+      input.student_count || null,
+      input.student_scope || null,
       input.college || null,
       input.assigned_by || "Principal",
       input.start_date || null,

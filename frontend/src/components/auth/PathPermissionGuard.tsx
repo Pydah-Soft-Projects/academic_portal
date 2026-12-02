@@ -21,8 +21,45 @@ function requiredPermissionsForPath(pathname: string): string[] | null {
   if (pathname.startsWith("/settings/roles")) {
     return ["roles.view", "roles.manage"];
   }
+  if (pathname.startsWith("/settings/user-management")) {
+    return ["user_management.view", "user_management.manage_users"];
+  }
+  if (pathname.startsWith("/settings/faculty-departments")) {
+    return ["settings.view", "faculty.view"];
+  }
+  if (pathname.startsWith("/settings/curriculum-subjects")) {
+    return ["settings.view", "catalog.view"];
+  }
+  if (pathname.startsWith("/settings/attendance-calendar")) {
+    return ["settings.view", "attendance_calendar.view"];
+  }
+  if (pathname.startsWith("/settings/attendance-thresholds")) {
+    return ["settings.view", "settings.edit", "attendance.view"];
+  }
+  if (pathname.startsWith("/settings/semester-dates")) {
+    return ["settings.view", "semester_dates.view"];
+  }
   if (pathname.startsWith("/settings/request-workflows")) {
     return ["request.workflow.manage"];
+  }
+  if (pathname.startsWith("/settings/pending-exceptions")) {
+    return ["pending_exceptions.view"];
+  }
+  if (pathname.startsWith("/settings/alerts")) {
+    return ["alerts.view"];
+  }
+  if (pathname === "/settings") {
+    return [
+      "settings.view",
+      "settings.edit",
+      "user_management.manage_users",
+      "roles.view",
+      "roles.manage",
+      "faculty.view",
+      "request.workflow.manage",
+      "pending_exceptions.view",
+      "alerts.view",
+    ];
   }
   if (pathname.startsWith("/settings")) {
     return ["settings.view"];
@@ -50,6 +87,9 @@ function requiredPermissionsForPath(pathname: string): string[] | null {
   }
   if (pathname.startsWith("/internal-marks")) {
     return ["internal_marks.view", "internal_marks.edit"];
+  }
+  if (pathname === "/staff/me" || pathname.startsWith("/staff/me/")) {
+    return ["dashboard.view", "my_timetable.view", "faculty.view", "students.view", "workload.view"];
   }
   if (pathname.startsWith("/staff")) {
     return ["faculty.view", "students.view", "workload.view", "dashboard.view"];

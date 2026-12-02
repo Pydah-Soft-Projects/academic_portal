@@ -1,6 +1,7 @@
 import type { RowDataPacket } from "mysql2";
 import { buildDefaultWeeklySlots } from "../lib/default-timing-slots.js";
 import { executeAcademic, queryAcademic, queryStudent } from "../db/pools.js";
+import { invalidateDashboardCache } from "./principal-dashboard.service.js";
 
 export type DayCode = "MON" | "TUE" | "WED" | "THUR" | "FRI" | "SAT" | "SUN";
 export type SlotType = "CLASS" | "BREAK" | "LUNCH" | "ACTIVITY" | "OTHER";
@@ -537,14 +538,48 @@ export async function getTimingSlotUsage(templateId: number) {
 
 export type SlotSaveInput = SlotInput & { id?: number | null };
 
+export function normalizeSlotLabelsIgnoringBreaks(slots: SlotSaveInput[]): SlotSaveInput[] {
+  const byDay = new Map<DayCode, SlotSaveInput[]>();
+  for (const s of slots) {
+    const list = byDay.get(s.dayOfWeek) ?? [];
+    list.push({ ...s });
+    byDay.set(s.dayOfWeek, list);
+  }
+
+  const normalized: SlotSaveInput[] = [];
+  for (const daySlots of byDay.values()) {
+    daySlots.sort(
+      (a, b) => a.slotOrder - b.slotOrder || formatTime(a.startTime).localeCompare(formatTime(b.startTime)),
+    );
+    let classIdx = 0;
+    daySlots.forEach((slot, idx) => {
+      slot.slotOrder = idx + 1;
+      const trimmed = slot.label.trim();
+      if (slot.slotType === "BREAK") {
+        slot.label = "Break";
+      } else if (slot.slotType === "LUNCH") {
+        slot.label = "Lunch Break";
+      } else if (slot.slotType === "CLASS") {
+        classIdx += 1;
+        if (!trimmed || /^P\d+$/i.test(trimmed) || trimmed === "Break" || trimmed === "Lunch Break") {
+          slot.label = `P${classIdx}`;
+        }
+      }
+      normalized.push(slot);
+    });
+  }
+  return normalized;
+}
+
 export async function replaceTimingSlots(
   templateId: number,
-  slots: SlotSaveInput[],
+  rawSlots: SlotSaveInput[],
   options?: { confirmDestructive?: boolean },
 ) {
   const existing = await getTimingTemplateById(templateId);
   if (!existing) throw new Error("Timing template not found");
 
+  const slots = normalizeSlotLabelsIgnoringBreaks(rawSlots);
   validateSlots(slots);
 
   const currentSlots = await listTimingSlots(templateId, true);
@@ -684,6 +719,8 @@ export async function replaceTimingSlots(
     `UPDATE ap_timing_templates SET updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
     [templateId],
   );
+
+  invalidateDashboardCache();
 
   return getTimingTemplateDetail(templateId);
 }

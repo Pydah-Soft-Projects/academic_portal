@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { SettingsView } from "@/features/settings/SettingsView";
 
 export default function SettingsPage() {
-  redirect("/settings/course-exclusions");
+  return <SettingsView />;
 }

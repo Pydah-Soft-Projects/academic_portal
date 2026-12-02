@@ -262,7 +262,7 @@ export async function loadAuthzContext(userId: number): Promise<AuthzContext> {
     [userId],
   );
 
-  const roles: RoleAssignment[] = rows
+  const allRoles: RoleAssignment[] = rows
     .filter((row) => Number(row.is_active) === 1)
     .map((row) => ({
       roleId: Number(row.role_id),
@@ -273,6 +273,13 @@ export async function loadAuthzContext(userId: number): Promise<AuthzContext> {
       isGlobalCapable: Number(row.is_global_capable) === 1,
       isActive: Number(row.is_active) === 1,
     }));
+
+  // Enforce single role invariant: pick the primary dominant role by hierarchy
+  const distinctRoleKeys = [...new Set(allRoles.map((r) => r.roleKey))];
+  const primaryRoleKey = distinctRoleKeys[0];
+  const roles: RoleAssignment[] = distinctRoleKeys.length > 1
+    ? allRoles.filter((r) => r.roleKey === primaryRoleKey)
+    : allRoles;
 
   const roleKeys = [...new Set(roles.map((r) => r.roleKey))];
   const roleIds = [...new Set(roles.map((r) => r.roleId!).filter(Boolean))];

@@ -245,19 +245,39 @@ export type StaffStudentFeedbackHistoryItem = {
   feedbackSummary: string;
 };
 
-export type StaffSemesterRole = {
+export type StaffRoleStudent = {
   id: number;
+  pinNo: string | null;
+  studentName: string | null;
+  admissionNumber: string | null;
+  section?: string | null;
+  currentYear?: number | null;
+  currentSemester?: number | null;
+  branch?: string | null;
+};
+
+export type StaffSemesterRole = {
+  id: number | string;
+  roleType?: "class_teacher" | "mentor" | "hod" | "principal" | "vice_principal" | "institutional" | string;
+  roleName: string;
+  category?: string;
   academicYear: string;
   semester: string;
-  roleName: string;
   department: string;
   college: string;
+  section?: string | null;
+  batch?: string | null;
+  studentScope?: string | null;
+  studentCount?: number;
+  students?: StaffRoleStudent[];
   assignedBy: string;
   startDate?: string | null;
   endDate?: string | null;
   responsibilities?: string | null;
   status: string;
   supportingDocUrl?: string | null;
+  source?: string;
+  canDelete?: boolean;
 };
 
 export type StaffCareerHistoryItem = {

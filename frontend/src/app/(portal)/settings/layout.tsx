@@ -21,6 +21,9 @@ import {
   Search,
   X,
   LayoutGrid,
+  BookOpen,
+  Building2,
+  Bell,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { cn } from "@/lib/cn";
@@ -51,10 +54,17 @@ const SETTING_GROUPS: SettingNavGroup[] = [
       },
       {
         title: "Attendance Calendar",
-        href: "/attendance-calendar",
+        href: "/settings/attendance-calendar",
         icon: CalendarDays,
         permissions: ["settings.view", "attendance_calendar.view"],
         keywords: ["calendar", "working days", "holidays", "monthly"],
+      },
+      {
+        title: "Curriculum & Subjects",
+        href: "/settings/curriculum-subjects",
+        icon: BookOpen,
+        permissions: ["settings.view", "catalog.view"],
+        keywords: ["curriculum", "subjects", "regulations", "syllabus", "credits"],
       },
       {
         title: "Semester Dates",
@@ -91,10 +101,17 @@ const SETTING_GROUPS: SettingNavGroup[] = [
       },
       {
         title: "User Management",
-        href: "/user-management",
+        href: "/settings/user-management",
         icon: Users,
-        permissions: ["user_management.view"],
+        permissions: ["user_management.view", "user_management.manage_users"],
         keywords: ["users", "staff", "accounts", "passwords", "login"],
+      },
+      {
+        title: "Faculty & Departments",
+        href: "/settings/faculty-departments",
+        icon: Building2,
+        permissions: ["settings.view", "faculty.view"],
+        keywords: ["faculty", "departments", "directory", "hrms"],
       },
       {
         title: "Faculty Display",
@@ -132,13 +149,46 @@ const SETTING_GROUPS: SettingNavGroup[] = [
     ],
   },
   {
+    groupName: "Operations",
+    items: [
+      {
+        title: "Pending & Exceptions",
+        href: "/settings/pending-exceptions",
+        icon: AlertTriangle,
+        permissions: ["pending_exceptions.view"],
+        keywords: ["pending", "exceptions", "overdue", "unposted", "actions"],
+      },
+      {
+        title: "Alerts",
+        href: "/settings/alerts",
+        icon: Bell,
+        permissions: ["alerts.view"],
+        keywords: ["alerts", "notifications", "warnings", "signals"],
+      },
+    ],
+  },
+  {
     groupName: "System Configuration",
     items: [
       {
         title: "All Settings Hub",
         href: "/settings",
         icon: LayoutGrid,
-        permissions: ["settings.view"],
+        permissions: [
+          "settings.view",
+          "settings.edit",
+          "user_management.view",
+          "user_management.manage_users",
+          "roles.view",
+          "roles.manage",
+          "attendance_calendar.view",
+          "faculty.view",
+          "catalog.view",
+          "semester_dates.view",
+          "request.workflow.manage",
+          "pending_exceptions.view",
+          "alerts.view",
+        ],
         keywords: ["hub", "overview", "all", "settings", "configuration"],
       },
     ],

@@ -31,6 +31,8 @@ type CacheEntry = {
 
 const DASHBOARD_CACHE = new Map<string, CacheEntry>();
 const CACHE_TTL_MS = 30_000; // 30 seconds
+const ENSURED_SESSIONS_CACHE = new Map<string, number>();
+const ENSURED_SESSIONS_TTL_MS = 5 * 60_000; // 5 minutes
 
 export function invalidateDashboardCache() {
   DASHBOARD_CACHE.clear();
@@ -40,10 +42,17 @@ export async function getPrincipalDashboardData(
   authz: AuthzContext,
   filters: PrincipalDashboardFilters = {},
 ) {
-  const isVp = authz.roles.some((r) => r.roleKey === "vice_principal");
-  const roleTitle = isVp ? "Vice Principal Dashboard" : "Principal Dashboard";
-  const userInitials = isVp ? "VP" : "P";
-  const roleLabel = isVp ? "Vice Principal" : "Principal";
+  const isSuperAdmin =
+    authz.roles.some((r) => r.roleKey === "super_admin" || r.roleKey === "superadmin") ||
+    Boolean(authz.scope.isGlobal);
+  const isVp = !isSuperAdmin && authz.roles.some((r) => r.roleKey === "vice_principal");
+  const roleTitle = isSuperAdmin
+    ? "Super Admin Dashboard"
+    : isVp
+      ? "Vice Principal Dashboard"
+      : "Principal Dashboard";
+  const userInitials = isSuperAdmin ? "SA" : isVp ? "VP" : "P";
+  const roleLabel = isSuperAdmin ? "Super Admin" : isVp ? "Vice Principal" : "Principal";
 
   // Date formatting & range support
   const today = new Date();
@@ -80,7 +89,7 @@ export async function getPrincipalDashboardData(
     filters.semester || "all",
     startDateStr,
     endDateStr,
-    isVp ? "vp" : "p",
+    isSuperAdmin ? "sa" : isVp ? "vp" : "p",
   ].join("::");
 
   const cached = DASHBOARD_CACHE.get(cacheKey);
@@ -136,15 +145,18 @@ export async function getPrincipalDashboardData(
         code: string | null;
         course_id: number;
         course_name: string | null;
+        college_name: string | null;
+        college_code: string | null;
       })[]
     >(
       `
-      SELECT cb.id, cb.name, cb.code, cb.course_id, c.name as course_name
+      SELECT cb.id, cb.name, cb.code, cb.course_id, c.name as course_name, col.name as college_name, col.code as college_code
       FROM course_branches cb
       LEFT JOIN courses c ON c.id = cb.course_id
+      LEFT JOIN colleges col ON col.id = c.college_id
       WHERE ${branchWhere.join(" AND ")}
       ORDER BY cb.id ASC
-      LIMIT 25
+      LIMIT 200
       `,
       branchParams,
     ),
@@ -168,20 +180,52 @@ export async function getPrincipalDashboardData(
 
   const todayIso = new Date().toISOString().slice(0, 10);
   if (activeBranchIds.length > 0 && selectedDateStr <= todayIso) {
-    try {
-      await ensureSessionsForDate(selectedDateStr, {
-        collegeIds: allowedCollegeIds.length > 0 ? allowedCollegeIds : undefined,
-        courseId: filters.courseId,
-        branchId: filters.branchId,
-        branchIds: activeBranchIds,
-        academicYear: filters.academicYear,
-        semester:
-          filters.semester && filters.semester !== "all"
-            ? Number(filters.semester)
-            : undefined,
-      });
-    } catch (error) {
-      console.warn("Could not ensure principal dashboard class sessions", error);
+    const scopeKey = allowedCollegeIds.length > 0 ? allowedCollegeIds.join(",") : "all";
+    const ensureKey = `${selectedDateStr}::${scopeKey}`;
+    const allEnsureKey = `${selectedDateStr}::all`;
+    const nowMs = Date.now();
+    const isRecentlyEnsured =
+      nowMs - (ENSURED_SESSIONS_CACHE.get(ensureKey) || 0) < ENSURED_SESSIONS_TTL_MS ||
+      nowMs - (ENSURED_SESSIONS_CACHE.get(allEnsureKey) || 0) < ENSURED_SESSIONS_TTL_MS;
+
+    if (!isRecentlyEnsured) {
+      try {
+        const existingCheck = await queryAcademic<(RowDataPacket & { has_row: number })[]>(
+          `SELECT 1 AS has_row FROM ap_class_sessions WHERE session_date = ? AND branch_id IN (${branchInSql}) LIMIT 1`,
+          [selectedDateStr, ...activeBranchIds],
+        ).catch(() => []);
+
+        ENSURED_SESSIONS_CACHE.set(ensureKey, nowMs);
+
+        if (existingCheck.length > 0) {
+          // Sessions already exist for this date; refresh any missing plans in background without blocking UI
+          void ensureSessionsForDate(selectedDateStr, {
+            collegeIds: allowedCollegeIds.length > 0 ? allowedCollegeIds : undefined,
+            courseId: filters.courseId,
+            branchId: filters.branchId,
+            branchIds: activeBranchIds,
+            academicYear: filters.academicYear,
+            semester:
+              filters.semester && filters.semester !== "all"
+                ? Number(filters.semester)
+                : undefined,
+          }).catch(() => undefined);
+        } else {
+          await ensureSessionsForDate(selectedDateStr, {
+            collegeIds: allowedCollegeIds.length > 0 ? allowedCollegeIds : undefined,
+            courseId: filters.courseId,
+            branchId: filters.branchId,
+            branchIds: activeBranchIds,
+            academicYear: filters.academicYear,
+            semester:
+              filters.semester && filters.semester !== "all"
+                ? Number(filters.semester)
+                : undefined,
+          });
+        }
+      } catch (error) {
+        console.warn("Could not ensure principal dashboard class sessions", error);
+      }
     }
   }
 
@@ -283,10 +327,12 @@ export async function getPrincipalDashboardData(
     avg_att: number | null;
   };
 
-  type YearRiskRow = RowDataPacket & {
+  type StudentAttAggRow = RowDataPacket & {
     branch_id: number;
-    current_year: number;
-    below_65_count: number;
+    current_year: number | null;
+    student_id: number;
+    pres_cnt: number;
+    tot_cnt: number;
   };
 
   type YearFacultyStatRow = RowDataPacket & {
@@ -383,7 +429,7 @@ export async function getPrincipalDashboardData(
     assignedStaffRowsRaw,
     studentBranchStats,
     secRows,
-    yearRiskRows,
+    studentAttAggRows,
     yearStatsRows,
     yearFacultyRows,
     yearBehindRows,
@@ -526,24 +572,21 @@ export async function getPrincipalDashboardData(
         ).catch(() => [])
       : Promise.resolve([]),
 
-    // 6. Student Branch Stats (Semester Window)
+    // 6. Student Branch Stats (Fast students-only scan)
     hasActiveBranches
       ? queryStudent<StudentBranchRow[]>(
           `
           SELECT 
             s.branch_id,
-            COUNT(DISTINCT s.id) as total_students,
+            COUNT(s.id) as total_students,
             COUNT(DISTINCT NULLIF(TRIM(s.section), '')) as distinct_sections,
-            ROUND(SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(ar.id), 0), 1) as avg_att
+            NULL as avg_att
           FROM students s
-          LEFT JOIN attendance_records ar ON ar.student_id = s.id 
-            AND ar.attendance_date >= ?
-            AND ar.attendance_date <= CURDATE()
           WHERE s.branch_id IN (${branchInSql})
             AND LOWER(TRIM(COALESCE(s.student_status, ''))) = 'regular'
           GROUP BY s.branch_id
           `,
-          [minActiveSemStart, ...activeBranchIds],
+          activeBranchIds,
         ).catch(() => [])
       : Promise.resolve([]),
 
@@ -563,35 +606,29 @@ export async function getPrincipalDashboardData(
         ).catch(() => [])
       : Promise.resolve([]),
 
-    // 8. Year-wise Risk Students (<65% attendance - Combined Query, also supplies branch risk)
+    // 8. Combined Student Attendance Aggregate (supplies both branch avg_att and year-wise <65% risk counts)
     hasActiveBranches
-      ? queryStudent<YearRiskRow[]>(
+      ? queryStudent<StudentAttAggRow[]>(
           `
           SELECT 
-            s.branch_id,
-            s.current_year,
-            COUNT(DISTINCT low.student_id) as below_65_count
-          FROM students s
-          JOIN (
-            SELECT ar.student_id, ROUND(SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) as pct
-            FROM attendance_records ar
-            JOIN students st ON st.id = ar.student_id
-            WHERE st.branch_id IN (${branchInSql})
-              AND LOWER(TRIM(COALESCE(st.student_status, ''))) = 'regular'
-              AND ar.attendance_date >= ?
-              AND ar.attendance_date <= CURDATE()
-            GROUP BY ar.student_id
-            HAVING pct < 65
-          ) low ON low.student_id = s.id
-          WHERE s.current_year IS NOT NULL
-            AND LOWER(TRIM(COALESCE(s.student_status, ''))) = 'regular'
-          GROUP BY s.branch_id, s.current_year
+            st.branch_id,
+            st.current_year,
+            ar.student_id,
+            SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END) as pres_cnt,
+            COUNT(*) as tot_cnt
+          FROM attendance_records ar
+          JOIN students st ON st.id = ar.student_id
+          WHERE st.branch_id IN (${branchInSql})
+            AND LOWER(TRIM(COALESCE(st.student_status, ''))) = 'regular'
+            AND ar.attendance_date >= ?
+            AND ar.attendance_date <= CURDATE()
+          GROUP BY st.branch_id, st.current_year, ar.student_id
           `,
           [...activeBranchIds, minActiveSemStart],
         ).catch(() => [])
       : Promise.resolve([]),
 
-    // 9. Year-wise student attendance & enrollment breakdown
+    // 9. Year-wise student enrollment & batches breakdown (fast students-only scan)
     hasActiveBranches
       ? queryStudent<YearStatRow[]>(
           `
@@ -599,19 +636,16 @@ export async function getPrincipalDashboardData(
             s.branch_id,
             s.current_year,
             GROUP_CONCAT(DISTINCT s.batch ORDER BY s.batch DESC SEPARATOR ', ') as batches,
-            COUNT(DISTINCT s.id) as total_students,
-            ROUND(SUM(CASE WHEN ar.status = 'present' THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(ar.id), 0), 1) as avg_att
+            COUNT(s.id) as total_students,
+            NULL as avg_att
           FROM students s
-          LEFT JOIN attendance_records ar ON ar.student_id = s.id 
-            AND ar.attendance_date >= ?
-            AND ar.attendance_date <= CURDATE()
           WHERE s.branch_id IN (${branchInSql})
             AND s.current_year IS NOT NULL
             AND LOWER(TRIM(COALESCE(s.student_status, ''))) = 'regular'
           GROUP BY s.branch_id, s.current_year
           ORDER BY s.branch_id, s.current_year
           `,
-          [minActiveSemStart, ...activeBranchIds],
+          activeBranchIds,
         ).catch(() => [])
       : Promise.resolve([]),
 
@@ -811,6 +845,7 @@ export async function getPrincipalDashboardData(
           LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
           LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
           WHERE ${dateClause} AND cs.branch_id IN (${branchInSql})
+            AND COALESCE(ts.slot_type, 'CLASS') NOT IN ('BREAK', 'LUNCH')
           GROUP BY slot_order, slot_label, start_time, end_time, cs.branch_id
           ORDER BY slot_order ASC
           `,
@@ -853,7 +888,7 @@ export async function getPrincipalDashboardData(
         ).catch(() => [])
       : Promise.resolve([]),
 
-    // 23. Previous day student attendance for trend
+    // 23. Previous day student attendance for trend (bounded 14-day window)
     hasActiveBranches
       ? queryStudent<(RowDataPacket & { prev_avg: number | null })[]>(
           `
@@ -863,16 +898,17 @@ export async function getPrincipalDashboardData(
           JOIN students s ON s.id = ar.student_id
           WHERE s.branch_id IN (${branchInSql})
             AND LOWER(TRIM(COALESCE(s.student_status, ''))) = 'regular'
+            AND ar.attendance_date >= DATE_SUB(?, INTERVAL 14 DAY)
             AND ar.attendance_date < ?
           GROUP BY ar.attendance_date
           ORDER BY ar.attendance_date DESC
           LIMIT 1
           `,
-          [...activeBranchIds, selectedDateStr],
+          [...activeBranchIds, selectedDateStr, selectedDateStr],
         ).catch(() => [{ prev_avg: null }])
       : Promise.resolve([{ prev_avg: null }]),
 
-    // 24. Previous day faculty attendance for trend
+    // 24. Previous day faculty attendance for trend (bounded 14-day window)
     hasActiveBranches
       ? queryAcademic<(RowDataPacket & { prev_scheduled: number; prev_present: number })[]>(
           `
@@ -881,13 +917,14 @@ export async function getPrincipalDashboardData(
             COUNT(DISTINCT CASE WHEN cs.status IN ('posted', 'completed') THEN cs.faculty_staff_link_id ELSE NULL END) as prev_present
           FROM ap_class_sessions cs
           WHERE cs.branch_id IN (${branchInSql})
+            AND cs.session_date >= DATE_SUB(?, INTERVAL 14 DAY)
             AND cs.session_date < ?
             AND cs.faculty_staff_link_id IS NOT NULL
           GROUP BY cs.session_date
           ORDER BY cs.session_date DESC
           LIMIT 1
           `,
-          [...activeBranchIds, selectedDateStr],
+          [...activeBranchIds, selectedDateStr, selectedDateStr],
         ).catch(() => [{ prev_scheduled: 0, prev_present: 0 }])
       : Promise.resolve([{ prev_scheduled: 0, prev_present: 0 }]),
 
@@ -918,7 +955,7 @@ export async function getPrincipalDashboardData(
   if (assignedStaffRows.length === 0) {
     try {
       assignedStaffRows = await queryAcademic<AssignedFacultyStaffRow[]>(
-        `SELECT id as staff_link_id, hrms_employee_id, employee_code, display_name, department_name FROM ap_staff_link ORDER BY display_name ASC LIMIT 100`,
+        `SELECT id as staff_link_id, hrms_employee_id, employee_code, display_name, department_name FROM ap_staff_link ORDER BY display_name ASC LIMIT 500`,
       );
     } catch {
       assignedStaffRows = [];
@@ -1898,10 +1935,42 @@ export async function getPrincipalDashboardData(
   // Classes Affected Today
   const totalClassesAffected = cancelledSessionsCount + adjustedClassesCount + substituteClassesCount;
 
-  // Compute lowAttendanceMap from combined yearRiskRows
+  // Compute yearRiskRows, lowAttendanceMap, and branchAvgAttMap from single combined studentAttAggRows
+  const yearRiskCounts = new Map<string, { branch_id: number; current_year: number; below_65_count: number }>();
+  const branchAttTotals = new Map<number, { pres: number; tot: number }>();
   const lowAttendanceMap = new Map<number, number>();
-  for (const r of yearRiskRows) {
-    lowAttendanceMap.set(r.branch_id, (lowAttendanceMap.get(r.branch_id) || 0) + Number(r.below_65_count));
+
+  for (const r of studentAttAggRows) {
+    const pres = Number(r.pres_cnt || 0);
+    const tot = Number(r.tot_cnt || 0);
+    const branchId = Number(r.branch_id);
+
+    if (tot > 0) {
+      const bTotals = branchAttTotals.get(branchId) || { pres: 0, tot: 0 };
+      bTotals.pres += pres;
+      bTotals.tot += tot;
+      branchAttTotals.set(branchId, bTotals);
+
+      const pct = Math.round((pres * 1000) / tot) / 10;
+      if (pct < 65) {
+        lowAttendanceMap.set(branchId, (lowAttendanceMap.get(branchId) || 0) + 1);
+        if (r.current_year != null) {
+          const yr = Number(r.current_year);
+          const key = `${branchId}_${yr}`;
+          const existing = yearRiskCounts.get(key) || { branch_id: branchId, current_year: yr, below_65_count: 0 };
+          existing.below_65_count += 1;
+          yearRiskCounts.set(key, existing);
+        }
+      }
+    }
+  }
+
+  const yearRiskRows = Array.from(yearRiskCounts.values());
+  const branchAvgAttMap = new Map<number, number>();
+  for (const [branchId, totals] of branchAttTotals.entries()) {
+    if (totals.tot > 0) {
+      branchAvgAttMap.set(branchId, Math.round((totals.pres * 1000) / totals.tot) / 10);
+    }
   }
 
   const branchSecCountMap = new Map<number, number>();
@@ -2159,6 +2228,8 @@ export async function getPrincipalDashboardData(
       department: b.code || b.name,
       departmentName: b.name,
       branchId: b.id,
+      collegeName: b.college_name || undefined,
+      collegeCode: b.college_code || undefined,
       years: activeYearsList,
       batches: allBatches,
       studentAttendance: sAttStr,
@@ -2252,9 +2323,14 @@ export async function getPrincipalDashboardData(
     });
   }
 
+  const parsePeriodRank = (label: string, fallbackOrder: number) => {
+    const m = /^P(\d+)$/i.exec(label.trim());
+    return m ? Number(m[1]) : fallbackOrder;
+  };
+
   const slotColors = ["#3b82f6", "#06b6d4", "#10b981", "#6366f1", "#8b5cf6", "#ec4899", "#f59e0b", "#14b8a6", "#3b82f6"];
   const slotAttendance = Array.from(slotGroups.values())
-    .sort((a, b) => a.slot_order - b.slot_order)
+    .sort((a, b) => parsePeriodRank(a.slot_label, a.slot_order) - parsePeriodRank(b.slot_label, b.slot_order))
     .map((grp, idx) => {
       const attPct = grp.total_marked > 0 ? Math.round((grp.total_present / grp.total_marked) * 100) : 0;
       return {
@@ -2280,7 +2356,8 @@ export async function getPrincipalDashboardData(
   const sectionColors = ["#10b981", "#14b8a6", "#eab308", "#f97316", "#3b82f6", "#8b5cf6"];
   const sectionAttendance = branchesForCards.slice(0, 5).map((b, idx) => {
     const sStat = studentBranchStats.find((s) => s.branch_id === b.id);
-    const attVal = sStat?.avg_att != null ? Math.round(Number(sStat.avg_att)) : null;
+    const avgAtt = branchAvgAttMap.get(b.id);
+    const attVal = avgAtt != null ? Math.round(avgAtt) : null;
     const realSections = Math.max(
       Number(sStat?.distinct_sections || 0),
       branchSecCountMap.get(b.id) || 0,

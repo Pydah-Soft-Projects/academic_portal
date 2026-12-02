@@ -245,6 +245,22 @@ async function loadAssignmentsForUsers(userIds: number[]) {
     list.push(mapAssignment(row, collegeById, branchById));
     map.set(userId, list);
   }
+
+  // Enforce single role invariant: filter each user's assignments to their highest assigned role
+  for (const [userId, userAssignments] of map) {
+    if (userAssignments.length > 1) {
+      const distinctRoles = [...new Set(userAssignments.map((a) => a.roleKey))];
+      if (distinctRoles.length > 1) {
+        // First role is dominant due to ORDER BY FIELD(...) in SQL query
+        const dominantRoleKey = userAssignments[0].roleKey;
+        map.set(
+          userId,
+          userAssignments.filter((a) => a.roleKey === dominantRoleKey),
+        );
+      }
+    }
+  }
+
   return map;
 }
 

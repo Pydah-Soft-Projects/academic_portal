@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, Fragment } from "react";
 import Link from "next/link";
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { isSuperAdminUser } from "@/lib/teaching-scope";
 import { apiFetch } from "@/lib/api";
 import {
   Users,
@@ -99,6 +100,8 @@ export type PrincipalDashboardData = {
     department: string;
     departmentName?: string;
     branchId?: number;
+    collegeName?: string;
+    collegeCode?: string;
     years?: string[];
     batches?: string;
     studentAttendance: string;
@@ -389,12 +392,20 @@ export function PrincipalDashboard({
   const DEPT_PAGE_SIZE = 5;
 
   // Determine effective role title
+  const isSuperAdmin =
+    roleType === "admin" ||
+    isSuperAdminUser(authorization);
   const isVp =
-    roleType === "vice_principal" ||
-    authorization?.roles?.some((r) => r.roleKey === "vice_principal");
-  const dashboardTitle = isVp ? "Vice Principal Dashboard" : "Principal Dashboard";
-  const userInitials = isVp ? "VP" : "P";
-  const userRoleLabel = isVp ? "Vice Principal" : "Principal";
+    !isSuperAdmin &&
+    (roleType === "vice_principal" ||
+      authorization?.roles?.some((r) => r.roleKey === "vice_principal"));
+  const dashboardTitle = isSuperAdmin
+    ? "Super Admin Dashboard"
+    : isVp
+      ? "Vice Principal Dashboard"
+      : "Principal Dashboard";
+  const userInitials = isSuperAdmin ? "SA" : isVp ? "VP" : "P";
+  const userRoleLabel = isSuperAdmin ? "Super Admin" : isVp ? "Vice Principal" : "Principal";
 
   // Build query parameters based on academic filter bar
   const queryParams = useMemo(() => {
@@ -491,10 +502,10 @@ export function PrincipalDashboard({
     });
   }, [current?.approvalsAndDeadlines?.pendingApprovalDetails, pendingCategoryFilter, pendingSearchQuery]);
 
-  // Reset department overview page when year filter changes
+  // Reset department overview page when year or college filter changes
   useEffect(() => {
     setDeptPage(1);
-  }, [overviewYearFilter]);
+  }, [overviewYearFilter, filters.collegeId]);
 
   // Lock body & main container scroll when any modal is active to prevent double vertical scrollbars
   useEffect(() => {
@@ -522,7 +533,7 @@ export function PrincipalDashboard({
     return list.slice(start, start + DEPT_PAGE_SIZE);
   }, [current?.departmentOverview, deptPage]);
 
-  if (loading) {
+  if (loading && !current) {
     return <PrincipalDashboardSkeleton />;
   }
 
@@ -558,7 +569,11 @@ export function PrincipalDashboard({
   if (!current) return null;
 
   return (
-    <div className="space-y-4 sm:space-y-5 pb-6 font-sans bg-background -mx-4 sm:-mx-6 -mt-6 p-4 sm:p-6">
+    <div
+      className={`space-y-4 sm:space-y-5 pb-6 font-sans bg-background -mx-4 sm:-mx-6 -mt-6 p-4 sm:p-6 transition-opacity duration-150 ${
+        loading ? "opacity-65 pointer-events-none" : "opacity-100"
+      }`}
+    >
       {/* 2. TOP METRIC CARDS ROW (6 CARDS) */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
         
@@ -743,18 +758,18 @@ export function PrincipalDashboard({
                   type="button"
                   onClick={() => {
                     const allExpanded = current.departmentOverview.every(
-                      (d) => expandedDepts[d.department]
+                      (d) => expandedDepts[String(d.branchId ?? d.department)]
                     );
                     const next: Record<string, boolean> = {};
                     current.departmentOverview.forEach((d) => {
-                      next[d.department] = !allExpanded;
+                      next[String(d.branchId ?? d.department)] = !allExpanded;
                     });
                     setExpandedDepts(next);
                   }}
                   className="text-[11px] font-semibold text-slate-500 hover:text-blue-600 px-2 py-0.5 rounded-md border border-slate-200/80 hover:border-blue-200 bg-white hover:bg-slate-50 transition cursor-pointer shadow-2xs"
                   title="Toggle all department year breakdowns"
                 >
-                  {current.departmentOverview.every((d) => expandedDepts[d.department])
+                  {current.departmentOverview.every((d) => expandedDepts[String(d.branchId ?? d.department)])
                     ? "Collapse All"
                     : "Expand All"}
                 </button>
@@ -807,7 +822,8 @@ export function PrincipalDashboard({
                 </thead>
                 <tbody className="divide-y divide-slate-100/70">
                   {paginatedDepartments.map((row) => {
-                    const isExpanded = Boolean(expandedDepts[row.department]);
+                    const deptKey = String(row.branchId ?? row.department);
+                    const isExpanded = Boolean(expandedDepts[deptKey]);
                     const hasYears = Boolean(row.yearBreakdown && row.yearBreakdown.length > 0);
 
                     // When filtered by specific year (e.g. Year 2)
@@ -826,13 +842,13 @@ export function PrincipalDashboard({
                       if (hasYears) {
                         setExpandedDepts((prev) => ({
                           ...prev,
-                          [row.department]: !prev[row.department],
+                          [deptKey]: !prev[deptKey],
                         }));
                       }
                     };
 
                     return (
-                      <Fragment key={row.department}>
+                      <Fragment key={deptKey}>
                         <tr
                           onClick={toggleExpand}
                           className={`transition-colors group cursor-pointer ${
@@ -863,6 +879,13 @@ export function PrincipalDashboard({
                                 <span className="text-xs sm:text-sm group-hover/dept:text-blue-600 transition-colors">
                                   {row.department}
                                 </span>
+                                {isSuperAdmin &&
+                                  (!filters.collegeId || filters.collegeId === "all") &&
+                                  (row.collegeCode || row.collegeName) && (
+                                    <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80">
+                                      {row.collegeCode || row.collegeName}
+                                    </span>
+                                  )}
                                 {hasYears && (
                                   <ChevronDown
                                     className={`h-3.5 w-3.5 transition-transform duration-200 ${
@@ -1921,17 +1944,17 @@ export function PrincipalDashboard({
                       type="button"
                       onClick={() => {
                         const allExpanded = current.departmentOverview.every(
-                          (d) => expandedDepts[d.department]
+                          (d) => expandedDepts[String(d.branchId ?? d.department)]
                         );
                         const next: Record<string, boolean> = {};
                         current.departmentOverview.forEach((d) => {
-                          next[d.department] = !allExpanded;
+                          next[String(d.branchId ?? d.department)] = !allExpanded;
                         });
                         setExpandedDepts(next);
                       }}
                       className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 px-2 py-0.5 rounded border border-blue-200 bg-blue-50/50 hover:bg-blue-50 transition cursor-pointer"
                     >
-                      {current.departmentOverview.every((d) => expandedDepts[d.department])
+                      {current.departmentOverview.every((d) => expandedDepts[String(d.branchId ?? d.department)])
                         ? "Collapse All"
                         : "Expand All"}
                     </button>
@@ -1951,19 +1974,20 @@ export function PrincipalDashboard({
                       </thead>
                     <tbody className="divide-y divide-slate-100">
                       {current.departmentOverview.map((row) => {
-                        const isExpanded = Boolean(expandedDepts[row.department]);
+                        const deptKey = String(row.branchId ?? row.department);
+                        const isExpanded = Boolean(expandedDepts[deptKey]);
                         const hasYears = Boolean(row.yearBreakdown && row.yearBreakdown.length > 0);
                         const toggleExpand = () => {
                           if (hasYears) {
                             setExpandedDepts((prev) => ({
                               ...prev,
-                              [row.department]: !prev[row.department],
+                              [deptKey]: !prev[deptKey],
                             }));
                           }
                         };
 
                         return (
-                          <Fragment key={row.department}>
+                          <Fragment key={deptKey}>
                             <tr
                               onClick={toggleExpand}
                               className={`transition-colors group cursor-pointer ${
@@ -1994,6 +2018,13 @@ export function PrincipalDashboard({
                                     <span className="text-xs sm:text-sm group-hover/dept:text-blue-600 transition-colors">
                                       {row.department}
                                     </span>
+                                    {isSuperAdmin &&
+                                      (!filters.collegeId || filters.collegeId === "all") &&
+                                      (row.collegeCode || row.collegeName) && (
+                                        <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200/80">
+                                          {row.collegeCode || row.collegeName}
+                                        </span>
+                                      )}
                                     {hasYears && (
                                       <ChevronDown
                                         className={`h-3.5 w-3.5 transition-transform duration-200 ${
@@ -2381,17 +2412,26 @@ export function PrincipalDashboard({
 
               {activeModal === "section_att" && (
                 <div className="space-y-2">
-                  {(current.slotAttendance || current.sectionAttendance).map((s, idx) => (
+                  {(current.slotAttendance || current.sectionAttendance).map((s: any, idx: number) => (
                     <div key={idx} className="p-3 bg-slate-50 rounded-xl flex items-center justify-between text-xs">
-                      <span className="font-bold text-slate-900">
-                        {s.slot || s.department}
-                        {s.totalClasses != null
-                          ? ` (${s.postedClasses || 0} of ${s.totalClasses} classes posted)`
-                          : s.sections != null
-                          ? ` (${s.sections} sections)`
-                          : ""}
-                      </span>
-                      <span className="font-black text-emerald-600 text-sm">{s.attendance}%</span>
+                      <div className="min-w-0">
+                        <span className="font-bold text-slate-900 block">
+                          {s.slot || s.department}
+                          {s.totalClasses != null
+                            ? ` (${s.postedClasses || 0} of ${s.totalClasses} classes posted)`
+                            : s.sections != null
+                            ? ` (${s.sections} sections)`
+                            : ""}
+                        </span>
+                        {(s.timing || (s.totalMarked != null && s.totalMarked > 0)) && (
+                          <span className="text-[11px] text-slate-500 block mt-0.5">
+                            {s.timing ? s.timing : ""}
+                            {s.timing && s.totalMarked > 0 ? " • " : ""}
+                            {s.totalMarked > 0 ? `${s.totalPresent || 0}/${s.totalMarked} students present` : ""}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-black text-emerald-600 text-sm shrink-0 ml-3">{s.attendance}%</span>
                     </div>
                   ))}
                 </div>

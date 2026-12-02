@@ -78,6 +78,23 @@ function todayIso() {
   return `${y}-${m}-${d}`;
 }
 
+function currentTimeIst(): string {
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const hh = String(ist.getUTCHours()).padStart(2, "0");
+  const mm = String(ist.getUTCMinutes()).padStart(2, "0");
+  const ss = String(ist.getUTCSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function formatTime12(t: string): string {
+  const [hStr, mStr] = t.split(":");
+  const h = Number(hStr);
+  if (!Number.isFinite(h)) return t;
+  const ampm = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 || 12;
+  return `${String(h12).padStart(2, "0")}:${mStr || "00"} ${ampm}`;
+}
+
 function asDate(value: string | null | undefined) {
   if (!value) return null;
   return String(value).slice(0, 10);
@@ -1122,6 +1139,19 @@ export async function postAttendance(
       new Error(`Cannot post attendance for future dates (${date}).`),
       { status: 400 },
     );
+  }
+  const slotStartTime = asTime(row.start_time);
+  if (date === today && !row.post_id && slotStartTime) {
+    const normalizedStart = slotStartTime.length === 5 ? `${slotStartTime}:00` : slotStartTime;
+    const nowTime = currentTimeIst();
+    if (nowTime < normalizedStart) {
+      throw Object.assign(
+        new Error(
+          `Cannot post attendance before the period starts (starts at ${formatTime12(normalizedStart)}).`,
+        ),
+        { status: 400 },
+      );
+    }
   }
   const holidays = await listCustomHolidays({
     startDate: date,
