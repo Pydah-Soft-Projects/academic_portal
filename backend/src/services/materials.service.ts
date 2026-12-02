@@ -172,60 +172,74 @@ async function toMaterialRecord(row: MaterialRow): Promise<MaterialRecord> {
   };
 }
 
+async function getAssignedSubjectIdsForStaff(staffLinkId: number | null): Promise<number[]> {
+  if (!staffLinkId) return [];
+  const rows = await queryAcademic<(RowDataPacket & { subject_id: number })[]>(
+    `
+    SELECT DISTINCT te.subject_id
+    FROM ap_timetable_entries te
+    INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
+    WHERE te.faculty_staff_link_id = ?
+      AND te.subject_id IS NOT NULL
+      AND tp.status = 'published'
+    `,
+    [staffLinkId],
+  );
+  return rows.map((r) => Number(r.subject_id)).filter((id) => Number.isFinite(id) && id > 0);
+}
+
 export async function listFacultyMaterials(
   authz: AuthzContext,
   filters: {
     subjectId?: number;
-    branchId?: number;
-    yearOfStudy?: number;
-    semesterNumber?: number;
-    sectionName?: string;
     academicYear?: string;
   } = {},
 ): Promise<MaterialRecord[]> {
   await ensureMaterialsSchema();
 
   const staffLinkId = await resolveStaffLinkIdForUser(authz.userId);
+  const isAdmin = authz.roles.some((r) =>
+    ["super_admin", "principal", "vice_principal", "hod"].includes(r.roleKey),
+  );
+
   const where: string[] = [];
   const params: unknown[] = [];
 
-  if (staffLinkId != null) {
-    where.push("(faculty_user_id = ? OR faculty_staff_link_id = ?)");
-    params.push(authz.userId, staffLinkId);
-  } else {
-    where.push("faculty_user_id = ?");
-    params.push(authz.userId);
+  if (!isAdmin) {
+    const assignedSubjectIds = await getAssignedSubjectIdsForStaff(staffLinkId);
+    if (assignedSubjectIds.length > 0) {
+      const placeholders = assignedSubjectIds.map(() => "?").join(",");
+      if (staffLinkId != null) {
+        where.push(`(faculty_user_id = ? OR faculty_staff_link_id = ? OR subject_id IN (${placeholders}))`);
+        params.push(authz.userId, staffLinkId, ...assignedSubjectIds);
+      } else {
+        where.push(`(faculty_user_id = ? OR subject_id IN (${placeholders}))`);
+        params.push(authz.userId, ...assignedSubjectIds);
+      }
+    } else if (staffLinkId != null) {
+      where.push("(faculty_user_id = ? OR faculty_staff_link_id = ?)");
+      params.push(authz.userId, staffLinkId);
+    } else {
+      where.push("faculty_user_id = ?");
+      params.push(authz.userId);
+    }
   }
 
   if (filters.subjectId) {
     where.push("subject_id = ?");
     params.push(filters.subjectId);
   }
-  if (filters.branchId) {
-    where.push("branch_id = ?");
-    params.push(filters.branchId);
-  }
-  if (filters.yearOfStudy) {
-    where.push("year_of_study = ?");
-    params.push(filters.yearOfStudy);
-  }
-  if (filters.semesterNumber) {
-    where.push("semester_number = ?");
-    params.push(filters.semesterNumber);
-  }
-  if (filters.sectionName) {
-    where.push("section_name = ?");
-    params.push(filters.sectionName);
-  }
-  if (filters.academicYear) {
+  if (filters.academicYear && filters.academicYear !== "all") {
     where.push("academic_year = ?");
     params.push(filters.academicYear);
   }
 
+  const whereClause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+
   const sql = `
     SELECT *
     FROM ap_subject_materials
-    WHERE ${where.join(" AND ")}
+    ${whereClause}
     ORDER BY created_at DESC, id DESC
   `;
 
@@ -367,8 +381,10 @@ export async function getMaterialSignedDownload(
   const isAdmin = authz.roles.some((r) =>
     ["super_admin", "principal", "vice_principal", "hod"].includes(r.roleKey),
   );
+  const assignedSubjectIds = isOwner || isAdmin ? [] : await getAssignedSubjectIdsForStaff(staffLinkId);
+  const hasSubject = assignedSubjectIds.includes(Number(row.subject_id));
 
-  if (!isOwner && !isAdmin) {
+  if (!isOwner && !isAdmin && !hasSubject) {
     throw Object.assign(new Error("Forbidden"), { status: 403 });
   }
 
