@@ -58,6 +58,9 @@ export type SubjectAttendanceDetailsData = {
   };
   metrics: {
     totalStudents: number;
+    totalClassesPlanned?: number;
+    totalSemesterPlanned?: number;
+    weeklyPeriods?: number;
     totalClassesConducted: number;
     averageAttendancePct: number;
     goodStandingCount: number;
@@ -298,7 +301,7 @@ export function SubjectAttendanceDetailsModal({
                 {subjectCode}
               </span>
               <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 border border-emerald-200">
-                {sectionName || "Section A"} {batch ? `· ${batch}` : ""}
+                {sectionName || "No Section"} {batch ? `· ${batch}` : ""}
               </span>
             </div>
             <h2 className="text-lg sm:text-xl font-bold text-navy-900 leading-tight">
@@ -381,7 +384,7 @@ export function SubjectAttendanceDetailsModal({
               </div>
 
               {/* 2. Key Summary KPIs */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                 <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
                   <div className="flex items-center gap-1.5 text-slate-500 text-xs font-medium">
                     <Users className="h-3.5 w-3.5 text-cyan-600" />
@@ -395,13 +398,30 @@ export function SubjectAttendanceDetailsModal({
 
                 <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
                   <div className="flex items-center gap-1.5 text-slate-500 text-xs font-medium">
+                    <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                    <span>Planned</span>
+                  </div>
+                  <p className="text-xl sm:text-2xl font-black text-navy-900 mt-1">
+                    {data.metrics.totalClassesPlanned ?? data.metrics.totalClassesConducted}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    To date{data.metrics.totalSemesterPlanned ? ` (Sem: ${data.metrics.totalSemesterPlanned})` : ""}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+                  <div className="flex items-center gap-1.5 text-slate-500 text-xs font-medium">
                     <Clock className="h-3.5 w-3.5 text-amber-600" />
                     <span>Conducted</span>
                   </div>
                   <p className="text-xl sm:text-2xl font-black text-navy-900 mt-1">
                     {data.metrics.totalClassesConducted}
                   </p>
-                  <p className="text-[10px] text-slate-400">Classes posted</p>
+                  <p className="text-[10px] text-slate-400">
+                    {(data.metrics.totalClassesPlanned ?? 0) > 0
+                      ? `${Math.round((data.metrics.totalClassesConducted / (data.metrics.totalClassesPlanned ?? 1)) * 100)}% of planned`
+                      : "Classes posted"}
+                  </p>
                 </div>
 
                 <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
@@ -426,7 +446,7 @@ export function SubjectAttendanceDetailsModal({
                   <p className="text-[10px] text-slate-400">{data.metrics.eligiblePct}% of class</p>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs col-span-2 sm:col-span-1">
+                <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
                   <div className="flex items-center gap-1.5 text-rose-600 text-xs font-medium">
                     <UserX className="h-3.5 w-3.5" />
                     <span>Shortage (&lt;75%)</span>
@@ -462,7 +482,8 @@ export function SubjectAttendanceDetailsModal({
                     <div className="flex items-center gap-2">
                       <Clock className="h-3.5 w-3.5 text-brand-600" />
                       <span>
-                        Posted Timetable Slots ({data.sessionsSummary.length} conducted sessions)
+                        Posted Timetable Slots ({data.metrics.totalClassesConducted} of{" "}
+                        {data.metrics.totalClassesPlanned ?? data.metrics.totalClassesConducted} planned to date)
                       </span>
                     </div>
                     {showSessions ? (

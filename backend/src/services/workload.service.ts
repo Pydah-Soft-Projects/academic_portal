@@ -454,7 +454,7 @@ function slotSignature(
   return `${label ?? ""}:${startTime ?? ""}:${endTime ?? ""}`;
 }
 
-async function buildFacultyTimetable(assignments: MappedAssignment[]) {
+export async function buildFacultyTimetable(assignments: MappedAssignment[]) {
   if (!assignments.length) return null;
 
   const templateCounts = new Map<number, number>();

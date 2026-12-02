@@ -1,6 +1,7 @@
 import type { RowDataPacket } from "mysql2";
 import { queryAcademic, queryStudent } from "../db/pools.js";
 import {
+  buildFacultyTimetable,
   getFacultyWorkloadDetail,
   type WorkloadFilters,
 } from "./workload.service.js";
@@ -173,7 +174,110 @@ function enrichAssignments(
   }));
 }
 
-async function loadClassSlotsByDay(staffLinkId: number): Promise<Map<DayCode, TimingSlotRef[]>> {
+const ACTIVE_STUDENT_STATUS_SQL =
+  "(student_status IS NULL OR TRIM(student_status) = '' OR LOWER(TRIM(student_status)) IN ('regular', 'reguler', 'active', 're-joined', 'rejoined'))";
+const DETAINED_STUDENT_STATUS_SQL = "LOWER(TRIM(COALESCE(student_status, ''))) = 'detained'";
+const COMPLETED_STUDENT_STATUS_SQL =
+  "LOWER(TRIM(COALESCE(student_status, ''))) IN ('course completed', 'course complated')";
+
+async function filterActiveSemesterAssignments<
+  T extends {
+    branchId: number;
+    batch: string;
+    year: number | null;
+    semester: number | null;
+    section: string | null;
+  },
+>(assignments: T[]): Promise<T[]> {
+  if (!assignments.length) return assignments;
+
+  const statusCache = new Map<string, boolean>();
+  const active: T[] = [];
+
+  for (const item of assignments) {
+    const key = `${item.branchId}|${item.batch ?? ""}|${item.year ?? ""}|${item.semester ?? ""}|${item.section ?? ""}`;
+    if (statusCache.has(key)) {
+      if (statusCache.get(key)) active.push(item);
+      continue;
+    }
+
+    if (!item.branchId || !item.year || !item.semester) {
+      statusCache.set(key, true);
+      active.push(item);
+      continue;
+    }
+
+    const exactWhere = ["branch_id = ?", "current_year = ?", "current_semester = ?"];
+    const exactParams: unknown[] = [item.branchId, item.year, item.semester];
+    if (item.batch) {
+      exactWhere.push("batch = ?");
+      exactParams.push(item.batch);
+    }
+    if (item.section) {
+      exactWhere.push("section = ?");
+      exactParams.push(item.section);
+    }
+
+    const regRows = await queryStudent<(RowDataPacket & { cnt: number })[]>(
+      `SELECT COUNT(DISTINCT id) AS cnt FROM students WHERE ${exactWhere.join(" AND ")} AND ${ACTIVE_STUDENT_STATUS_SQL}`,
+      exactParams,
+    );
+    const regularCount = Number(regRows[0]?.cnt ?? 0);
+
+    if (regularCount > 0) {
+      statusCache.set(key, true);
+      active.push(item);
+      continue;
+    }
+
+    const detRows = await queryStudent<(RowDataPacket & { cnt: number })[]>(
+      `SELECT COUNT(DISTINCT id) AS cnt FROM students WHERE ${exactWhere.join(" AND ")} AND ${DETAINED_STUDENT_STATUS_SQL}`,
+      exactParams,
+    );
+    const detainedCount = Number(detRows[0]?.cnt ?? 0);
+
+    let promotedCount = 0;
+    if (item.batch) {
+      const targetTermOrder = item.year * 10 + item.semester;
+      const batchWhere = ["branch_id = ?", "batch = ?"];
+      const batchParams: unknown[] = [item.branchId, item.batch];
+      if (item.section) {
+        batchWhere.push("(section = ? OR section IS NULL)");
+        batchParams.push(item.section);
+      }
+      const promoRows = await queryStudent<
+        (RowDataPacket & { promoted_cnt: number; completed_cnt: number })[]
+      >(
+        `
+        SELECT
+          SUM(CASE WHEN ${ACTIVE_STUDENT_STATUS_SQL} AND (COALESCE(current_year, 0) * 10 + COALESCE(current_semester, 0)) > ? THEN 1 ELSE 0 END) AS promoted_cnt,
+          SUM(CASE WHEN ${COMPLETED_STUDENT_STATUS_SQL} THEN 1 ELSE 0 END) AS completed_cnt
+        FROM students
+        WHERE ${batchWhere.join(" AND ")}
+        `,
+        [targetTermOrder, ...batchParams],
+      );
+      promotedCount =
+        Number(promoRows[0]?.promoted_cnt ?? 0) + Number(promoRows[0]?.completed_cnt ?? 0);
+    }
+
+    // Keep only if it's NOT a promoted / detained-only old semester
+    const isActive = detainedCount === 0 && promotedCount === 0;
+    statusCache.set(key, isActive);
+    if (isActive) active.push(item);
+  }
+
+  return active;
+}
+
+async function loadClassSlotsByDay(
+  staffLinkId: number,
+  activePlanIds?: number[],
+): Promise<Map<DayCode, TimingSlotRef[]>> {
+  const planFilter =
+    activePlanIds && activePlanIds.length > 0
+      ? `AND p.id IN (${activePlanIds.map(() => "?").join(",")})`
+      : "";
   const templateRows = await queryAcademic<(RowDataPacket & { timing_template_id: number })[]>(
     `
     SELECT DISTINCT p.timing_template_id
@@ -181,8 +285,9 @@ async function loadClassSlotsByDay(staffLinkId: number): Promise<Map<DayCode, Ti
     INNER JOIN ap_timetable_plans p ON p.id = e.plan_id AND p.status = 'published'
     WHERE e.faculty_staff_link_id = ?
       AND p.timing_template_id IS NOT NULL
+      ${planFilter}
     `,
-    [staffLinkId],
+    activePlanIds && activePlanIds.length > 0 ? [staffLinkId, ...activePlanIds] : [staffLinkId],
   );
 
   const byDay = new Map<DayCode, Map<string, TimingSlotRef>>();
@@ -310,9 +415,30 @@ export async function getMyTimetable(
     };
   }
 
-  const catalog = await loadCatalogMaps(detail.assignments);
-  const assignments = enrichAssignments(detail.assignments, catalog);
-  const classSlotsByDay = await loadClassSlotsByDay(staffLinkId);
+  const activeDetailAssignments = await filterActiveSemesterAssignments(detail.assignments);
+  const catalog = await loadCatalogMaps(activeDetailAssignments);
+  const assignments = enrichAssignments(activeDetailAssignments, catalog);
+  const activePlanIds = [...new Set(activeDetailAssignments.map((a) => a.planId).filter(Boolean))];
+  const classSlotsByDay = await loadClassSlotsByDay(staffLinkId, activePlanIds);
+  const activeTimetable = await buildFacultyTimetable(activeDetailAssignments);
+
+  let theoryCount = 0;
+  let labCount = 0;
+  let totalMinutes = 0;
+  const activeSubjectKeys = new Set<string>();
+  const activeSectionKeys = new Set<string>();
+  for (const a of activeDetailAssignments) {
+    if (String(a.entryType).toLowerCase() === "lab") {
+      labCount++;
+    } else {
+      theoryCount++;
+    }
+    totalMinutes += Number(a.minutes || 0);
+    if (a.subjectId || a.subjectCode || a.subjectName) {
+      activeSubjectKeys.add(`${a.subjectId ?? ""}:${a.subjectCode ?? ""}:${a.subjectName ?? ""}`);
+    }
+    activeSectionKeys.add(`${a.branchId}:${a.batch}:${a.year ?? ""}:${a.semester ?? ""}:${a.section ?? ""}`);
+  }
 
   const weekDays: MyTimetableDay[] = WEEK_DAYS.map((day) => {
     const dayAssignments = assignments.filter((item) => item.dayOfWeek === day);
@@ -337,16 +463,16 @@ export async function getMyTimetable(
       department: detail.department,
     },
     summary: {
-      periodsThisWeek: detail.periodsPerWeek,
-      theory: detail.theory,
-      lab: detail.lab,
-      hoursPerWeek: detail.hoursPerWeek,
-      subjects: detail.subjects,
-      sections: detail.sections,
+      periodsThisWeek: activeDetailAssignments.length,
+      theory: theoryCount,
+      lab: labCount,
+      hoursPerWeek: Math.round((totalMinutes / 60) * 10) / 10,
+      subjects: activeSubjectKeys.size,
+      sections: activeSectionKeys.size,
     },
     weekDays,
     assignments,
-    timetable: detail.timetable,
+    timetable: activeTimetable,
     source: detail.source,
     published: detail.assignments.length > 0,
   };
