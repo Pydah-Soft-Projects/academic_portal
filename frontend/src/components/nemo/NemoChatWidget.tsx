@@ -446,12 +446,15 @@ export function NemoChatWidget() {
 
     return () => {
       isCancelled = true;
-      // Complete teardown on unmount
-      if (activeChatRoot) {
-        try {
-          activeChatRoot.unmount();
-        } catch {}
-        activeChatRoot = null;
+      // Complete teardown on unmount; defer root.unmount() out of React's commit/render phase
+      const rootToUnmount = activeChatRoot;
+      activeChatRoot = null;
+      if (rootToUnmount) {
+        setTimeout(() => {
+          try {
+            rootToUnmount.unmount();
+          } catch {}
+        }, 0);
       }
       document
         .querySelectorAll("#nemo-ai-chat-root, #pydah-ai-chat-root, .nemo-ai-root")

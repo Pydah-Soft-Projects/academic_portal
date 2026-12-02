@@ -1015,12 +1015,12 @@ function PeriodEditModal({
         const m = masterEntries[i];
         const b = currentOverride.batches[i];
         if (!b) return true;
-        const mSubId = m.subjectId != null ? String(m.subjectId) : "";
-        const mSubName = (m.customLabel || m.subjectName || "").trim().toLowerCase();
-        const mFac = (m.facultyHrmsId || "").trim();
-        const bSubId = (b.subjectId || "").trim();
-        const bSubName = (b.customLabel || b.subjectName || "").trim().toLowerCase();
-        const bFac = (b.hrmsEmployeeId || "").trim();
+        const mSubId = m.subjectId != null ? String(m.subjectId).trim() : "";
+        const mSubName = String(m.customLabel || m.subjectName || "").trim().toLowerCase();
+        const mFac = String(m.facultyHrmsId || "").trim();
+        const bSubId = b.subjectId != null ? String(b.subjectId).trim() : "";
+        const bSubName = String(b.customLabel || b.subjectName || "").trim().toLowerCase();
+        const bFac = String(b.hrmsEmployeeId || "").trim();
         if (((bSubId && mSubId) ? bSubId !== mSubId : bSubName !== mSubName) || bFac !== mFac) {
           return true;
         }
@@ -1029,9 +1029,9 @@ function PeriodEditModal({
     }
     return Boolean(
       isMasterSplit ||
-        currentOverride.subjectId !== (masterEntry?.subjectId != null ? String(masterEntry.subjectId) : "") ||
-        currentOverride.hrmsEmployeeId !== (masterEntry?.facultyHrmsId || "") ||
-        (currentOverride.customLabel || "").trim().toLowerCase() !== (masterEntry?.customLabel || "").trim().toLowerCase()
+        String(currentOverride.subjectId ?? "").trim() !== (masterEntry?.subjectId != null ? String(masterEntry.subjectId).trim() : "") ||
+        String(currentOverride.hrmsEmployeeId ?? "").trim() !== String(masterEntry?.facultyHrmsId || "").trim() ||
+        String(currentOverride.customLabel || "").trim().toLowerCase() !== String(masterEntry?.customLabel || "").trim().toLowerCase()
     );
   }, [currentOverride, isMasterSplit, masterEntries, masterEntry]);
 
@@ -3327,10 +3327,11 @@ export function TodayTimetableView() {
     return dayCellMap[slotId] ?? null;
   }
 
-  function isCohortPeriodChanged(cohort: AllBatchesCohort, slotId: number): boolean {
-    const override = cohort.overrides?.[slotId];
+  function hasOverrideChangedFromMaster(
+    override: PeriodOverride | undefined,
+    cell: SlotCell | null,
+  ): boolean {
     if (!override) return false;
-    const cell = getCohortMasterCell(cohort, slotId);
     const masterEntries =
       cell?.entries && cell.entries.length > 0
         ? cell.entries
@@ -3345,12 +3346,12 @@ export function TodayTimetableView() {
         const m = masterEntries[i];
         const b = override.batches[i];
         if (!b) return true;
-        const mSubId = m.subjectId != null ? String(m.subjectId) : "";
-        const mSubName = (m.customLabel || m.subjectName || "").trim().toLowerCase();
-        const mFac = (m.facultyHrmsId || "").trim();
-        const bSubId = (b.subjectId || "").trim();
-        const bSubName = (b.customLabel || b.subjectName || "").trim().toLowerCase();
-        const bFac = (b.hrmsEmployeeId || "").trim();
+        const mSubId = m.subjectId != null ? String(m.subjectId).trim() : "";
+        const mSubName = String(m.customLabel || m.subjectName || "").trim().toLowerCase();
+        const mFac = String(m.facultyHrmsId || "").trim();
+        const bSubId = b.subjectId != null ? String(b.subjectId).trim() : "";
+        const bSubName = String(b.customLabel || b.subjectName || "").trim().toLowerCase();
+        const bFac = String(b.hrmsEmployeeId || "").trim();
         const subMatch = (bSubId && mSubId) ? bSubId === mSubId : bSubName === mSubName;
         const facMatch = bFac === mFac;
         if (!subMatch || !facMatch) return true;
@@ -3366,17 +3367,21 @@ export function TodayTimetableView() {
     if (!master) {
       return Boolean(override.subjectId || override.hrmsEmployeeId || override.customLabel || override.subjectName);
     }
-    const masterSubId = master.subjectId != null ? String(master.subjectId) : "";
-    const masterSubName = (master.customLabel || master.subjectName || "").trim().toLowerCase();
-    const masterFacHrms = (master.facultyHrmsId || "").trim();
+    const masterSubId = master.subjectId != null ? String(master.subjectId).trim() : "";
+    const masterSubName = String(master.customLabel || master.subjectName || "").trim().toLowerCase();
+    const masterFacHrms = String(master.facultyHrmsId || "").trim();
 
-    const overSubId = (override.subjectId || "").trim();
-    const overSubName = (override.customLabel || override.subjectName || "").trim().toLowerCase();
-    const overFacHrms = (override.hrmsEmployeeId || "").trim();
+    const overSubId = override.subjectId != null ? String(override.subjectId).trim() : "";
+    const overSubName = String(override.customLabel || override.subjectName || "").trim().toLowerCase();
+    const overFacHrms = String(override.hrmsEmployeeId || "").trim();
 
     const subjectMatches = (overSubId && masterSubId) ? overSubId === masterSubId : overSubName === masterSubName;
     const facultyMatches = overFacHrms === masterFacHrms;
     return !subjectMatches || !facultyMatches;
+  }
+
+  function isCohortPeriodChanged(cohort: AllBatchesCohort, slotId: number): boolean {
+    return hasOverrideChangedFromMaster(cohort.overrides?.[slotId], getCohortMasterCell(cohort, slotId));
   }
 
   /**
@@ -3385,55 +3390,7 @@ export function TodayTimetableView() {
    * Returns FALSE if period matches master timetable (green card)
    */
   function isPeriodChanged(slotId: number): boolean {
-    const override = overrides[slotId];
-    if (!override) return false;
-    const cell = getSingleMasterCell(slotId);
-    const masterEntries =
-      cell?.entries && cell.entries.length > 0
-        ? cell.entries
-        : cell?.entry
-        ? [cell.entry]
-        : [];
-
-    if (override.isSplit) {
-      if (masterEntries.length <= 1) return true;
-      if (!override.batches || override.batches.length !== masterEntries.length) return true;
-      for (let i = 0; i < masterEntries.length; i++) {
-        const m = masterEntries[i];
-        const b = override.batches[i];
-        if (!b) return true;
-        const mSubId = m.subjectId != null ? String(m.subjectId) : "";
-        const mSubName = (m.customLabel || m.subjectName || "").trim().toLowerCase();
-        const mFac = (m.facultyHrmsId || "").trim();
-        const bSubId = (b.subjectId || "").trim();
-        const bSubName = (b.customLabel || b.subjectName || "").trim().toLowerCase();
-        const bFac = (b.hrmsEmployeeId || "").trim();
-        const subMatch = (bSubId && mSubId) ? bSubId === mSubId : bSubName === mSubName;
-        const facMatch = bFac === mFac;
-        if (!subMatch || !facMatch) return true;
-      }
-      return false;
-    }
-
-    if (masterEntries.length > 1) {
-      // Master has split sections; override turns it into a single combined period
-      return true;
-    }
-    const master = masterEntries[0] ?? null;
-    if (!master) {
-      return Boolean(override.subjectId || override.hrmsEmployeeId || override.customLabel || override.subjectName);
-    }
-    const masterSubId = master.subjectId != null ? String(master.subjectId) : "";
-    const masterSubName = (master.customLabel || master.subjectName || "").trim().toLowerCase();
-    const masterFacHrms = (master.facultyHrmsId || "").trim();
-
-    const overSubId = (override.subjectId || "").trim();
-    const overSubName = (override.customLabel || override.subjectName || "").trim().toLowerCase();
-    const overFacHrms = (override.hrmsEmployeeId || "").trim();
-
-    const subjectMatches = (overSubId && masterSubId) ? overSubId === masterSubId : overSubName === masterSubName;
-    const facultyMatches = overFacHrms === masterFacHrms;
-    return !subjectMatches || !facultyMatches;
+    return hasOverrideChangedFromMaster(overrides[slotId], getSingleMasterCell(slotId));
   }
 
   function prevDay() {
