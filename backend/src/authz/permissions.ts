@@ -11,6 +11,8 @@ export const PERMISSIONS = [
   "students.view",
   "faculty.view",
   "my_timetable.view",
+  "materials.view",
+  "materials.upload",
   "timetable.view",
   "timetable.edit",
   "timetable.publish",
@@ -126,6 +128,8 @@ const VIEW_ACADEMIC: Permission[] = [
   "students.view",
   "faculty.view",
   "my_timetable.view",
+  "materials.view",
+  "materials.upload",
   "timetable.view",
   "today_timetable.view",
   "combined_timetable.view",
@@ -175,6 +179,8 @@ const ROLE_PERMISSIONS_BASE: Record<RoleKey, Permission[]> = {
     "internal_marks.edit",
     "internal_marks_mgmt.view",
     "internal_marks_mgmt.edit",
+    "materials.view",
+    "materials.upload",
   ],
 
   vice_principal: [
@@ -215,6 +221,8 @@ const ROLE_PERMISSIONS_BASE: Record<RoleKey, Permission[]> = {
     "internal_marks.edit",
     "internal_marks_mgmt.view",
     "internal_marks_mgmt.edit",
+    "materials.view",
+    "materials.upload",
   ],
 
   hod: [
@@ -245,6 +253,8 @@ const ROLE_PERMISSIONS_BASE: Record<RoleKey, Permission[]> = {
     "internal_marks.edit",
     "internal_marks_mgmt.view",
     "internal_marks_mgmt.edit",
+    "materials.view",
+    "materials.upload",
   ],
 
   /** Class Teacher / Section In-Charge — class student roster, section attendance & mentoring. */
@@ -264,6 +274,8 @@ const ROLE_PERMISSIONS_BASE: Record<RoleKey, Permission[]> = {
     ...MENTORING_FULL,
     "internal_marks.view",
     "internal_marks.edit",
+    "materials.view",
+    "materials.upload",
     "user_management.view",
     "reports.view",
   ],
@@ -282,6 +294,8 @@ const ROLE_PERMISSIONS_BASE: Record<RoleKey, Permission[]> = {
     ...MENTORING_MENTOR,
     "internal_marks.view",
     "internal_marks.edit",
+    "materials.view",
+    "materials.upload",
     "user_management.view",
   ],
 };

@@ -39,6 +39,7 @@ import {
   UserCog,
   Settings,
   GitMerge,
+  FolderUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -71,6 +72,7 @@ const SIDEBAR_ICON_MAP: Record<string, React.ComponentType<{ className?: string 
   UserCog,
   Settings,
   GitMerge,
+  FolderUp,
 };
 
 const GROUP_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {

@@ -57,6 +57,18 @@ const PERMISSION_META: Record<
     displayName: "View My Timetable",
     description: "View personal teaching timetable",
   },
+  "materials.view": {
+    module: "academics",
+    action: "view",
+    displayName: "View Study Materials",
+    description: "Access the Study Materials page and view or download uploaded subject materials",
+  },
+  "materials.upload": {
+    module: "academics",
+    action: "upload",
+    displayName: "Upload & Manage Study Materials",
+    description: "Upload, manage, and delete course materials in S3 for assigned subjects and classes",
+  },
   "timetable.view": {
     module: "timetable",
     action: "view",

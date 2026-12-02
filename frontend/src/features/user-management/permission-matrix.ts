@@ -89,6 +89,18 @@ export const PERMISSION_PRESENTATION: Record<
     description: "View personal teaching timetable.",
     kind: "read",
   },
+  "materials.view": {
+    key: "materials.view",
+    label: "View Study Materials",
+    description: "Access the Study Materials page and view or download uploaded subject materials.",
+    kind: "read",
+  },
+  "materials.upload": {
+    key: "materials.upload",
+    label: "Upload & Manage Study Materials",
+    description: "Upload, manage, and delete course materials in S3 for assigned subjects and classes.",
+    kind: "write",
+  },
   "timetable.edit": {
     key: "timetable.edit",
     label: "Create / Edit Draft & Configure Timings",
@@ -380,6 +392,14 @@ export const PERMISSION_MATRIX_MODULES: MatrixModuleDef[] = [
     iconName: "CalendarCheck",
     sidebarUnlockPermissions: ["my_timetable.view"],
     permissions: [asDef("my_timetable.view")],
+  },
+  {
+    group: "Academics",
+    label: "Study Materials",
+    href: "/materials",
+    iconName: "FolderUp",
+    sidebarUnlockPermissions: ["materials.view", "materials.upload"],
+    permissions: [asDef("materials.view"), asDef("materials.upload")],
   },
   {
     group: "Academics",

@@ -28,7 +28,8 @@ export function TopHeader({ onMenuClick }: Props) {
   const currentTitle = breadcrumbs.length > 0 ? breadcrumbs[breadcrumbs.length - 1].label : "Staff Portal";
 
   const isDashboard = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
-  const showDateAndScopeControls = isDashboard || teachingStaffOnly;
+  const isMaterialsPage = pathname === "/materials" || pathname.startsWith("/materials/");
+  const showDateAndScopeControls = !isMaterialsPage && (isDashboard || teachingStaffOnly);
   const isPrincipal = isPrincipalOrVpUser(authorization);
   const isSuperAdmin = isSuperAdminUser(authorization);
   const accessibleColleges = useMemo(() => {

@@ -73,4 +73,10 @@ export const env = {
       process.env.AP_BOOTSTRAP_SUPERADMIN_PASSWORD?.trim() ||
       (process.env.NODE_ENV === "production" ? "" : "super admin 123"),
   },
+  aws: {
+    region: process.env.AWS_REGION?.trim() || "ap-south-1",
+    accessKeyId: process.env.AWS_ACCESS_KEY_ID?.trim() || "",
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY?.trim() || "",
+    s3BucketName: process.env.S3_BUCKET_NAME?.trim() || "",
+  },
 };

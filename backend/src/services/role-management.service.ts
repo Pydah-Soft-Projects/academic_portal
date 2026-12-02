@@ -150,8 +150,76 @@ export async function ensureTimetableRequestPermissions() {
   }
 }
 
+let materialsPermissionsEnsured = false;
+export async function ensureMaterialsPermissions() {
+  if (materialsPermissionsEnsured) return;
+  try {
+    const existing = await queryAcademic<(RowDataPacket & { permission_key: string })[]>(
+      `SELECT permission_key FROM ap_permissions WHERE permission_key IN ('materials.view', 'materials.upload')`,
+    );
+    const existingSet = new Set(existing.map((r) => String(r.permission_key)));
+
+    const meta = [
+      {
+        key: "materials.view",
+        module: "academics",
+        action: "view",
+        displayName: "View Study Materials",
+        description: "Access the Study Materials page and view or download uploaded subject materials",
+      },
+      {
+        key: "materials.upload",
+        module: "academics",
+        action: "upload",
+        displayName: "Upload & Manage Study Materials",
+        description: "Upload, manage, and delete course materials in AWS S3 for assigned subjects and classes",
+      },
+    ];
+
+    for (const m of meta) {
+      await executeAcademic(
+        `INSERT INTO ap_permissions (permission_key, module, action, display_name, description, is_active)
+         VALUES (?, ?, ?, ?, ?, 1)
+         ON DUPLICATE KEY UPDATE display_name = VALUES(display_name), description = VALUES(description), is_active = 1`,
+        [m.key, m.module, m.action, m.displayName, m.description],
+      );
+    }
+
+    // Only grant default role permissions when a permission key is newly created,
+    // so subsequent admin revocations in User Management / Roles & Permissions are preserved.
+    const newlyAddedKeys = meta.map((m) => m.key).filter((k) => !existingSet.has(k));
+    if (newlyAddedKeys.length > 0) {
+      const defaultRoles = ["super_admin", "principal", "vice_principal", "hod", "class_teacher", "staff"];
+      for (const roleKey of defaultRoles) {
+        const roles = await queryAcademic<RoleRow[]>(
+          `SELECT id FROM ap_roles WHERE role_key = ? LIMIT 1`,
+          [roleKey],
+        );
+        if (!roles[0]) continue;
+        const roleId = roles[0].id;
+        for (const pKey of newlyAddedKeys) {
+          const perms = await queryAcademic<{ id: number }[]>(
+            `SELECT id FROM ap_permissions WHERE permission_key = ? LIMIT 1`,
+            [pKey],
+          );
+          if (!perms[0]) continue;
+          await executeAcademic(
+            `INSERT IGNORE INTO ap_role_permissions (role_id, permission_id) VALUES (?, ?)`,
+            [roleId, perms[0].id],
+          );
+        }
+      }
+    }
+
+    materialsPermissionsEnsured = true;
+  } catch {
+    // best-effort
+  }
+}
+
 export async function listPermissionsCatalog(): Promise<PermissionDto[]> {
   await ensureTimetableRequestPermissions();
+  await ensureMaterialsPermissions();
   const rows = await queryAcademic<
     (RowDataPacket & {
       id: number;

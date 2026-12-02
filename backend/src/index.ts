@@ -7,6 +7,7 @@ import morgan from "morgan";
 import { env } from "./config/env.js";
 import { loadSession, requireAuth, type AuthedRequest } from "./middleware/auth.middleware.js";
 import { ensureAuthSchema } from "./services/auth.service.js";
+import { ensureMaterialsPermissions } from "./services/role-management.service.js";
 import { healthRouter } from "./routes/health.route.js";
 import { authRouter, sendCurrentUser } from "./routes/auth.route.js";
 import { commandCenterRouter } from "./routes/command-center.route.js";
@@ -39,6 +40,7 @@ import { hodRouter } from "./routes/hod.route.js";
 import { timetableRequestsRouter } from "./routes/timetable-requests.route.js";
 import { staffRouter } from "./routes/staff.route.js";
 import { subjectAttendanceRouter } from "./routes/subject-attendance.route.js";
+import { materialsRouter } from "./routes/materials.route.js";
 import { aiRouter } from "./ai/index.js";
 
 const app = express();
@@ -109,6 +111,7 @@ app.use("/api/subject-attendance", subjectAttendanceRouter);
 app.use("/api/class-teacher", classTeacherRouter);
 app.use("/api/principal-dashboard", principalDashboardRouter);
 app.use("/api/hod", hodRouter);
+app.use("/api/materials", materialsRouter);
 
 app.use(
   (
@@ -147,6 +150,7 @@ if (env.nodeEnv === "production" && !env.auth.secureCookies) {
 }
 
 ensureAuthSchema()
+  .then(() => ensureMaterialsPermissions())
   .catch((error) => {
     console.error("Failed to ensure auth schema:", error);
   })
