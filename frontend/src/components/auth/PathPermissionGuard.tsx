@@ -92,7 +92,7 @@ function requiredPermissionsForPath(pathname: string): string[] | null {
     return ["dashboard.view", "my_timetable.view", "faculty.view", "students.view", "workload.view"];
   }
   if (pathname.startsWith("/staff")) {
-    return ["faculty.view", "students.view", "workload.view", "dashboard.view"];
+    return ["faculty.view", "workload.view"];
   }
   if (pathname.startsWith("/achievements")) {
     return ["dashboard.view", "faculty.view", "my_timetable.view", "workload.view"];

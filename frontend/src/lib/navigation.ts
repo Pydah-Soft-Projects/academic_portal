@@ -65,7 +65,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Staff",
         href: "/staff",
         icon: Users,
-        permissions: ["faculty.view", "students.view", "workload.view", "dashboard.view"],
+        permissions: ["faculty.view", "workload.view"],
       },
       {
         label: "My Achievements",

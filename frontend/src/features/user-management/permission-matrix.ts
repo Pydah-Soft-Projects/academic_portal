@@ -73,8 +73,8 @@ export const PERMISSION_PRESENTATION: Record<
   },
   "faculty.view": {
     key: "faculty.view",
-    label: "View Faculty & Departments",
-    description: "View faculty directory and department listings from HRMS-linked staff.",
+    label: "View Staff & Faculty Directory",
+    description: "View the Staff directory (/staff), staff profiles, and faculty department listings from HRMS-linked staff.",
     kind: "read",
   },
   "timetable.view": {
@@ -384,6 +384,15 @@ export const PERMISSION_MATRIX_MODULES: MatrixModuleDef[] = [
     iconName: "GraduationCap",
     sidebarUnlockPermissions: ["students.view"],
     permissions: [asDef("students.view")],
+  },
+  {
+    group: "Academics",
+    label: "Staff",
+    href: "/staff",
+    iconName: "Users",
+    sidebarUnlockPermissions: ["faculty.view", "workload.view"],
+    accessNote: "Unlocks the Staff directory (/staff) and staff profile details.",
+    permissions: [asDef("faculty.view")],
   },
   {
     group: "Academics",

@@ -44,7 +44,7 @@ async function scopedCollegeNames(req: AuthedRequest): Promise<string[] | undefi
 // GET /api/staff - Overview of all staff with designations, subjects teaching, daily slots, and attendance status
 staffRouter.get(
   "/",
-  requirePermission("faculty.view", "students.view", "workload.view", "dashboard.view"),
+  requirePermission("faculty.view", "workload.view"),
   async (req: AuthedRequest, res, next) => {
     try {
       const collegeNames = await scopedCollegeNames(req);
