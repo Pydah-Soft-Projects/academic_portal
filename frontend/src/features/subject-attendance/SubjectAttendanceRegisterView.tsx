@@ -7,7 +7,10 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { TableSkeleton } from "@/components/ui/TableSkeleton";
 import { AcademicFilterBar } from "@/components/layout/AcademicFilterBar";
-import { useAcademicContext } from "@/components/layout/AcademicProvider";
+import { useAcademicContext, type AcademicMasters } from "@/components/layout/AcademicProvider";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { isTeachingStaffOnly } from "@/lib/teaching-scope";
+import { StaffSubjectAttendanceView } from "./StaffSubjectAttendanceView";
 import { apiFetch } from "@/lib/api";
 import {
   Save,
@@ -49,8 +52,29 @@ type StudentAttendanceRecord = {
   classesPresent: number;
 };
 
+type FacultyAllotmentItem = {
+  subjectId: number;
+  branchId: number;
+  yearOfStudy: number | null;
+  semesterNumber: number | null;
+  sectionName: string | null;
+};
+
 export function SubjectAttendanceRegisterView() {
-  const { filters, masters } = useAcademicContext();
+  const { authorization } = useAuth();
+  if (isTeachingStaffOnly(authorization)) {
+    return <StaffSubjectAttendanceView />;
+  }
+  return <AdminSubjectAttendanceRegisterView />;
+}
+
+function AdminSubjectAttendanceRegisterView() {
+  const { filters, setFilters, masters } = useAcademicContext();
+  const { authorization } = useAuth();
+  const teachingStaffOnly = isTeachingStaffOnly(authorization);
+
+  const [facultyAllotments, setFacultyAllotments] = useState<FacultyAllotmentItem[]>([]);
+  const [facultyAllotmentsLoaded, setFacultyAllotmentsLoaded] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -94,11 +118,148 @@ export function SubjectAttendanceRegisterView() {
   const academicYear = filters.academicYear && filters.academicYear !== "all" ? filters.academicYear : "2026-2027";
 
   const selectedCollege = masters?.colleges?.find((c) => String(c.id) === String(collegeId));
-  const collegeName = selectedCollege?.name || "Pydah College of Engineering";
+  const collegeName = selectedCollege?.name || "—";
   const selectedCourse = masters?.courses?.find((c) => String(c.id) === String(courseId));
-  const courseName = selectedCourse?.name || "B.Tech";
+  const courseName = selectedCourse?.name || "—";
   const selectedBranch = masters?.branches?.find((b) => String(b.id) === String(branchId));
-  const branchName = selectedBranch?.name || "Computer Science and Engineering";
+  const branchName = selectedBranch?.name || "—";
+
+  // Load faculty's allotted subjects to scope dropdowns strictly to accessible classes
+  useEffect(() => {
+    if (!teachingStaffOnly) {
+      setFacultyAllotments([]);
+      setFacultyAllotmentsLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    setFacultyAllotmentsLoaded(false);
+    async function loadAllotments() {
+      try {
+        const params = new URLSearchParams();
+        if (academicYear) params.set("academicYear", academicYear);
+        params.set("semester", "all");
+        const res = await apiFetch(`/faculty/dashboard?${params.toString()}`);
+        if (!res.ok) throw new Error("Failed to load faculty scope");
+        const json = (await res.json()) as {
+          assignedSubjects?: FacultyAllotmentItem[];
+          oldSubjects?: FacultyAllotmentItem[];
+        };
+        if (cancelled) return;
+        const active = Array.isArray(json.assignedSubjects) ? json.assignedSubjects : [];
+        const list = active.length > 0 ? active : Array.isArray(json.oldSubjects) ? json.oldSubjects : [];
+        setFacultyAllotments(list);
+      } catch {
+        if (!cancelled) setFacultyAllotments([]);
+      } finally {
+        if (!cancelled) setFacultyAllotmentsLoaded(true);
+      }
+    }
+    void loadAllotments();
+    return () => {
+      cancelled = true;
+    };
+  }, [teachingStaffOnly, academicYear]);
+
+  const facultyScopedMasters = useMemo<AcademicMasters | null>(() => {
+    if (!masters) return null;
+    if (!teachingStaffOnly || !facultyAllotmentsLoaded) return masters;
+
+    const allowedBranchIds = new Set(facultyAllotments.map((a) => Number(a.branchId)));
+    const filteredBranches = masters.branches.filter((b) => allowedBranchIds.has(b.id));
+
+    const allowedCourseIds = new Set(filteredBranches.map((b) => b.courseId));
+    const filteredCourses = masters.courses
+      .filter((c) => allowedCourseIds.has(c.id))
+      .map((c) => {
+        const courseBranchIds = new Set(filteredBranches.filter((b) => b.courseId === c.id).map((b) => b.id));
+        const courseYears = Array.from(
+          new Set(
+            facultyAllotments
+              .filter((a) => courseBranchIds.has(Number(a.branchId)) && a.yearOfStudy != null)
+              .map((a) => Number(a.yearOfStudy)),
+          ),
+        ).sort((a, b) => a - b);
+        return courseYears.length > 0 ? { ...c, yearOptions: courseYears } : c;
+      });
+
+    const allowedCollegeIds = new Set(filteredCourses.map((c) => c.collegeId));
+    const filteredColleges = masters.colleges.filter((c) => allowedCollegeIds.has(c.id));
+
+    const sectionsByBranch = new Map<number, Set<string>>();
+    for (const a of facultyAllotments) {
+      if (a.sectionName) {
+        const bId = Number(a.branchId);
+        if (!sectionsByBranch.has(bId)) sectionsByBranch.set(bId, new Set());
+        sectionsByBranch.get(bId)!.add(a.sectionName.trim().toLowerCase());
+      }
+    }
+    const filteredSections = masters.sections.filter((s) => {
+      if (!allowedBranchIds.has(s.branchId)) return false;
+      const allowedSecs = sectionsByBranch.get(s.branchId);
+      if (!allowedSecs || allowedSecs.size === 0) return true;
+      return allowedSecs.has(s.name.trim().toLowerCase());
+    });
+
+    const allowedYears = Array.from(
+      new Set(facultyAllotments.map((a) => a.yearOfStudy).filter((y): y is number => y != null)),
+    ).sort((a, b) => a - b);
+    const allowedSemesters = Array.from(
+      new Set(facultyAllotments.map((a) => a.semesterNumber).filter((s): s is number => s != null)),
+    ).sort((a, b) => a - b);
+
+    return {
+      ...masters,
+      colleges: filteredColleges,
+      courses: filteredCourses,
+      branches: filteredBranches,
+      sections: filteredSections,
+      yearOptions: allowedYears.length > 0 ? allowedYears : masters.yearOptions,
+      semesterOptions: allowedSemesters.length > 0 ? allowedSemesters : masters.semesterOptions,
+    };
+  }, [masters, teachingStaffOnly, facultyAllotmentsLoaded, facultyAllotments]);
+
+  // Auto-select a valid allotted class when current filters fall outside faculty's allotted scope
+  useEffect(() => {
+    if (!teachingStaffOnly || !facultyAllotmentsLoaded || !masters || facultyAllotments.length === 0) {
+      return;
+    }
+    const allowedBranchIds = new Set(facultyAllotments.map((a) => Number(a.branchId)));
+    const allowedCourseIds = new Set(
+      masters.branches.filter((b) => allowedBranchIds.has(b.id)).map((b) => b.courseId),
+    );
+
+    const currentBranchValid =
+      filters.branchId !== "all" && allowedBranchIds.has(Number(filters.branchId));
+    const currentCourseValid =
+      filters.courseId !== "all" && allowedCourseIds.has(Number(filters.courseId));
+
+    if (!currentBranchValid || !currentCourseValid) {
+      const first = facultyAllotments[0]!;
+      const branchObj = masters.branches.find((b) => b.id === Number(first.branchId));
+      const courseObj = branchObj
+        ? masters.courses.find((c) => c.id === branchObj.courseId)
+        : undefined;
+      setFilters({
+        collegeId: courseObj ? courseObj.collegeId : filters.collegeId,
+        courseId: courseObj ? courseObj.id : "all",
+        branchId: Number(first.branchId),
+        year: first.yearOfStudy ?? filters.year,
+        semester: first.semesterNumber ?? filters.semester,
+        section: first.sectionName || "all",
+      });
+    }
+  }, [
+    teachingStaffOnly,
+    facultyAllotmentsLoaded,
+    facultyAllotments,
+    masters,
+    filters.collegeId,
+    filters.courseId,
+    filters.branchId,
+    filters.year,
+    filters.semester,
+    setFilters,
+  ]);
 
   // Fetch Subject Attendance Data from DB
   const loadRegisterData = useCallback(async () => {
@@ -574,7 +735,10 @@ export function SubjectAttendanceRegisterView() {
 
       {/* Filter Bar */}
       <div className="space-y-3 print:hidden">
-        <AcademicFilterBar title="Academic Scope Filters" />
+        <AcademicFilterBar
+          title="Academic Scope Filters"
+          masters={teachingStaffOnly ? facultyScopedMasters : undefined}
+        />
       </div>
 
       {/* Alerts */}

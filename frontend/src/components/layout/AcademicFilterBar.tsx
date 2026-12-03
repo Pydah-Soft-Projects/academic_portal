@@ -4,7 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { usePathname } from "next/navigation";
 import { FilterBar, FilterField } from "@/components/ui/FilterBar";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { useAcademicContext, type AcademicFilters } from "@/components/layout/AcademicProvider";
+import {
+  useAcademicContext,
+  type AcademicFilters,
+  type AcademicMasters,
+} from "@/components/layout/AcademicProvider";
 import { Button } from "@/components/ui/Button";
 import { apiFetch } from "@/lib/api";
 import { CombineSectionsModal } from "@/features/timetables/CombineSectionsModal";
@@ -25,6 +29,7 @@ type Props = {
   filters?: AcademicFilters;
   setFilters?: (next: Partial<AcademicFilters>) => void;
   resetFilters?: () => void;
+  masters?: AcademicMasters | null;
 };
 
 export function AcademicFilterBar({
@@ -35,13 +40,15 @@ export function AcademicFilterBar({
   filters: propFilters,
   setFilters: propSetFilters,
   resetFilters: propResetFilters,
+  masters: propMasters,
 }: Props) {
   const pathname = usePathname();
   const context = useAcademicContext(pageKey);
   const filters = propFilters ?? context.filters;
   const setFilters = propSetFilters ?? context.setFilters;
   const resetFilters = propResetFilters ?? context.resetFilters;
-  const { masters, loading, studentsListStats } = context;
+  const { loading, studentsListStats } = context;
+  const masters = propMasters !== undefined ? propMasters : context.masters;
   const { authorization } = useAuth();
   const [searchDraft, setSearchDraft] = useState(filters.q);
   const [studentStatuses, setStudentStatuses] = useState<string[]>([]);
