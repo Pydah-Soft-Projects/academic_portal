@@ -241,6 +241,7 @@ export function StaffProfileModal({
   inline = false,
 }: Props) {
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [expandedTargetHistoryIdx, setExpandedTargetHistoryIdx] = useState<number | null>(null);
   const [data, setData] = useState<StaffDetailResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -803,7 +804,7 @@ export function StaffProfileModal({
                   </div>
                 </div>
 
-                {/* Right: Actions (Add Achievement, Assign Role, Close X) & Today Attendance Pill */}
+                {/* Right: Actions (Add Achievement, Close X) & Today Attendance Pill */}
                 <div className="shrink-0 flex flex-col items-start lg:items-end justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <Button
@@ -815,17 +816,6 @@ export function StaffProfileModal({
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Add Achievement</span>
-                    </Button>
-
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setIsAssignRoleOpen(true)}
-                      className="gap-1.5 text-xs rounded-lg px-2.5 py-1 shadow-2xs"
-                    >
-                      <Briefcase className="h-3.5 w-3.5" />
-                      <span>Assign Role</span>
                     </Button>
 
                     {inline ? (
@@ -954,25 +944,25 @@ export function StaffProfileModal({
                 className={cn(
                   "shrink-0 bg-white border-slate-200/90 flex flex-col justify-between p-3",
                   inline
-                    ? "w-full lg:w-64 xl:w-72 border-b lg:border-b-0 lg:border-r"
-                    : "w-64 sm:w-72 border-r overflow-y-auto",
+                    ? "w-full lg:w-56 xl:w-60 border-b lg:border-b-0 lg:border-r"
+                    : "w-56 sm:w-60 border-r overflow-y-auto",
                 )}
               >
                 <div className="space-y-1">
                   <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Dossier Sections
+                    Sections
                   </div>
                   {[
-                    { id: "overview", label: "Academic Overview", icon: Layers },
-                    { id: "timetable", label: "Weekly Timetable", icon: CalendarDays },
-                    { id: "calendar", label: "Attendance & Teaching Calendar", icon: Calendar, badge: "Drilldown" },
-                    { id: "personal", label: "HRMS Employment & Profile", icon: UserCheck, badge: "HRMS Live" },
-                    { id: "achievements", label: "Research & Achievements", icon: Award, count: achievements.length },
-                    { id: "semester_history", label: "Semester Teaching History", icon: GraduationCap, count: semesterAcademicHistory.length },
-                    { id: "feedback", label: "Student Feedback & Ratings", icon: Star, count: studentFeedbackHistory.length },
-                    { id: "roles", label: "Semester Roles", icon: Briefcase, count: semesterRoles.length },
-                    { id: "documents", label: "Service Documents", icon: FileText, count: documents.length },
-                    { id: "approvals", label: "Career Journey & Approvals", icon: History, count: approvalHistory.length },
+                    { id: "overview", label: "Overview", icon: Layers },
+                    { id: "timetable", label: "Timetable", icon: CalendarDays },
+                    { id: "calendar", label: "Attendance", icon: Calendar },
+                    { id: "personal", label: "Profile", icon: UserCheck, badge: "HRMS" },
+                    { id: "achievements", label: "Achievements", icon: Award, count: achievements.length },
+                    { id: "semester_history", label: "Teaching History", icon: GraduationCap, count: semesterAcademicHistory.length },
+                    { id: "feedback", label: "Feedback", icon: Star, count: studentFeedbackHistory.length },
+                    { id: "roles", label: "Roles", icon: Briefcase, count: semesterRoles.length },
+                    { id: "documents", label: "Documents", icon: FileText, count: documents.length },
+                    { id: "approvals", label: "Career & Approvals", icon: History, count: approvalHistory.length },
                   ].map((tab) => {
                     const Icon = tab.icon;
                     const isActive = activeTab === tab.id;
@@ -2054,16 +2044,28 @@ export function StaffProfileModal({
 
                           {/* Detailed Metric Columns with Variances & Differences */}
                           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-center text-xs pt-1 border-t border-slate-100">
-                            {/* 1. Allotted Target */}
-                            <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
-                              <span className="text-[10px] text-slate-400 block font-medium">Semester Target</span>
+                            {/* 1. Allotted Target (Clickable for Day Breakdown) */}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExpandedTargetHistoryIdx(expandedTargetHistoryIdx === idx ? null : idx);
+                              }}
+                              className={cn(
+                                "p-2 rounded-lg border text-center transition-colors cursor-pointer",
+                                expandedTargetHistoryIdx === idx
+                                  ? "bg-brand-50 border-brand-400 ring-1 ring-brand-300"
+                                  : "bg-slate-50 border-slate-200/80 hover:border-brand-300 hover:bg-brand-50/40",
+                              )}
+                              title="Click to view day-wise semester target breakdown"
+                            >
+                              <span className="text-[10px] text-slate-500 block font-medium">Semester Target</span>
                               <span className="font-bold text-slate-900 text-sm">
                                 {item.totalSemesterSlots || item.periodsAllotted * 16}
                               </span>
-                              <span className="text-[9px] text-slate-400 block mt-0.5">
-                                {item.periodsAllotted}/wk &bull; {item.semesterWeeks || 16}w
+                              <span className="text-[9px] text-brand-700 font-semibold block mt-0.5">
+                                {item.periodsAllotted}/wk &bull; {item.semesterWeeks || 16}w · View days
                               </span>
-                            </div>
+                            </button>
 
                             {/* 2. Scheduled to Date */}
                             <div className="p-2 rounded-lg bg-blue-50/50 border border-blue-100 text-blue-900">
@@ -2115,6 +2117,14 @@ export function StaffProfileModal({
                               <span className="text-[9px] text-indigo-400 block mt-0.5">To Complete Sem</span>
                             </div>
                           </div>
+
+                          {/* Expandable Semester Target Calendar */}
+                          {expandedTargetHistoryIdx === idx && (
+                            <SemesterTargetCalendar
+                              item={item}
+                              onClose={() => setExpandedTargetHistoryIdx(null)}
+                            />
+                          )}
                         </div>
                       ))}
                     </div>
@@ -2204,16 +2214,6 @@ export function StaffProfileModal({
                         Institutional leadership, academic section in-charge, student mentoring, and departmental committee responsibilities.
                       </p>
                     </div>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      onClick={() => setIsAssignRoleOpen(true)}
-                      className="gap-1.5 text-xs rounded-lg cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Assign Role</span>
-                    </Button>
                   </div>
 
                   {semesterRoles.length === 0 ? (
@@ -3220,6 +3220,390 @@ export function StaffProfileModal({
               </Button>
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SemesterTargetCalendar({
+  item,
+  onClose,
+}: {
+  item: StaffSemesterAcademicHistoryItem;
+  onClose: () => void;
+}) {
+  // Build dateIso -> periodsCount map from targetDayBreakdown
+  const datePeriodsMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const day of item.targetDayBreakdown ?? []) {
+      for (const d of day.dates ?? []) {
+        map.set(d, (map.get(d) ?? 0) + day.periodsPerWeek);
+      }
+    }
+    return map;
+  }, [item.targetDayBreakdown]);
+
+  // Build list of YYYY-MM months between semStartDate and semEndDate
+  const months = useMemo(() => {
+    const allDates = Array.from(datePeriodsMap.keys()).sort();
+    const startIso = item.semStartDate || allDates[0];
+    const endIso = item.semEndDate || allDates[allDates.length - 1];
+    if (!startIso || !endIso) return [];
+    const [sy, sm] = startIso.slice(0, 7).split("-").map(Number);
+    const [ey, em] = endIso.slice(0, 7).split("-").map(Number);
+    if (!sy || !sm || !ey || !em) return [];
+    const list: string[] = [];
+    let y = sy;
+    let m = sm;
+    while (y < ey || (y === ey && m <= em)) {
+      list.push(`${y}-${String(m).padStart(2, "0")}`);
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+    }
+    return list;
+  }, [item.semStartDate, item.semEndDate, datePeriodsMap]);
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const [selectedDateIso, setSelectedDateIso] = useState<string | null>(null);
+
+  type DayStatusKind =
+    | "none"
+    | "posted"
+    | "substituted"
+    | "absent"
+    | "pending"
+    | "holiday"
+    | "upcoming";
+
+  type CalendarCell = {
+    day: number | null;
+    iso: string | null;
+    periods: number;
+    inWindow: boolean;
+    statusKind: DayStatusKind;
+    badgeText: string;
+    ds: NonNullable<StaffSemesterAcademicHistoryItem["dateStatuses"]>[string] | null;
+  };
+
+  const monthBlocks = useMemo(() => {
+    return months.map((monthIso) => {
+      const [yearNum, monthNum] = monthIso.split("-").map(Number);
+      const monthLabel =
+        yearNum && monthNum
+          ? new Date(Date.UTC(yearNum, monthNum - 1, 1)).toLocaleDateString("en-IN", {
+              month: "short",
+              year: "numeric",
+              timeZone: "UTC",
+            })
+          : monthIso;
+
+      const firstDayOfWeek = yearNum && monthNum ? new Date(Date.UTC(yearNum, monthNum - 1, 1)).getUTCDay() : 0;
+      const daysInMonth = yearNum && monthNum ? new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate() : 0;
+      const cells: CalendarCell[] = [];
+
+      for (let i = 0; i < firstDayOfWeek; i++) {
+        cells.push({
+          day: null,
+          iso: null,
+          periods: 0,
+          inWindow: false,
+          statusKind: "none",
+          badgeText: "",
+          ds: null,
+        });
+      }
+
+      let monthPeriods = 0;
+      let monthPosted = 0;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const iso = `${yearNum}-${String(monthNum).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+        const targetPeriods = datePeriodsMap.get(iso) ?? 0;
+        const ds = item.dateStatuses?.[iso] ?? null;
+        const periods = ds ? Math.max(targetPeriods, ds.scheduled) : targetPeriods;
+        const inWindow =
+          (!item.semStartDate || iso >= item.semStartDate) &&
+          (!item.semEndDate || iso <= item.semEndDate);
+
+        if (periods > 0) monthPeriods += periods;
+        if (ds?.posted) monthPosted += ds.posted;
+
+        let statusKind: DayStatusKind = "none";
+        let badgeText = "";
+
+        if (ds && ds.holiday > 0 && ds.scheduled === 0) {
+          statusKind = "holiday";
+          badgeText = "Hol";
+        } else if (periods > 0 || (ds && ds.scheduled > 0)) {
+          if (ds && ds.substituted > 0) {
+            statusKind = "substituted";
+            badgeText = `⇄${ds.substituted}p`;
+          } else if (ds && ds.posted > 0 && ds.pending === 0) {
+            statusKind = "posted";
+            badgeText = `✓${ds.posted}p`;
+          } else if (iso <= todayIso) {
+            if (ds && !ds.facultyPresent) {
+              statusKind = "absent";
+              badgeText = `✕`;
+            } else if (ds) {
+              statusKind = "pending";
+              badgeText = ds.posted > 0 ? `${ds.posted}/${ds.scheduled}` : `${ds.pending || periods}p`;
+            } else {
+              statusKind = "pending";
+              badgeText = `${periods}p`;
+            }
+          } else {
+            statusKind = "upcoming";
+            badgeText = `${periods}p`;
+          }
+        }
+
+        cells.push({ day: d, iso, periods, inWindow, statusKind, badgeText, ds });
+      }
+
+      return { monthIso, monthLabel, cells, monthPeriods, monthPosted };
+    });
+  }, [months, datePeriodsMap, item.dateStatuses, item.semStartDate, item.semEndDate, todayIso]);
+
+  const totalStats = useMemo(() => {
+    let posted = 0;
+    let pending = 0;
+    let absent = 0;
+    let sub = 0;
+    for (const block of monthBlocks) {
+      for (const c of block.cells) {
+        if (c.ds) {
+          posted += c.ds.posted;
+          pending += c.ds.pending;
+          sub += c.ds.substituted;
+          if (!c.ds.facultyPresent && c.ds.pending > 0 && c.iso && c.iso <= todayIso) {
+            absent += 1;
+          }
+        }
+      }
+    }
+    return { posted, pending, absent, sub };
+  }, [monthBlocks, todayIso]);
+
+  const selectedCell = useMemo(() => {
+    if (!selectedDateIso) return null;
+    for (const block of monthBlocks) {
+      const match = block.cells.find((c) => c.iso === selectedDateIso);
+      if (match) return match;
+    }
+    return null;
+  }, [selectedDateIso, monthBlocks]);
+
+  return (
+    <div className="mt-2 rounded-xl border border-brand-200 bg-brand-50/30 p-3 space-y-3">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 pb-2">
+        <div>
+          <p className="text-xs font-bold text-navy-900">
+            Semester Target Calendar ({item.totalSemesterSlots} Target Periods · {months.length} Months)
+          </p>
+          <p className="text-[11px] text-slate-500">
+            {item.semStartDate && item.semEndDate
+              ? `${item.semStartDate} to ${item.semEndDate} (${item.semesterWeeks} weeks)`
+              : `${item.semesterWeeks} weeks target`}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="text-[11px] font-semibold text-slate-500 hover:text-navy-900 px-2.5 py-1 rounded-lg border border-slate-200 bg-white cursor-pointer"
+        >
+          Close
+        </button>
+      </div>
+
+      {/* Status Legend */}
+      <div className="flex flex-wrap items-center gap-3 text-[10px] font-semibold text-slate-600">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500 inline-block" />
+          Posted ({totalStats.posted})
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs bg-amber-500 inline-block" />
+          Not Posted ({totalStats.pending})
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs bg-rose-500 inline-block" />
+          Faculty Absent ({totalStats.absent} days)
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs bg-indigo-500 inline-block" />
+          Class Changed / Sub ({totalStats.sub})
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs bg-purple-400 inline-block" />
+          Holiday
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-xs border border-dashed border-slate-400 bg-slate-100 inline-block" />
+          Upcoming
+        </span>
+      </div>
+
+      {/* Selected Date Detail Strip */}
+      {selectedCell && (
+        <div className="rounded-lg border border-brand-200 bg-white px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="font-mono font-bold text-navy-900">{selectedCell.iso}</span>
+            <span className="text-slate-600">
+              Target: <strong>{selectedCell.periods}p</strong>
+            </span>
+            {selectedCell.ds ? (
+              <>
+                <span className="text-emerald-700 font-semibold">
+                  Posted: {selectedCell.ds.posted}
+                </span>
+                <span className="text-amber-700 font-semibold">
+                  Not Posted: {selectedCell.ds.pending}
+                </span>
+                {selectedCell.ds.substituted > 0 && (
+                  <span className="text-indigo-700 font-semibold">
+                    Class Changed / Sub: {selectedCell.ds.substituted}
+                  </span>
+                )}
+                <span
+                  className={cn(
+                    "rounded-full px-2 py-0.5 text-[10px] font-bold",
+                    selectedCell.ds.facultyPresent
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-rose-100 text-rose-800",
+                  )}
+                >
+                  Faculty: {selectedCell.ds.facultyPresent ? "Present" : "Absent"}
+                </span>
+              </>
+            ) : (
+              <span className="text-slate-500">
+                {selectedCell.statusKind === "upcoming"
+                  ? "Upcoming scheduled class"
+                  : "No attendance session generated yet"}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSelectedDateIso(null)}
+            className="text-[10px] font-semibold text-slate-500 hover:text-navy-900 cursor-pointer"
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
+      {/* All Months Side-by-Side Grid */}
+      {monthBlocks.length === 0 ? (
+        <p className="text-xs text-slate-500">
+          No semester calendar dates or published timetable slots available for this subject.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {monthBlocks.map((block) => (
+            <div
+              key={block.monthIso}
+              className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-1">
+                <span className="text-xs font-bold text-navy-900">{block.monthLabel}</span>
+                <span className="text-[10px] text-slate-500 font-medium">
+                  {block.monthPosted > 0 ? (
+                    <span className="text-emerald-700 font-bold">{block.monthPosted} posted · </span>
+                  ) : null}
+                  {block.monthPeriods}p target
+                </span>
+              </div>
+
+              <div className="grid grid-cols-7 gap-0.5 text-center text-[9px] font-bold uppercase text-slate-400">
+                <div>S</div>
+                <div>M</div>
+                <div>T</div>
+                <div>W</div>
+                <div>T</div>
+                <div>F</div>
+                <div>S</div>
+              </div>
+
+              <div className="grid grid-cols-7 gap-0.5">
+                {block.cells.map((cell, cIdx) => {
+                  if (!cell.day) {
+                    return <div key={`empty-${cIdx}`} className="h-8 rounded bg-slate-50/30" />;
+                  }
+                  const isInteractive = cell.statusKind !== "none";
+                  const isSelected = cell.iso && selectedDateIso === cell.iso;
+
+                  const cellStyle =
+                    cell.statusKind === "posted"
+                      ? "bg-emerald-50 border-emerald-400 text-emerald-950 font-bold"
+                      : cell.statusKind === "substituted"
+                        ? "bg-indigo-50 border-indigo-400 text-indigo-950 font-bold"
+                        : cell.statusKind === "absent"
+                          ? "bg-rose-50 border-rose-400 text-rose-950 font-bold"
+                          : cell.statusKind === "pending"
+                            ? "bg-amber-50 border-amber-400 text-amber-950 font-bold"
+                            : cell.statusKind === "holiday"
+                              ? "bg-purple-50 border-purple-300 text-purple-900 font-bold"
+                              : cell.statusKind === "upcoming"
+                                ? "bg-slate-50 border-dashed border-slate-300 text-slate-700 font-semibold"
+                                : cell.inWindow
+                                  ? "bg-white border-slate-100 text-slate-400"
+                                  : "bg-slate-50/50 border-slate-100 text-slate-300";
+
+                  const badgeTextStyle =
+                    cell.statusKind === "posted"
+                      ? "text-emerald-700"
+                      : cell.statusKind === "substituted"
+                        ? "text-indigo-700"
+                        : cell.statusKind === "absent"
+                          ? "text-rose-700"
+                          : cell.statusKind === "pending"
+                            ? "text-amber-700"
+                            : cell.statusKind === "holiday"
+                              ? "text-purple-700"
+                              : "text-slate-500";
+
+                  return (
+                    <button
+                      key={cell.iso}
+                      type="button"
+                      disabled={!isInteractive}
+                      onClick={() => {
+                        if (isInteractive && cell.iso) {
+                          setSelectedDateIso(isSelected ? null : cell.iso);
+                        }
+                      }}
+                      className={cn(
+                        "h-8 rounded border px-0.5 py-0.5 flex flex-col items-center justify-center text-[10px] leading-tight transition-all",
+                        cellStyle,
+                        isInteractive && "cursor-pointer hover:ring-1 hover:ring-brand-400",
+                        isSelected && "ring-2 ring-brand-600",
+                      )}
+                      title={
+                        cell.iso
+                          ? `${cell.iso}: ${cell.badgeText || "No scheduled class"}`
+                          : undefined
+                      }
+                    >
+                      <span className="leading-none">{cell.day}</span>
+                      {cell.badgeText && (
+                        <span className={cn("text-[8px] font-bold leading-none mt-0.5", badgeTextStyle)}>
+                          {cell.badgeText}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
     </div>

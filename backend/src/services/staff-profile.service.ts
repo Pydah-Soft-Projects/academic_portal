@@ -124,7 +124,7 @@ export async function getStaffDetailedProfile(
   }
 
   // 3. Fetch Extended Personal & Employment details from DB
-  const [personalRows, achievementRows, roleRows, careerRows, docRows, feedbackRows, semesterHistoryRows, facultySessionRows] =
+  const [personalRows, achievementRows, roleRows, careerRows, docRows, feedbackRows, semesterHistoryRows, facultySessionRows, semesterDayScheduleRows] =
     await Promise.all([
       queryAcademic<(RowDataPacket & Record<string, unknown>)[]>(
         `SELECT * FROM ap_staff_personal_details WHERE hrms_employee_id = ? LIMIT 1`,
@@ -240,6 +240,7 @@ export async function getStaffDetailedProfile(
                cs.id,
                cs.plan_id,
                cs.subject_code,
+               cs.status,
                DATE_FORMAT(cs.session_date, '%Y-%m-%d') as session_date,
                ap.id as post_id,
                ap.posted_by_staff_link_id,
@@ -248,6 +249,27 @@ export async function getStaffDetailedProfile(
              LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
              LEFT JOIN ap_class_session_substitutions sub ON sub.class_session_id = cs.id AND sub.status = 'active'
              WHERE cs.faculty_staff_link_id = ? AND cs.status != 'cancelled'`,
+            [staffLinkId],
+          ).catch(() => [])
+        : Promise.resolve([]),
+
+      // Day-of-week timetable breakdown per plan + subject for accurate Semester Target calculation
+      staffLinkId
+        ? queryAcademic<(RowDataPacket & {
+            plan_id: number;
+            subject_code: string | null;
+            day_of_week: string;
+            periods_on_day: number;
+          })[]>(
+            `SELECT
+               te.plan_id,
+               te.subject_code,
+               te.day_of_week,
+               COUNT(DISTINCT te.id) AS periods_on_day
+             FROM ap_timetable_entries te
+             JOIN ap_timetable_plans p ON p.id = te.plan_id AND p.status = 'published'
+             WHERE te.faculty_staff_link_id = ?
+             GROUP BY te.plan_id, te.subject_code, te.day_of_week`,
             [staffLinkId],
           ).catch(() => [])
         : Promise.resolve([]),
@@ -467,7 +489,40 @@ export async function getStaffDetailedProfile(
     sessionsByCourse.get(key)!.push(s);
   }
 
-  // Format semester academic history with accurate semester duration target, faculty presence & differences
+  // Index day-of-week schedule by plan_id + subject_code
+  const DAY_ORDER = ["MON", "TUE", "WED", "THUR", "FRI", "SAT", "SUN"] as const;
+  const DAY_LABELS: Record<string, string> = {
+    MON: "Monday",
+    TUE: "Tuesday",
+    WED: "Wednesday",
+    THUR: "Thursday",
+    THU: "Thursday",
+    FRI: "Friday",
+    SAT: "Saturday",
+    SUN: "Sunday",
+  };
+  const JS_DAY_TO_CODE: Record<number, string> = {
+    0: "SUN",
+    1: "MON",
+    2: "TUE",
+    3: "WED",
+    4: "THUR",
+    5: "FRI",
+    6: "SAT",
+  };
+
+  const dayScheduleByCourse = new Map<string, Map<string, number>>();
+  for (const row of semesterDayScheduleRows || []) {
+    const key = `${row.plan_id}_${row.subject_code}`;
+    if (!dayScheduleByCourse.has(key)) dayScheduleByCourse.set(key, new Map());
+    const normalizedDay = String(row.day_of_week || "").toUpperCase() === "THU"
+      ? "THUR"
+      : String(row.day_of_week || "").toUpperCase();
+    const dayMap = dayScheduleByCourse.get(key)!;
+    dayMap.set(normalizedDay, (dayMap.get(normalizedDay) ?? 0) + Number(row.periods_on_day || 0));
+  }
+
+  // Format semester academic history with accurate semester duration target, day breakdown, faculty presence & differences
   const semesterAcademicHistory = semesterHistoryRows.map((r) => {
     const key = `${r.plan_id}_${r.subject_code}`;
     const courseSessions = sessionsByCourse.get(key) || [];
@@ -479,16 +534,121 @@ export async function getStaffDetailedProfile(
 
     const start = r.sem_start_date ? new Date(r.sem_start_date) : null;
     const end = r.sem_end_date ? new Date(r.sem_end_date) : null;
+    const semStartIso = start && !isNaN(start.getTime()) ? formatISTDateLocal(start) : null;
+    const semEndIso = end && !isNaN(end.getTime()) ? formatISTDateLocal(end) : null;
+
     let weeks = 16;
     if (start && end && !isNaN(start.getTime()) && !isNaN(end.getTime())) {
-      const diffDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / (1000 * 3600 * 24)));
-      weeks = Math.max(10, Math.min(24, Math.round(diffDays / 7)));
+      const diffDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / (1000 * 3600 * 24)) + 1);
+      weeks = Math.max(1, Math.round(diffDays / 7));
     }
 
     const periodsAllotted = Number(r.periods_allotted || 0);
-    const totalSemesterSlots = periodsAllotted * weeks;
+    const dayMap = dayScheduleByCourse.get(key) || new Map<string, number>();
+
+    const targetDayBreakdown: Array<{
+      dayOfWeek: string;
+      dayLabel: string;
+      periodsPerWeek: number;
+      calendarDaysCount: number;
+      totalPeriods: number;
+      dates: string[];
+    }> = [];
+
+    let totalSemesterSlots = 0;
+
+    if (semStartIso && semEndIso && semStartIso <= semEndIso && dayMap.size > 0) {
+      const datesByDay = new Map<string, string[]>();
+      const cur = new Date(semStartIso + "T00:00:00Z");
+      const endUtc = new Date(semEndIso + "T00:00:00Z");
+      while (cur <= endUtc) {
+        const code = JS_DAY_TO_CODE[cur.getUTCDay()];
+        if (code && dayMap.has(code)) {
+          if (!datesByDay.has(code)) datesByDay.set(code, []);
+          datesByDay.get(code)!.push(cur.toISOString().slice(0, 10));
+        }
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+
+      for (const code of DAY_ORDER) {
+        const periodsPerWeek = dayMap.get(code) ?? 0;
+        if (periodsPerWeek <= 0) continue;
+        const dates = datesByDay.get(code) ?? [];
+        const calendarDaysCount = dates.length;
+        const totalPeriods = calendarDaysCount * periodsPerWeek;
+        totalSemesterSlots += totalPeriods;
+        targetDayBreakdown.push({
+          dayOfWeek: code,
+          dayLabel: DAY_LABELS[code] || code,
+          periodsPerWeek,
+          calendarDaysCount,
+          totalPeriods,
+          dates,
+        });
+      }
+    } else {
+      totalSemesterSlots = periodsAllotted * weeks;
+      for (const code of DAY_ORDER) {
+        const periodsPerWeek = dayMap.get(code) ?? 0;
+        if (periodsPerWeek <= 0) continue;
+        targetDayBreakdown.push({
+          dayOfWeek: code,
+          dayLabel: DAY_LABELS[code] || code,
+          periodsPerWeek,
+          calendarDaysCount: weeks,
+          totalPeriods: periodsPerWeek * weeks,
+          dates: [],
+        });
+      }
+    }
+
     const remainingSlots = Math.max(0, totalSemesterSlots - taken);
     const presenceVariance = Math.max(0, present - taken);
+
+    // Build per-date status breakdown (posted, pending, absent, substituted, holiday)
+    const dateStatuses: Record<
+      string,
+      {
+        scheduled: number;
+        posted: number;
+        pending: number;
+        substituted: number;
+        holiday: number;
+        facultyPresent: boolean;
+      }
+    > = {};
+    for (const s of courseSessions) {
+      const d = String(s.session_date || "").slice(0, 10);
+      if (!d) continue;
+      if (!dateStatuses[d]) {
+        dateStatuses[d] = {
+          scheduled: 0,
+          posted: 0,
+          pending: 0,
+          substituted: 0,
+          holiday: 0,
+          facultyPresent: presentDatesSet.has(d),
+        };
+      }
+      const entry = dateStatuses[d]!;
+      const stLower = String(s.status || "").toLowerCase();
+      if (stLower === "holiday") {
+        entry.holiday += 1;
+        continue;
+      }
+      entry.scheduled += 1;
+      const isSub =
+        s.sub_id != null ||
+        (s.posted_by_staff_link_id != null && Number(s.posted_by_staff_link_id) !== Number(staffLinkId));
+      if (isSub) {
+        entry.substituted += 1;
+      }
+      if (s.post_id != null) {
+        entry.posted += 1;
+      } else {
+        entry.pending += 1;
+      }
+    }
     const completionPercent = totalSemesterSlots > 0
       ? Math.min(100, Math.round((taken / totalSemesterSlots) * 100))
       : (scheduled > 0 ? Math.round((taken / scheduled) * 100) : 0);
@@ -496,8 +656,8 @@ export async function getStaffDetailedProfile(
       ? Math.min(100, Math.round((taken / scheduled) * 100))
       : 100;
 
-    const semDuration = start && end
-      ? `${formatISTDateLocal(start)} to ${formatISTDateLocal(end)} (${weeks} wks)`
+    const semDuration = semStartIso && semEndIso
+      ? `${semStartIso} to ${semEndIso} (${weeks} wks)`
       : `${weeks} Wks Target`;
 
     return {
@@ -512,8 +672,8 @@ export async function getStaffDetailedProfile(
       totalSemesterSlots,
       semesterWeeks: weeks,
       semDuration,
-      semStartDate: start ? formatISTDateLocal(start) : null,
-      semEndDate: end ? formatISTDateLocal(end) : null,
+      semStartDate: semStartIso,
+      semEndDate: semEndIso,
       classesScheduled: scheduled,
       classesPresent: present,
       classesTaken: taken,
@@ -523,6 +683,8 @@ export async function getStaffDetailedProfile(
       presenceVariance,
       completionPercent,
       compliancePercent,
+      targetDayBreakdown,
+      dateStatuses,
     };
   });
 

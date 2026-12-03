@@ -231,6 +231,25 @@ export type StaffSemesterAcademicHistoryItem = {
   presenceVariance: number;
   completionPercent: number;
   compliancePercent: number;
+  targetDayBreakdown?: Array<{
+    dayOfWeek: string;
+    dayLabel: string;
+    periodsPerWeek: number;
+    calendarDaysCount: number;
+    totalPeriods: number;
+    dates: string[];
+  }>;
+  dateStatuses?: Record<
+    string,
+    {
+      scheduled: number;
+      posted: number;
+      pending: number;
+      substituted: number;
+      holiday: number;
+      facultyPresent: boolean;
+    }
+  >;
 };
 
 export type StaffStudentFeedbackHistoryItem = {
