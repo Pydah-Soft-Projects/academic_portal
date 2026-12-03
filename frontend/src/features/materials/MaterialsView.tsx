@@ -15,7 +15,6 @@ import {
   FlaskConical,
   FolderUp,
   GraduationCap,
-  Layers,
   Paperclip,
   Search,
   Send,
@@ -24,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -46,6 +46,7 @@ type FacultyDashboardPayload = {
 
 type MaterialItem = {
   id: number;
+  facultyUserId: number;
   facultyName: string | null;
   subjectId: number;
   subjectCode: string | null;
@@ -138,8 +139,10 @@ function FileTypeIcon({ mimeType, fileName }: { mimeType: string; fileName: stri
 }
 
 export function MaterialsView() {
+  const { user, authorization } = useAuth();
   const { filters, masters } = useAcademicContext();
   const { startLoading, stopLoading } = useLoading();
+  const isSuperAdmin = Boolean(authorization?.roles?.some((r) => r.roleKey === "super_admin"));
 
   const [assignedSubjects, setAssignedSubjects] = useState<AssignedSubjectItem[]>([]);
   const [materials, setMaterials] = useState<MaterialItem[]>([]);
@@ -174,14 +177,10 @@ export function MaterialsView() {
       const dashParams = new URLSearchParams();
       if (filters.date) dashParams.set("date", filters.date);
       if (currentAY) dashParams.set("academicYear", currentAY);
-      if (filters.semester) dashParams.set("semester", String(filters.semester));
-
-      const matParams = new URLSearchParams();
-      if (currentAY) matParams.set("academicYear", currentAY);
 
       const [dashRes, matRes] = await Promise.all([
         apiFetch(`/faculty/dashboard?${dashParams.toString()}`),
-        apiFetch(`/materials?${matParams.toString()}`),
+        apiFetch(`/materials`),
       ]);
 
       if (!dashRes.ok) {
@@ -202,52 +201,37 @@ export function MaterialsView() {
       setLoading(false);
       stopLoading();
     }
-  }, [currentAY, filters.date, filters.semester, startLoading, stopLoading]);
+  }, [currentAY, filters.date, startLoading, stopLoading]);
 
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
-  const materialCountsByKey = useMemo(() => {
-    const map = new Map<string, number>();
+  const materialCountsBySubjectId = useMemo(() => {
+    const map = new Map<number, number>();
     for (const m of materials) {
-      const key = subjectClassKey({
-        subjectId: m.subjectId,
-        branchId: m.branchId,
-        yearOfStudy: m.yearOfStudy,
-        semesterNumber: m.semesterNumber,
-        sectionName: m.sectionName,
-        batch: m.batch,
-      });
-      map.set(key, (map.get(key) ?? 0) + 1);
+      const sid = Number(m.subjectId);
+      map.set(sid, (map.get(sid) ?? 0) + 1);
     }
     return map;
   }, [materials]);
 
-  const enrichedSubjects = useMemo(() => {
-    return assignedSubjects.map((s) => {
-      const branchObj = masters?.branches?.find((b) => Number(b.id) === Number(s.branchId));
-      const courseObj = branchObj
-        ? masters?.courses?.find((c) => Number(c.id) === Number(branchObj.courseId))
-        : undefined;
-      const resolvedBranch =
-        s.branchName && s.branchName !== "—"
-          ? s.branchName
-          : branchObj?.name || "—";
-      const resolvedCourse =
-        s.courseName && s.courseName !== "—"
-          ? s.courseName
-          : courseObj?.code || courseObj?.name || "—";
-      return {
-        ...s,
-        branchName: resolvedBranch,
-        courseName: resolvedCourse,
-      };
-    });
-  }, [assignedSubjects, masters?.branches, masters?.courses]);
+  const uniqueSubjects = useMemo(() => {
+    const map = new Map<number, AssignedSubjectItem>();
+    for (const s of assignedSubjects) {
+      const sid = Number(s.subjectId);
+      const existing = map.get(sid);
+      if (!existing) {
+        map.set(sid, { ...s });
+      } else {
+        existing.studentCount = (existing.studentCount ?? 0) + (s.studentCount ?? 0);
+      }
+    }
+    return Array.from(map.values());
+  }, [assignedSubjects]);
 
   const filteredSubjects = useMemo(() => {
-    return enrichedSubjects.filter((s) => {
+    return uniqueSubjects.filter((s) => {
       const isLab =
         s.slotType?.toLowerCase().includes("lab") ||
         s.subjectName?.toLowerCase().includes("lab");
@@ -255,36 +239,26 @@ export function MaterialsView() {
       if (typeFilter === "lab" && !isLab) return false;
       if (search.trim()) {
         const q = search.trim().toLowerCase();
-        const hay = `${s.subjectName} ${s.subjectCode} ${s.branchName} ${s.courseName} ${s.sectionName || ""}`.toLowerCase();
+        const hay = `${s.subjectName} ${s.subjectCode}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [enrichedSubjects, search, typeFilter]);
+  }, [uniqueSubjects, search, typeFilter]);
 
   const activeSubject = useMemo(
-    () => enrichedSubjects.find((s) => subjectClassKey(s) === activeSubjectKey) ?? null,
-    [enrichedSubjects, activeSubjectKey],
+    () => uniqueSubjects.find((s) => subjectClassKey(s) === activeSubjectKey) ?? null,
+    [uniqueSubjects, activeSubjectKey],
   );
 
-  // Materials for the open subject chat, sorted oldest -> newest like a chat feed
+  // Materials for the open subject chat (shared across all faculty teaching this subject), sorted oldest -> newest
   const activeMaterials = useMemo(() => {
-    if (!activeSubjectKey) return [];
+    if (!activeSubject) return [];
     return materials
-      .filter(
-        (m) =>
-          subjectClassKey({
-            subjectId: m.subjectId,
-            branchId: m.branchId,
-            yearOfStudy: m.yearOfStudy,
-            semesterNumber: m.semesterNumber,
-            sectionName: m.sectionName,
-            batch: m.batch,
-          }) === activeSubjectKey,
-      )
+      .filter((m) => Number(m.subjectId) === Number(activeSubject.subjectId))
       .slice()
       .sort((a, b) => a.id - b.id);
-  }, [materials, activeSubjectKey]);
+  }, [materials, activeSubject]);
 
   useEffect(() => {
     if (activeSubjectKey) {
@@ -306,6 +280,12 @@ export function MaterialsView() {
 
     if (!selectedFile) {
       fileInputRef.current?.click();
+      return;
+    }
+
+    const trimmedTitle = caption.trim();
+    if (!trimmedTitle) {
+      setUploadError("Please enter a title for this material.");
       return;
     }
 
@@ -332,10 +312,7 @@ export function MaterialsView() {
         formData.append("batch", activeSubject.batch);
       }
       formData.append("academicYear", currentAY);
-      formData.append("title", caption.trim() || selectedFile.name);
-      if (caption.trim()) {
-        formData.append("description", caption.trim());
-      }
+      formData.append("title", trimmedTitle);
 
       const res = await apiFetch("/materials/upload", {
         method: "POST",
@@ -422,17 +399,6 @@ export function MaterialsView() {
                   {isLab ? "Lab" : "Theory"}
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-[11px] text-text-secondary">
-                <span className="font-medium text-text-primary">{activeSubject.courseName}</span>
-                {" • "}
-                <span className="font-medium text-text-primary">{activeSubject.branchName}</span>
-                {" • Y"}
-                {activeSubject.yearOfStudy ?? "—"}
-                {" S"}
-                {activeSubject.semesterNumber ?? "—"}
-                {activeSubject.sectionName ? ` • Sec ${activeSubject.sectionName}` : ""}
-                {activeSubject.batch ? ` • ${activeSubject.batch}` : ""}
-              </p>
             </div>
           </div>
 
@@ -459,9 +425,18 @@ export function MaterialsView() {
           ) : (
             activeMaterials.map((item) => {
               const showPreview = isImageFile(item.mimeType, item.fileName) && item.fileUrl;
+              const isMine = user?.id != null && Number(item.facultyUserId) === Number(user.id);
+              const canDelete = isMine || isSuperAdmin;
               return (
-                <div key={item.id} className="flex justify-end">
-                  <div className="w-full max-w-xl rounded-2xl rounded-br-sm border border-border bg-surface p-4 shadow-xs">
+                <div key={item.id} className={cn("flex", isMine ? "justify-end" : "justify-start")}>
+                  <div
+                    className={cn(
+                      "w-full max-w-xl rounded-2xl border p-4 shadow-xs",
+                      isMine
+                        ? "rounded-br-sm border-primary/20 bg-surface"
+                        : "rounded-bl-sm border-border bg-surface",
+                    )}
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-3">
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle">
@@ -477,15 +452,17 @@ export function MaterialsView() {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={deletingId === item.id}
-                        onClick={() => handleDelete(item)}
-                        className="shrink-0 rounded-lg p-1.5 text-text-secondary transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 cursor-pointer"
-                        title="Delete file"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          disabled={deletingId === item.id}
+                          onClick={() => handleDelete(item)}
+                          className="shrink-0 rounded-lg p-1.5 text-text-secondary transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 cursor-pointer"
+                          title="Delete file"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
 
                     {showPreview && (
@@ -592,10 +569,14 @@ export function MaterialsView() {
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <input
               type="text"
+              required
               value={caption}
-              onChange={(e) => setCaption(e.target.value)}
+              onChange={(e) => {
+                setCaption(e.target.value);
+                if (uploadError) setUploadError(null);
+              }}
               disabled={uploading}
-              placeholder="Optional title or note for this material..."
+              placeholder="Enter material title (required)..."
               className="min-w-0 flex-1 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs sm:text-sm text-text-primary placeholder:text-text-secondary focus:border-primary focus:bg-surface focus:outline-hidden"
             />
 
@@ -616,7 +597,7 @@ export function MaterialsView() {
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={uploading || !selectedFile}
+                disabled={uploading || !selectedFile || !caption.trim()}
                 className="flex-1 sm:flex-initial"
               >
                 <Send className="mr-1.5 h-3.5 w-3.5" />
@@ -712,7 +693,7 @@ export function MaterialsView() {
               const isLab =
                 sub.slotType?.toLowerCase().includes("lab") ||
                 sub.subjectName?.toLowerCase().includes("lab");
-              const matCount = materialCountsByKey.get(key) ?? 0;
+              const matCount = materialCountsBySubjectId.get(Number(sub.subjectId)) ?? 0;
 
               return (
                 <button
@@ -756,23 +737,6 @@ export function MaterialsView() {
                       </div>
 
                       <div className="space-y-1 text-xs text-text-secondary">
-                        <div className="flex items-center gap-1.5">
-                          <Layers className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">
-                            {sub.courseName} &bull; {sub.branchName}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span>
-                            Year {sub.yearOfStudy ?? "—"} &bull; Sem {sub.semesterNumber ?? "—"}
-                          </span>
-                          {sub.sectionName && (
-                            <span className="font-semibold text-text-primary">
-                              Sec {sub.sectionName}
-                            </span>
-                          )}
-                          {sub.batch && <span>Batch {sub.batch}</span>}
-                        </div>
                         <div className="flex items-center gap-1.5">
                           <Users className="h-3.5 w-3.5 shrink-0" />
                           <span>{sub.studentCount} students</span>

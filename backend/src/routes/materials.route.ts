@@ -57,10 +57,6 @@ materialsRouter.get(
       const authz = getAuthz(req);
       const data = await listFacultyMaterials(authz, {
         subjectId: num(req.query.subjectId),
-        branchId: num(req.query.branchId),
-        yearOfStudy: num(req.query.yearOfStudy ?? req.query.year),
-        semesterNumber: num(req.query.semesterNumber ?? req.query.semester),
-        sectionName: str(req.query.sectionName ?? req.query.section),
         academicYear: str(req.query.academicYear),
       });
       res.json({ materials: data });
@@ -93,13 +89,20 @@ materialsRouter.post(
       }
 
       const subjectId = num(req.body.subjectId);
-      const branchId = num(req.body.branchId);
+      const branchId = num(req.body.branchId) ?? 0;
       const subjectName = str(req.body.subjectName);
-      const title = str(req.body.title) || file.originalname;
+      const title = str(req.body.title);
 
-      if (!subjectId || !branchId || !subjectName) {
+      if (!subjectId || !subjectName) {
         res.status(400).json({
-          message: "subjectId, subjectName, and branchId are required.",
+          message: "subjectId and subjectName are required.",
+        });
+        return;
+      }
+
+      if (!title) {
+        res.status(400).json({
+          message: "Material title is required.",
         });
         return;
       }
