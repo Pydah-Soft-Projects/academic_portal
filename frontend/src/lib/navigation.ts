@@ -52,8 +52,8 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    title: "Academics",
-    icon: GraduationCap,
+    title: "Students &   Staff",
+    icon: Users,
     items: [
       {
         label: "Students",
@@ -68,11 +68,23 @@ export const NAV_GROUPS: NavGroup[] = [
         permissions: ["faculty.view", "workload.view"],
       },
       {
-        label: "My Achievements",
-        href: "/achievements",
-        icon: Award,
-        permissions: ["dashboard.view", "faculty.view", "my_timetable.view", "workload.view"],
+        label: "Staff Workload",
+        href: "/staff-workload",
+        icon: Briefcase,
+        permissions: ["workload.view"],
       },
+      {
+        label: "Class Teacher Assignment",
+        href: "/class-teacher-assignment",
+        icon: UserCheck,
+        permissions: ["timetable.view", "mentoring.view", "students.view"],
+      },
+    ],
+  },
+  {
+    title: "Subjects & Materials",
+    icon: BookOpen,
+    items: [
       {
         label: "My Subjects",
         href: "/my-subjects",
@@ -85,6 +97,18 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: FolderUp,
         permissions: ["materials.view", "materials.upload"],
       },
+      {
+        label: "My Achievements",
+        href: "/achievements",
+        icon: Award,
+        permissions: ["dashboard.view", "faculty.view", "my_timetable.view", "workload.view"],
+      },
+    ],
+  },
+  {
+    title: "Timetables",
+    icon: CalendarDays,
+    items: [
       {
         label: "My Timetable",
         href: "/my-timetable",
@@ -109,18 +133,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CalendarCheck,
         permissions: ["today_timetable.view", "timetable.view"],
       },
-      {
-        label: "Staff Workload",
-        href: "/staff-workload",
-        icon: Briefcase,
-        permissions: ["workload.view"],
-      },
-      {
-        label: "Class Teacher Assignment",
-        href: "/class-teacher-assignment",
-        icon: UserCheck,
-        permissions: ["timetable.view", "mentoring.view", "students.view"],
-      },
+    ],
+  },
+  {
+    title: "Attendance",
+    icon: ClipboardCheck,
+    items: [
       {
         label: "Attendance Posting",
         href: "/attendance-posting",

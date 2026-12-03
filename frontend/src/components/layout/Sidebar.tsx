@@ -5,6 +5,7 @@ import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   LogOut,
@@ -48,6 +49,7 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
     useAuth();
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
   const [hoveredItem, setHoveredItem] = useState<{
     title: string;
     top: number;
@@ -138,6 +140,19 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
     }
 
     return false;
+  };
+
+  useEffect(() => {
+    for (const group of groups) {
+      if (group.items.length > 1 && group.items.some((item) => isItemActive(item.href))) {
+        setOpenGroups((prev) => (prev[group.title] ? prev : { ...prev, [group.title]: true }));
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname, searchParams, groups]);
+
+  const toggleGroup = (title: string) => {
+    setOpenGroups((prev) => ({ ...prev, [title]: !prev[title] }));
   };
 
   const roleLabel = useMemo(() => {
@@ -251,7 +266,7 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
               : "px-[14px] pt-[12px] pb-[16px]",
           )}
         >
-          <div className="space-y-[24px]">
+          <div className="space-y-[6px]">
             {groups.map((group) => {
               if (!group.items.length) return null;
 
@@ -282,12 +297,12 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
                             style={
                               active
                                 ? {
-                                    backgroundColor: "var(--primary, #123B63)",
-                                    color: "var(--sidebar-text, #FFFFFF)",
-                                  }
+                                  backgroundColor: "var(--primary, #123B63)",
+                                  color: "var(--sidebar-text, #FFFFFF)",
+                                }
                                 : {
-                                    color: "var(--sidebar-muted, #AABBD4)",
-                                  }
+                                  color: "var(--sidebar-muted, #AABBD4)",
+                                }
                             }
                             title={label}
                             aria-label={label}
@@ -305,61 +320,144 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
                 );
               }
 
+              // Single-item groups render directly as a top-level link
+              if (group.items.length === 1) {
+                const item = group.items[0];
+                const active = isItemActive(item.href);
+                const ItemIcon = item.icon || group.icon;
+                const label = navLabelForItem(item, { superAdminUser });
+
+                return (
+                  <div key={group.title}>
+                    <Link
+                      href={item.href}
+                      onClick={onClose}
+                      className={cn(
+                        "group flex w-full items-center px-[14px] py-[10px] rounded-[12px] gap-[14px] text-[13px] transition-all duration-150 focus:outline-hidden",
+                        active
+                          ? "font-semibold shadow-sm"
+                          : "font-medium hover:bg-white/10 hover:text-white",
+                      )}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: "var(--primary, #123B63)",
+                              color: "var(--sidebar-text, #FFFFFF)",
+                            }
+                          : {
+                              color: "var(--sidebar-text, #FFFFFF)",
+                            }
+                      }
+                    >
+                      <ItemIcon
+                        size={18}
+                        strokeWidth={2}
+                        className={cn(
+                          "shrink-0 transition-colors",
+                          active
+                            ? "text-inherit"
+                            : "text-[var(--sidebar-muted,#AABBD4)] group-hover:text-white",
+                        )}
+                      />
+                      <span className="truncate leading-snug">{label}</span>
+                    </Link>
+                  </div>
+                );
+              }
+
+              // Multi-item groups render as clickable collapsible dropdowns
+              const GroupIcon = group.icon;
+              const hasActiveChild = group.items.some((item) => isItemActive(item.href));
+              const isOpen = Boolean(openGroups[group.title]);
+
               return (
                 <div key={group.title}>
-                  {/* Section heading: 14px horizontal, 4px top, 8px bottom padding, 11px bold uppercase 0.06em tracking */}
-                  <div
-                    className="px-[14px] pt-[4px] pb-[8px] text-[11px] font-bold uppercase tracking-[0.06em]"
-                    style={{ color: "var(--sidebar-muted, #AABBD4)" }}
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.title)}
+                    aria-expanded={isOpen}
+                    className={cn(
+                      "group flex w-full items-center justify-between px-[14px] py-[10px] rounded-[12px] text-[13px] transition-all duration-150 focus:outline-hidden cursor-pointer",
+                      hasActiveChild && !isOpen
+                        ? "bg-white/10 font-semibold text-white"
+                        : isOpen
+                        ? "bg-white/5 font-semibold text-white"
+                        : "font-medium hover:bg-white/10 hover:text-white",
+                    )}
+                    style={{ color: "var(--sidebar-text, #FFFFFF)" }}
                   >
-                    {group.title}
-                  </div>
+                    <span className="flex min-w-0 items-center gap-[14px]">
+                      <GroupIcon
+                        size={18}
+                        strokeWidth={2}
+                        className={cn(
+                          "shrink-0 transition-colors",
+                          hasActiveChild || isOpen
+                            ? "text-white"
+                            : "text-[var(--sidebar-muted,#AABBD4)] group-hover:text-white",
+                        )}
+                      />
+                      <span className="truncate leading-snug">{group.title}</span>
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      strokeWidth={2}
+                      className={cn(
+                        "shrink-0 text-[var(--sidebar-muted,#AABBD4)] transition-transform duration-200 group-hover:text-white",
+                        isOpen && "rotate-180",
+                      )}
+                    />
+                  </button>
 
-                  {/* 4px between section heading and its items */}
-                  <ul className="space-y-[4px]">
-                    {group.items.map((item) => {
-                      const active = isItemActive(item.href);
-                      const ItemIcon = item.icon || group.icon;
-                      const label = navLabelForItem(item, { superAdminUser });
+                  {isOpen && (
+                    <ul
+                      className="mt-[4px] ml-[22px] space-y-[3px] border-l pl-[10px]"
+                      style={{ borderColor: "var(--border, rgba(255, 255, 255, 0.14))" }}
+                    >
+                      {group.items.map((item) => {
+                        const active = isItemActive(item.href);
+                        const ItemIcon = item.icon || group.icon;
+                        const label = navLabelForItem(item, { superAdminUser });
 
-                      return (
-                        <li key={item.href}>
-                          <Link
-                            href={item.href}
-                            onClick={onClose}
-                            className={cn(
-                              "group flex w-full items-center px-[14px] py-[10px] rounded-[12px] gap-[14px] text-[13px] transition-all duration-150 focus:outline-hidden",
-                              active
-                                ? "font-semibold shadow-sm"
-                                : "font-medium hover:bg-white/10 hover:text-white",
-                            )}
-                            style={
-                              active
-                                ? {
-                                    backgroundColor: "var(--primary, #123B63)",
-                                    color: "var(--sidebar-text, #FFFFFF)",
-                                  }
-                                : {
-                                    color: "var(--sidebar-text, #FFFFFF)",
-                                  }
-                            }
-                          >
-                            <ItemIcon
-                              size={18}
-                              strokeWidth={2}
+                        return (
+                          <li key={item.href}>
+                            <Link
+                              href={item.href}
+                              onClick={onClose}
                               className={cn(
-                                "shrink-0 transition-colors",
+                                "group flex w-full items-center px-[12px] py-[8px] rounded-[10px] gap-[10px] text-[12.5px] transition-all duration-150 focus:outline-hidden",
                                 active
-                                  ? "text-inherit"
-                                  : "text-[var(--sidebar-muted,#AABBD4)] group-hover:text-white",
+                                  ? "font-semibold shadow-sm"
+                                  : "font-medium hover:bg-white/10 hover:text-white",
                               )}
-                            />
-                            <span className="truncate leading-snug">{label}</span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: "var(--primary, #123B63)",
+                                      color: "var(--sidebar-text, #FFFFFF)",
+                                    }
+                                  : {
+                                      color: "var(--sidebar-muted, #AABBD4)",
+                                    }
+                              }
+                            >
+                              <ItemIcon
+                                size={16}
+                                strokeWidth={2}
+                                className={cn(
+                                  "shrink-0 transition-colors",
+                                  active
+                                    ? "text-inherit"
+                                    : "text-[var(--sidebar-muted,#AABBD4)] group-hover:text-white",
+                                )}
+                              />
+                              <span className="truncate leading-snug">{label}</span>
+                            </Link>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
               );
             })}
@@ -398,9 +496,9 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
                   user?.profilePhoto
                     ? undefined
                     : {
-                        backgroundColor: "var(--primary-light, #EAF4FB)",
-                        color: "var(--primary, #123B63)",
-                      }
+                      backgroundColor: "var(--primary-light, #EAF4FB)",
+                      color: "var(--primary, #123B63)",
+                    }
                 }
                 title={`${user?.name || "User"} (${roleLabel || user?.email || user?.username || "Staff"})`}
                 aria-label="Profile"
@@ -447,9 +545,9 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
                     user?.profilePhoto
                       ? undefined
                       : {
-                          backgroundColor: "var(--primary-light, #EAF4FB)",
-                          color: "var(--primary, #123B63)",
-                        }
+                        backgroundColor: "var(--primary-light, #EAF4FB)",
+                        color: "var(--primary, #123B63)",
+                      }
                   }
                 >
                   {user?.profilePhoto ? (
@@ -501,28 +599,28 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
 
       {mounted && typeof document !== "undefined"
         ? createPortal(
-            <>
-              {/* Tooltip on hover in collapsed mode */}
-              {hoveredItem ? (
-                <div
-                  className="pointer-events-none fixed z-[9999] rounded-md border px-2.5 py-1 text-xs font-medium shadow-xl whitespace-nowrap animate-in fade-in zoom-in-95 duration-100"
-                  style={{
-                    top: hoveredItem.top,
-                    left: hoveredItem.left,
-                    backgroundColor: "var(--sidebar, #1E3150)",
-                    borderColor: "var(--border, rgba(255, 255, 255, 0.15))",
-                    color: "var(--sidebar-text, #FFFFFF)",
-                    fontFamily:
-                      "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
-                    boxShadow: "0 4px 14px rgba(0, 0, 0, 0.35)",
-                  }}
-                >
-                  {hoveredItem.title}
-                </div>
-              ) : null}
-            </>,
-            document.body,
-          )
+          <>
+            {/* Tooltip on hover in collapsed mode */}
+            {hoveredItem ? (
+              <div
+                className="pointer-events-none fixed z-[9999] rounded-md border px-2.5 py-1 text-xs font-medium shadow-xl whitespace-nowrap animate-in fade-in zoom-in-95 duration-100"
+                style={{
+                  top: hoveredItem.top,
+                  left: hoveredItem.left,
+                  backgroundColor: "var(--sidebar, #1E3150)",
+                  borderColor: "var(--border, rgba(255, 255, 255, 0.15))",
+                  color: "var(--sidebar-text, #FFFFFF)",
+                  fontFamily:
+                    "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+                  boxShadow: "0 4px 14px rgba(0, 0, 0, 0.35)",
+                }}
+              >
+                {hoveredItem.title}
+              </div>
+            ) : null}
+          </>,
+          document.body,
+        )
         : null}
     </>
   );
@@ -780,12 +878,12 @@ export function SelfProfileModal(props: {
                   {primaryRole?.roleKey === "hod"
                     ? "Head of Department — Authorized for complete academic management, attendance supervision, timetable allocation, and risk monitoring for the assigned department."
                     : primaryRole?.roleKey === "super_admin"
-                    ? "Super Admin — Unrestricted institute-wide system access, user management, and portal configuration."
-                    : primaryRole?.roleKey === "principal" || primaryRole?.roleKey === "vice_principal"
-                    ? "College Leadership — Oversight across all academic streams, faculty rosters, and college operations."
-                    : primaryRole?.roleKey === "class_teacher"
-                    ? "Class Teacher — Designated mentor and section in-charge for student attendance, internal assessments, and student rosters."
-                    : "Faculty Member — Teaching schedule, period attendance recording, and curriculum tracking."}
+                      ? "Super Admin — Unrestricted institute-wide system access, user management, and portal configuration."
+                      : primaryRole?.roleKey === "principal" || primaryRole?.roleKey === "vice_principal"
+                        ? "College Leadership — Oversight across all academic streams, faculty rosters, and college operations."
+                        : primaryRole?.roleKey === "class_teacher"
+                          ? "Class Teacher — Designated mentor and section in-charge for student attendance, internal assessments, and student rosters."
+                          : "Faculty Member — Teaching schedule, period attendance recording, and curriculum tracking."}
                 </p>
               </div>
 
