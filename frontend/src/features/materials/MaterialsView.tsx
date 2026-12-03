@@ -283,6 +283,12 @@ export function MaterialsView() {
       return;
     }
 
+    const trimmedTitle = caption.trim();
+    if (!trimmedTitle) {
+      setUploadError("Please enter a title for this material.");
+      return;
+    }
+
     setUploading(true);
     try {
       const formData = new FormData();
@@ -306,10 +312,7 @@ export function MaterialsView() {
         formData.append("batch", activeSubject.batch);
       }
       formData.append("academicYear", currentAY);
-      formData.append("title", caption.trim() || selectedFile.name);
-      if (caption.trim()) {
-        formData.append("description", caption.trim());
-      }
+      formData.append("title", trimmedTitle);
 
       const res = await apiFetch("/materials/upload", {
         method: "POST",
@@ -566,10 +569,14 @@ export function MaterialsView() {
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <input
               type="text"
+              required
               value={caption}
-              onChange={(e) => setCaption(e.target.value)}
+              onChange={(e) => {
+                setCaption(e.target.value);
+                if (uploadError) setUploadError(null);
+              }}
               disabled={uploading}
-              placeholder="Optional title or note for this material..."
+              placeholder="Enter material title (required)..."
               className="min-w-0 flex-1 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-xs sm:text-sm text-text-primary placeholder:text-text-secondary focus:border-primary focus:bg-surface focus:outline-hidden"
             />
 
@@ -590,7 +597,7 @@ export function MaterialsView() {
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={uploading || !selectedFile}
+                disabled={uploading || !selectedFile || !caption.trim()}
                 className="flex-1 sm:flex-initial"
               >
                 <Send className="mr-1.5 h-3.5 w-3.5" />

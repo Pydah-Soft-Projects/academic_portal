@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { RowDataPacket } from "mysql2";
 import { executeAcademic, queryAcademic } from "../db/pools.js";
 import type { AuthzContext } from "../authz/authorization.service.js";
@@ -283,7 +284,13 @@ export async function uploadFacultyMaterial(
 
   const staffLinkId = await resolveStaffLinkIdForUser(authz.userId);
   const academicYear = (payload.academicYear || "2026-2027").trim();
-  const safeName = sanitizeFileName(file.originalname);
+  const cleanTitle = payload.title.trim();
+  const origExt = path.extname(file.originalname || "").trim();
+  const renamedFileName =
+    origExt && !cleanTitle.toLowerCase().endsWith(origExt.toLowerCase())
+      ? `${cleanTitle}${origExt}`
+      : cleanTitle;
+  const safeName = sanitizeFileName(renamedFileName);
   const uniquePrefix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const s3Key = `academic-portal/materials/${academicYear}/${payload.subjectId}/${payload.branchId}/${uniquePrefix}_${safeName}`;
 
@@ -341,9 +348,9 @@ export async function uploadFacultyMaterial(
       payload.sectionName ?? null,
       payload.batch ?? null,
       academicYear,
-      payload.title,
+      cleanTitle,
       payload.description ?? null,
-      file.originalname,
+      renamedFileName,
       file.mimetype || "application/octet-stream",
       file.size,
       uploaded.bucket,

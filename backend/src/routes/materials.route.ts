@@ -91,11 +91,18 @@ materialsRouter.post(
       const subjectId = num(req.body.subjectId);
       const branchId = num(req.body.branchId) ?? 0;
       const subjectName = str(req.body.subjectName);
-      const title = str(req.body.title) || file.originalname;
+      const title = str(req.body.title);
 
       if (!subjectId || !subjectName) {
         res.status(400).json({
           message: "subjectId and subjectName are required.",
+        });
+        return;
+      }
+
+      if (!title) {
+        res.status(400).json({
+          message: "Material title is required.",
         });
         return;
       }
