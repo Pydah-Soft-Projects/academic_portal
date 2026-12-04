@@ -1154,7 +1154,7 @@ export async function getFacultyAssignedSubjects(
     FROM ap_timetable_entries te
     INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
     WHERE te.faculty_staff_link_id = ? AND te.subject_id IS NOT NULL
-      AND (tp.status IS NULL OR tp.status NOT IN ('superseded', 'archived', 'cancelled'))
+      AND tp.status = 'published'
     `,
     [staffLinkId, staffLinkId]
   );
@@ -1406,7 +1406,13 @@ export async function getFacultyAssignedSubjects(
         Number(a.branch_id) === Number(item.branchId)
     );
     const rawSections = relatedAssignments
-      .map((a) => (a.section_name ? String(a.section_name).trim() : null))
+      .flatMap((a) =>
+        a.section_name
+          ? String(a.section_name)
+              .split(",")
+              .map((s) => normalizeSectionParam(s))
+          : [],
+      )
       .filter((s): s is string => Boolean(s));
     const uniqueSections = [...new Set(rawSections)].sort();
 
@@ -1709,6 +1715,69 @@ function normalizeSectionParam(sec?: string | null): string | null {
   return m ? m[1].toUpperCase() : s.toUpperCase();
 }
 
+async function assertFacultyAssignedToSection(
+  subjectId: number,
+  branchId: number,
+  facultyStaffLinkId: number,
+  normSec: string | null,
+) {
+  if (!facultyStaffLinkId || facultyStaffLinkId <= 0) return;
+
+  const [directRows, timetableRows] = await Promise.all([
+    queryAcademic<RowDataPacket[]>(
+      `SELECT 1 FROM ap_faculty_assignments
+       WHERE faculty_staff_link_id = ? AND subject_id = ? AND branch_id = ?
+       LIMIT 1`,
+      [facultyStaffLinkId, subjectId, branchId],
+    ),
+    queryAcademic<(RowDataPacket & { section_name: string | null })[]>(
+      `SELECT DISTINCT tp.section_name
+       FROM ap_timetable_entries te
+       INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
+       WHERE te.faculty_staff_link_id = ? AND te.subject_id = ? AND tp.branch_id = ?
+         AND tp.status = 'published'`,
+      [facultyStaffLinkId, subjectId, branchId],
+    ),
+  ]);
+
+  // Branch-wide assignment in ap_faculty_assignments covers all sections in that branch/subject
+  if (directRows.length > 0) return;
+
+  if (timetableRows.length === 0) {
+    throw Object.assign(
+      new Error("Faculty is not assigned to this subject and branch."),
+      { status: 403 },
+    );
+  }
+
+  // If any timetable assignment is unsectioned (NULL), allow
+  if (timetableRows.some((r) => !r.section_name || !r.section_name.trim())) {
+    return;
+  }
+
+  const assignedSections = new Set<string>();
+  for (const r of timetableRows) {
+    for (const part of String(r.section_name || "").split(",")) {
+      const normalized = normalizeSectionParam(part);
+      if (normalized) assignedSections.add(normalized);
+    }
+  }
+
+  if (!normSec) {
+    throw Object.assign(
+      new Error("Section is required when accessing marks for a sectioned subject."),
+      { status: 400 },
+    );
+  }
+
+  if (!assignedSections.has(normSec)) {
+    throw Object.assign(
+      new Error(`You are not assigned to Section ${normSec} for this subject.`),
+      { status: 403 },
+    );
+  }
+}
+
 export async function getStudentsForMarksEntry(params: {
   collegeId: number;
   courseId: number;
@@ -1732,6 +1801,16 @@ export async function getStudentsForMarksEntry(params: {
     params.facultyStaffLinkId
   );
 
+  const normSec = normalizeSectionParam(params.section);
+  const rawSec = params.section ? params.section.trim() : normSec;
+
+  await assertFacultyAssignedToSection(
+    params.subjectId,
+    params.branchId,
+    params.facultyStaffLinkId,
+    normSec,
+  );
+
   // 2. Fetch subject info from EMS including internalMarks
   const subRows = await queryExam<
     (RowDataPacket & { code: string; name: string; internalMarks: number | null })[]
@@ -1740,8 +1819,6 @@ export async function getStudentsForMarksEntry(params: {
   ]);
   const subjectMeta = subRows[0] || { code: "", name: "Subject", internalMarks: null };
 
-  const normSec = normalizeSectionParam(params.section);
-  const rawSec = params.section ? params.section.trim() : normSec;
   const isSecAOrSingle = !normSec || normSec === "A";
 
   // 3. Check existing submission
@@ -1924,18 +2001,23 @@ export async function getStudentsForMarksEntry(params: {
     "(s.student_status IS NULL OR TRIM(s.student_status) NOT IN ('Discontinued', 'Admission Cancelled', 'Course Completed'))"
   );
 
-  // Section filtering if specified (supports single section, Section A, or comma-separated merged sections)
+  // Section filtering if specified (supports "A", "Section A", case-insensitive)
   if (normSec) {
-    const rawSec = params.section ? params.section.trim() : normSec;
+    const secVariants = Array.from(
+      new Set([
+        normSec.toUpperCase(),
+        `SECTION ${normSec.toUpperCase()}`,
+        ...(rawSec ? [rawSec.toUpperCase()] : []),
+      ]),
+    );
+    const placeholders = secVariants.map(() => "?").join(", ");
     whereStud.push(
       `(
-        TRIM(COALESCE(s.section, '')) = ? 
-        OR TRIM(COALESCE(ss.section_name, '')) = ?
-        OR TRIM(COALESCE(s.section, '')) = ?
-        OR TRIM(COALESCE(ss.section_name, '')) = ?
+        UPPER(TRIM(COALESCE(s.section, ''))) IN (${placeholders})
+        OR UPPER(TRIM(COALESCE(ss.section_name, ''))) IN (${placeholders})
       )`
     );
-    paramsStud.push(normSec, normSec, rawSec, rawSec);
+    paramsStud.push(...secVariants, ...secVariants);
   }
 
   let studentRows = await queryStudent<
@@ -1970,8 +2052,8 @@ export async function getStudentsForMarksEntry(params: {
     paramsStud
   );
 
-  // Fallback: if no students found with strict section/status, search by college + course + branch + targetYear
-  if (studentRows.length === 0 && targetYear) {
+  // Fallback: only for unsectioned requests when no students matched
+  if (studentRows.length === 0 && targetYear && !normSec) {
     studentRows = await queryStudent<
       (RowDataPacket & {
         id: number;
@@ -2276,6 +2358,66 @@ export async function saveMarksDraft(
     );
   }
 
+  const normSec = normalizeSectionParam(data.section);
+  const rawSec = data.section ? data.section.trim() : normSec;
+
+  await assertFacultyAssignedToSection(
+    data.subjectId,
+    data.branchId,
+    data.facultyStaffLinkId,
+    normSec,
+  );
+
+  // Validate that all submitted students belong to the target college/course/branch/section
+  const submittedStudentIds = Array.from(
+    new Set(
+      data.entries
+        .map((e) => Number(e.studentDbId))
+        .filter((id) => Number.isFinite(id) && id > 0),
+    ),
+  );
+
+  if (submittedStudentIds.length > 0) {
+    const validRows = await queryStudent<
+      (RowDataPacket & { id: number; section_name: string | null })[]
+    >(
+      `
+      SELECT
+        s.id,
+        COALESCE(MAX(ss.section_name COLLATE utf8mb4_unicode_ci), MAX(s.section COLLATE utf8mb4_unicode_ci)) AS section_name
+      FROM students s
+      LEFT JOIN student_sections ss ON ss.student_id = s.id
+      WHERE s.id IN (${submittedStudentIds.map(() => "?").join(", ")})
+        AND s.college_id = ? AND s.course_id = ? AND s.branch_id = ?
+      GROUP BY s.id
+      `,
+      [...submittedStudentIds, data.collegeId, data.courseId, data.branchId],
+    );
+
+    const validStudentSectionMap = new Map<number, string | null>();
+    for (const r of validRows) {
+      validStudentSectionMap.set(Number(r.id), normalizeSectionParam(r.section_name));
+    }
+
+    for (const sid of submittedStudentIds) {
+      if (!validStudentSectionMap.has(sid)) {
+        throw Object.assign(
+          new Error("One or more students do not belong to the selected branch/course."),
+          { status: 400 },
+        );
+      }
+      if (normSec) {
+        const studentSec = validStudentSectionMap.get(sid);
+        if (studentSec !== normSec) {
+          throw Object.assign(
+            new Error(`Student ID ${sid} does not belong to Section ${normSec}.`),
+            { status: 400 },
+          );
+        }
+      }
+    }
+  }
+
   // 1. Ensure submission record exists (scoped by section, subject, and exam)
   const existingSub = await queryAcademic<
     (RowDataPacket & { id: number; status: InternalMarksStatus })[]
@@ -2283,7 +2425,10 @@ export async function saveMarksDraft(
     `
     SELECT id, status FROM ap_internal_marks_submissions
     WHERE college_id = ? AND course_id = ? AND branch_id = ? AND subject_id = ? AND faculty_staff_link_id = ?
-      AND (section_name = ? OR (section_name IS NULL AND ? IS NULL))
+      AND (
+        (? IS NOT NULL AND (section_name = ? OR section_name = ?))
+        OR (? IS NULL AND section_name IS NULL)
+      )
       AND (exam_id = ? OR (exam_id IS NULL AND ? IS NULL))
     ORDER BY id DESC
     LIMIT 1
@@ -2294,8 +2439,10 @@ export async function saveMarksDraft(
       data.branchId,
       data.subjectId,
       data.facultyStaffLinkId,
-      data.section || null,
-      data.section || null,
+      normSec,
+      normSec,
+      rawSec,
+      normSec,
       data.examId ?? null,
       data.examId ?? null,
     ]
@@ -2317,7 +2464,7 @@ export async function saveMarksDraft(
            section_name = COALESCE(?, section_name),
            updated_at = NOW()
        WHERE id = ?`,
-      [data.maxMarks, data.examId ?? null, data.section ?? null, submissionId]
+      [data.maxMarks, data.examId ?? null, normSec ?? null, submissionId]
     );
   } else {
     const res = await executeAcademic(
@@ -2335,7 +2482,7 @@ export async function saveMarksDraft(
         data.academicYearLabel ?? "2025-2026",
         data.semesterNumber ?? null,
         data.batch ?? null,
-        data.section ?? null,
+        normSec ?? null,
         data.maxMarks,
         data.examId ?? null,
       ]
@@ -2413,6 +2560,7 @@ export async function submitMarksForApproval(
       branch_id: number;
       subject_id: number;
       faculty_staff_link_id: number;
+      section_name: string | null;
       status: InternalMarksStatus;
     })[]
   >(`SELECT * FROM ap_internal_marks_submissions WHERE id = ? LIMIT 1`, [
@@ -2425,6 +2573,13 @@ export async function submitMarksForApproval(
   if (sub.status === "approved") {
     throw Object.assign(new Error("Submission is already approved"), { status: 400 });
   }
+
+  await assertFacultyAssignedToSection(
+    sub.subject_id,
+    sub.branch_id,
+    sub.faculty_staff_link_id,
+    normalizeSectionParam(sub.section_name),
+  );
 
   // Verify internal marks posting upload access permission
   const access = await resolveFacultySubjectAccess(

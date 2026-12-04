@@ -49,6 +49,14 @@ type Props = {
   onSaved?: () => void;
 };
 
+function normalizeSectionValue(sec?: string | null): string {
+  if (!sec) return "";
+  const s = sec.trim();
+  if (!s || s.toLowerCase() === "all") return "";
+  const m = s.match(/(?:Section|Sec)?\s*([A-Za-z0-9]+)$/i);
+  return m ? m[1].toUpperCase() : s.toUpperCase();
+}
+
 export function InternalMarksEntryModal({
   collegeId,
   courseId,
@@ -86,9 +94,11 @@ export function InternalMarksEntryModal({
   >({});
   const [validationErrors, setValidationErrors] = useState<Record<number, string>>({});
 
+  const isSectionLocked = Boolean(section && !section.includes(",") && section !== "all");
+
   const initialSection = useMemo(() => {
     if (!section || section.includes(",") || section === "all") return "all";
-    return section.trim();
+    return normalizeSectionValue(section) || section.trim();
   }, [section]);
 
   const [filterSection, setFilterSection] = useState<string>(initialSection);
@@ -97,7 +107,7 @@ export function InternalMarksEntryModal({
 
   useEffect(() => {
     if (section && !section.includes(",") && section !== "all") {
-      setFilterSection(section.trim());
+      setFilterSection(normalizeSectionValue(section) || section.trim());
     } else {
       setFilterSection("all");
     }
@@ -106,9 +116,8 @@ export function InternalMarksEntryModal({
   const availableSections = useMemo(() => {
     const secs = new Set<string>();
     for (const s of students) {
-      if (s.sectionName && s.sectionName.trim()) {
-        secs.add(s.sectionName.trim());
-      }
+      const norm = normalizeSectionValue(s.sectionName);
+      if (norm) secs.add(norm);
     }
     return Array.from(secs).sort();
   }, [students]);
@@ -116,11 +125,11 @@ export function InternalMarksEntryModal({
   const displayedStudents = useMemo(() => {
     const list = students.filter((st) => {
       if (filterSection !== "all") {
-        const stSec = (st.sectionName || "").trim().toUpperCase();
+        const stSec = normalizeSectionValue(st.sectionName);
         if (filterSection.includes(",")) {
-          const allowed = filterSection.split(",").map((x) => x.trim().toUpperCase());
+          const allowed = filterSection.split(",").map((x) => normalizeSectionValue(x));
           if (!allowed.includes(stSec)) return false;
-        } else if (stSec !== filterSection.trim().toUpperCase()) {
+        } else if (stSec !== normalizeSectionValue(filterSection)) {
           return false;
         }
       }
@@ -566,13 +575,16 @@ export function InternalMarksEntryModal({
                       <Filter className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                       <select
                         value={filterSection}
+                        disabled={isSectionLocked}
                         onChange={(e) => setFilterSection(e.target.value)}
-                        className="h-8 w-full sm:w-auto rounded border border-border bg-white px-2 text-[11px] sm:text-xs font-semibold text-slate-800 outline-none focus:border-brand-600 cursor-pointer"
+                        className="h-8 w-full sm:w-auto rounded border border-border bg-white px-2 text-[11px] sm:text-xs font-semibold text-slate-800 outline-none focus:border-brand-600 cursor-pointer disabled:bg-slate-100 disabled:cursor-not-allowed"
                       >
-                        <option value="all">All Sections ({students.length})</option>
+                        {!isSectionLocked && (
+                          <option value="all">All Sections ({students.length})</option>
+                        )}
                         {availableSections.map((sec) => {
                           const count = students.filter(
-                            (s) => (s.sectionName || "").trim().toUpperCase() === sec.toUpperCase()
+                            (s) => normalizeSectionValue(s.sectionName) === sec
                           ).length;
                           return (
                             <option key={sec} value={sec}>
