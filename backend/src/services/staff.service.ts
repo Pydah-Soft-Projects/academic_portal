@@ -1,5 +1,5 @@
 import type { RowDataPacket } from "mysql2";
-import { getHrmsDb, queryAcademic } from "../db/pools.js";
+import { getHrmsDb, queryAcademic, queryStudent } from "../db/pools.js";
 import {
   extractHrmsStaffProfile,
   HRMS_EMPLOYEE_PROJECTION,
@@ -15,15 +15,44 @@ import {
 export type StaffSlotDetail = {
   id?: number;
   timingSlotId?: number;
+  slotOrder?: number | null;
   slotLabel: string;
   startTime: string | null;
   endTime: string | null;
   subjectName: string;
   subjectCode: string | null;
   sectionName: string | null;
+  branchName?: string | null;
+  semesterNumber?: number | null;
+  batchLabel?: string | null;
+  slotType?: string | null;
   status: string;
   isPosted: boolean;
   roomLabel?: string | null;
+};
+
+export type TodayStaffPeriodColumn = {
+  key: string;
+  label: string;
+  shortLabel: string;
+  slotOrder: number;
+  startTime: string | null;
+  endTime: string | null;
+};
+
+export type TodayStaffItem = StaffOverviewItem & {
+  periodSlots: Record<string, StaffSlotDetail[]>;
+  totalPeriods: number;
+  busyPeriodsCount: number;
+  freePeriodsCount: number;
+  freePeriodKeys: string[];
+  freePeriodLabels: string[];
+};
+
+export type TodayStaffFilters = StaffOverviewFilters & {
+  college?: string;
+  availability?: "all" | "has_classes" | "free_all_day" | "has_free_periods";
+  freeInPeriod?: string;
 };
 
 export type StaffAttendanceStatus = {
@@ -100,8 +129,36 @@ function formatISTTime(d: Date | string | null | undefined): string | null {
 function dayCodeForDate(dateStr: string): string {
   const dateObj = new Date(dateStr + "T00:00:00");
   const dayIndex = isNaN(dateObj.getTime()) ? new Date().getDay() : dateObj.getDay();
-  const dayCodes = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+  const dayCodes = ["SUN", "MON", "TUE", "WED", "THUR", "FRI", "SAT"];
   return dayCodes[dayIndex] || "MON";
+}
+
+function dayCodeQueryPair(dayCode: string): [string, string] {
+  return dayCode === "THUR" ? ["THUR", "THU"] : [dayCode, dayCode];
+}
+
+function normalizePeriodKey(label: string | null | undefined): string {
+  return String(label || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+function formatShortPeriodLabel(label: string, fallbackIndex: number): string {
+  const trimmed = label.trim();
+  const periodMatch = /^period\s*[-_#]?\s*(\d+)$/i.exec(trimmed);
+  if (periodMatch) return `P${periodMatch[1]}`;
+  const pMatch = /^p\s*[-_#]?\s*(\d+)$/i.exec(trimmed);
+  if (pMatch) return `P${pMatch[1]}`;
+  if (trimmed.length <= 6) return trimmed;
+  return `P${fallbackIndex + 1}`;
+}
+
+function isBreakOrLunchSlot(label: string | null | undefined, slotType?: string | null): boolean {
+  const st = String(slotType || "").trim().toUpperCase();
+  if (st === "BREAK" || st === "LUNCH" || st === "RECESS" || st === "INTERVAL") return true;
+  const lower = String(label || "").trim().toLowerCase();
+  return lower.includes("break") || lower.includes("lunch") || lower.includes("recess");
 }
 
 // ─── Cached Base Faculty Rows ──────────────────────────────────────────────────
@@ -253,25 +310,27 @@ async function loadBaseStaffRows(): Promise<BaseStaffRow[]> {
   return baseStaffInflight;
 }
 
-// ─── Main Service Function ─────────────────────────────────────────────────────
+// ─── Shared Daily Pool Loader ──────────────────────────────────────────────────
 
-export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
-  const selectedDate = (filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date))
-    ? filters.date
-    : getTodayIST();
-  const dayCode = dayCodeForDate(selectedDate);
-
-  const page = Math.max(1, Number(filters.page) || 1);
-  const pageSize = Math.min(100, Math.max(1, Number(filters.pageSize) || 25));
-
+async function loadDailyStaffOverviewPool(
+  selectedDate: string,
+  dayCode: string,
+  collegeNames?: string[],
+): Promise<{
+  allItems: StaffOverviewItem[];
+  colleges: string[];
+  divisions: string[];
+  departments: string[];
+  designations: string[];
+}> {
   // 1. Load base staff list
   const baseStaff = await loadBaseStaffRows();
 
   // Filter by college scope if present
   let scopedStaff = baseStaff;
-  if (filters.collegeNames?.length) {
+  if (collegeNames?.length) {
     const allowed = new Set(
-      filters.collegeNames.map((n) => n.trim().toLowerCase()).filter(Boolean),
+      collegeNames.map((n) => n.trim().toLowerCase()).filter(Boolean),
     );
     scopedStaff = scopedStaff.filter((r) => {
       const college = r.college.trim().toLowerCase();
@@ -279,8 +338,10 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
     });
   }
 
-  // 2. Fetch teaching subjects (from master timetable + class sessions) in parallel with today's slots
-  const [teachingSubjectRows, todaySessionRows, masterDayRows] = await Promise.all([
+  const [dayA, dayB] = dayCodeQueryPair(dayCode);
+
+  // 2. Fetch teaching subjects (from master timetable + class sessions) in parallel with today's slots & branches
+  const [teachingSubjectRows, todaySessionRows, masterDayRows, branchRows] = await Promise.all([
     queryAcademic<
       (RowDataPacket & {
         faculty_staff_link_id: number;
@@ -314,9 +375,14 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
         start_time: string | null;
         end_time: string | null;
         section_name: string | null;
+        branch_id: number | null;
+        semester_number: number | null;
+        batch_label: string | null;
+        room_label: string | null;
         status: string;
         slot_label: string | null;
         slot_order: number | null;
+        slot_type: string | null;
         post_id: number | null;
       })[]
     >(
@@ -329,9 +395,14 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
          cs.start_time,
          cs.end_time,
          cs.section_name,
+         cs.branch_id,
+         cs.semester_number,
+         cs.batch_label,
+         cs.room_label,
          cs.status,
          ts.label as slot_label,
          ts.slot_order,
+         ts.slot_type,
          ap.id as post_id
        FROM ap_class_sessions cs
        LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
@@ -346,36 +417,57 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
           (RowDataPacket & {
             id: number;
             faculty_staff_link_id: number;
+            timing_slot_id: number | null;
             subject_name: string | null;
             subject_code: string | null;
             section_name: string | null;
+            branch_id: number | null;
+            semester_number: number | null;
+            batch_label: string | null;
             slot_label: string | null;
             start_time: string | null;
             end_time: string | null;
             slot_order: number | null;
+            slot_type: string | null;
             room_label: string | null;
           })[]
         >(
           `SELECT
              te.id,
              te.faculty_staff_link_id,
+             COALESCE(te.timing_slot_id, te.period_slot_id) as timing_slot_id,
              te.subject_name,
              te.subject_code,
              p.section_name,
+             p.branch_id,
+             p.semester_number,
+             te.batch_label,
              ts.label as slot_label,
              ts.start_time,
              ts.end_time,
              ts.slot_order,
+             ts.slot_type,
              te.room_label
            FROM ap_timetable_entries te
            JOIN ap_timetable_plans p ON p.id = te.plan_id AND p.status = 'published'
            LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(te.timing_slot_id, te.period_slot_id)
-           WHERE te.day_of_week = ? AND te.faculty_staff_link_id IS NOT NULL
+           WHERE te.day_of_week IN (?, ?) AND te.faculty_staff_link_id IS NOT NULL
            ORDER BY COALESCE(ts.slot_order, 99), ts.start_time ASC, te.id ASC`,
-          [dayCode],
+          [dayA, dayB],
         ).catch(() => [])
       : Promise.resolve([]),
+
+    queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+      `SELECT id, name FROM course_branches`,
+    ).catch(() => []),
   ]);
+
+  const branchNameMap = new Map<number, string>();
+  for (const br of branchRows) {
+    if (br.id != null && br.name) {
+      branchNameMap.set(Number(br.id), String(br.name).trim());
+    }
+  }
 
   // Index teaching subjects by staffLinkId
   const teachingSubjectsMap = new Map<number, Set<string>>();
@@ -415,26 +507,35 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
         }
       }
     }
-    const list: StaffSlotDetail[] = Array.from(dedupMap.values()).map((cs) => {
-      const isPosted = cs.status === "posted" || cs.status === "completed" || cs.post_id != null;
-      return {
-        id: cs.id,
-        timingSlotId: cs.timing_slot_id,
-        slotLabel: cs.slot_label || `Slot ${cs.timing_slot_id}`,
-        startTime: cs.start_time ? String(cs.start_time).slice(0, 5) : null,
-        endTime: cs.end_time ? String(cs.end_time).slice(0, 5) : null,
-        subjectName: cs.subject_name || "Class Session",
-        subjectCode: cs.subject_code,
-        sectionName: cs.section_name,
-        status: cs.status,
-        isPosted,
-      };
-    });
+    const list: StaffSlotDetail[] = Array.from(dedupMap.values())
+      .filter((cs) => !isBreakOrLunchSlot(cs.slot_label, cs.slot_type))
+      .map((cs) => {
+        const isPosted = cs.status === "posted" || cs.status === "completed" || cs.post_id != null;
+        return {
+          id: cs.id,
+          timingSlotId: cs.timing_slot_id,
+          slotOrder: cs.slot_order != null ? Number(cs.slot_order) : null,
+          slotLabel: cs.slot_label || `Slot ${cs.timing_slot_id}`,
+          startTime: cs.start_time ? String(cs.start_time).slice(0, 5) : null,
+          endTime: cs.end_time ? String(cs.end_time).slice(0, 5) : null,
+          subjectName: cs.subject_name || "Class Session",
+          subjectCode: cs.subject_code,
+          sectionName: cs.section_name,
+          branchName: cs.branch_id != null ? branchNameMap.get(Number(cs.branch_id)) ?? null : null,
+          semesterNumber: cs.semester_number != null ? Number(cs.semester_number) : null,
+          batchLabel: cs.batch_label ?? null,
+          slotType: cs.slot_type ?? null,
+          status: cs.status,
+          isPosted,
+          roomLabel: cs.room_label ?? null,
+        };
+      });
     todaySlotsMap.set(staffId, list);
   }
 
   // Master timetable fallback for staff members who don't have sessions recorded yet for today
   for (const me of masterDayRows) {
+    if (isBreakOrLunchSlot(me.slot_label, me.slot_type)) continue;
     const staffId = Number(me.faculty_staff_link_id);
     const existing = todaySlotsMap.get(staffId);
     if (!existing || existing.length === 0) {
@@ -445,12 +546,18 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
       }
       list.push({
         id: me.id,
+        timingSlotId: me.timing_slot_id != null ? Number(me.timing_slot_id) : undefined,
+        slotOrder: me.slot_order != null ? Number(me.slot_order) : null,
         slotLabel: me.slot_label || "Period",
         startTime: me.start_time ? String(me.start_time).slice(0, 5) : null,
         endTime: me.end_time ? String(me.end_time).slice(0, 5) : null,
         subjectName: me.subject_name || "Class Session",
         subjectCode: me.subject_code,
         sectionName: me.section_name,
+        branchName: me.branch_id != null ? branchNameMap.get(Number(me.branch_id)) ?? null : null,
+        semesterNumber: me.semester_number != null ? Number(me.semester_number) : null,
+        batchLabel: me.batch_label ?? null,
+        slotType: me.slot_type ?? null,
         status: "scheduled",
         isPosted: false,
         roomLabel: me.room_label,
@@ -713,6 +820,29 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
     };
   });
 
+  // 2. Extract filter options from the full pool
+  const colleges = [...new Set(allItems.map((i) => i.college).filter((c) => c && c !== "—"))].sort();
+  const divisions = [...new Set(allItems.map((i) => i.division).filter((d) => d && d !== "—"))].sort();
+  const departments = [...new Set(allItems.map((i) => i.department).filter((d) => d && d !== "—"))].sort();
+  const designations = [...new Set(allItems.map((i) => i.designation).filter((d) => d && d !== "—"))].sort();
+
+  return { allItems, colleges, divisions, departments, designations };
+}
+
+// ─── Main Service Function ─────────────────────────────────────────────────────
+
+export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
+  const selectedDate = (filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date))
+    ? filters.date
+    : getTodayIST();
+  const dayCode = dayCodeForDate(selectedDate);
+
+  const page = Math.max(1, Number(filters.page) || 1);
+  const pageSize = Math.min(100, Math.max(1, Number(filters.pageSize) || 25));
+
+  const { allItems, divisions, departments, designations } =
+    await loadDailyStaffOverviewPool(selectedDate, dayCode, filters.collegeNames);
+
   // 1. Calculate overall global KPIs across all items (entire college scope)
   const globalTotalStaff = allItems.length;
   const globalPresentCount = allItems.filter((i) => i.todayAttendance.status === "present" || i.todayAttendance.status === "late").length;
@@ -735,11 +865,6 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
     withSlotsCount: globalWithSlotsCount,
     totalSlotsToday: globalTotalSlotsToday,
   };
-
-  // 2. Extract filter options from the full pool
-  const divisions = [...new Set(allItems.map((i) => i.division).filter((d) => d && d !== "—"))].sort();
-  const departments = [...new Set(allItems.map((i) => i.department).filter((d) => d && d !== "—"))].sort();
-  const designations = [...new Set(allItems.map((i) => i.designation).filter((d) => d && d !== "—"))].sort();
 
   // 3. Apply contextual scope filters (search, department, division, designation, hasSlots)
   let contextualItems = allItems;
@@ -838,6 +963,280 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
     filterOptions: {
       divisions,
       departments,
+      designations,
+    },
+  };
+}
+
+export async function getTodayStaffSchedule(filters: TodayStaffFilters = {}) {
+  const selectedDate =
+    filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date)
+      ? filters.date
+      : getTodayIST();
+  const dayCode = dayCodeForDate(selectedDate);
+  const [dayA, dayB] = dayCodeQueryPair(dayCode);
+
+  const page = Math.max(1, Number(filters.page) || 1);
+  const pageSize = Math.min(200, Math.max(1, Number(filters.pageSize) || 50));
+
+  const [{ allItems, colleges, divisions, departments, designations }, templateSlotRows] =
+    await Promise.all([
+      loadDailyStaffOverviewPool(selectedDate, dayCode, filters.collegeNames),
+      dayCode !== "SUN"
+        ? queryAcademic<
+            (RowDataPacket & {
+              label: string;
+              slot_order: number | null;
+              start_time: string | null;
+              end_time: string | null;
+              slot_type: string | null;
+            })[]
+          >(
+            `SELECT ts.label, ts.slot_order, ts.start_time, ts.end_time, ts.slot_type
+             FROM ap_timing_template_slots ts
+             INNER JOIN ap_timing_templates tm ON tm.id = ts.template_id
+             WHERE tm.status = 'active'
+               AND ts.is_active = 1
+               AND ts.day_of_week IN (?, ?)
+             ORDER BY COALESCE(ts.slot_order, 99), ts.start_time ASC, ts.id ASC`,
+            [dayA, dayB],
+          ).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+  // Build canonical period columns for the day (excluding breaks/lunch)
+  const periodMap = new Map<
+    string,
+    { label: string; slotOrder: number; startTime: string | null; endTime: string | null }
+  >();
+
+  const registerPeriod = (
+    label: string | null | undefined,
+    slotOrder: number | null | undefined,
+    startTime: string | null | undefined,
+    endTime: string | null | undefined,
+    slotType?: string | null,
+  ) => {
+    const cleanLabel = String(label || "").trim();
+    if (!cleanLabel || isBreakOrLunchSlot(cleanLabel, slotType)) return;
+    const key = normalizePeriodKey(cleanLabel);
+    const order = slotOrder != null && Number.isFinite(Number(slotOrder)) ? Number(slotOrder) : 99;
+    const st = startTime ? String(startTime).slice(0, 5) : null;
+    const et = endTime ? String(endTime).slice(0, 5) : null;
+    const existing = periodMap.get(key);
+    if (!existing) {
+      periodMap.set(key, { label: cleanLabel, slotOrder: order, startTime: st, endTime: et });
+    } else {
+      if (order < existing.slotOrder) existing.slotOrder = order;
+      if (st && (!existing.startTime || st < existing.startTime)) existing.startTime = st;
+      if (et && (!existing.endTime || et > existing.endTime)) existing.endTime = et;
+    }
+  };
+
+  for (const row of templateSlotRows) {
+    registerPeriod(row.label, row.slot_order, row.start_time, row.end_time, row.slot_type);
+  }
+  for (const item of allItems) {
+    for (const slot of item.todaySlots) {
+      registerPeriod(slot.slotLabel, slot.slotOrder, slot.startTime, slot.endTime, slot.slotType);
+    }
+  }
+
+  const periods: TodayStaffPeriodColumn[] = Array.from(periodMap.entries())
+    .sort(([, a], [, b]) => {
+      if (a.slotOrder !== b.slotOrder) return a.slotOrder - b.slotOrder;
+      if (a.startTime && b.startTime && a.startTime !== b.startTime) {
+        return a.startTime.localeCompare(b.startTime);
+      }
+      return a.label.localeCompare(b.label);
+    })
+    .map(([key, info], idx) => ({
+      key,
+      label: info.label,
+      shortLabel: formatShortPeriodLabel(info.label, idx),
+      slotOrder: info.slotOrder,
+      startTime: info.startTime,
+      endTime: info.endTime,
+    }));
+
+  const periodItems: TodayStaffItem[] = allItems.map((item) => {
+    const periodSlots: Record<string, StaffSlotDetail[]> = {};
+    for (const slot of item.todaySlots) {
+      if (isBreakOrLunchSlot(slot.slotLabel, slot.slotType)) continue;
+      const key = normalizePeriodKey(slot.slotLabel);
+      if (!key) continue;
+      if (!periodSlots[key]) periodSlots[key] = [];
+      periodSlots[key].push(slot);
+    }
+
+    const totalPeriods = periods.length;
+    const freePeriodKeys: string[] = [];
+    const freePeriodLabels: string[] = [];
+    let busyPeriodsCount = 0;
+
+    for (const p of periods) {
+      const assigned = periodSlots[p.key];
+      if (assigned && assigned.length > 0) {
+        busyPeriodsCount++;
+      } else {
+        freePeriodKeys.push(p.key);
+        freePeriodLabels.push(p.shortLabel);
+      }
+    }
+
+    const freePeriodsCount = Math.max(0, totalPeriods - busyPeriodsCount);
+
+    return {
+      ...item,
+      periodSlots,
+      totalPeriods,
+      busyPeriodsCount,
+      freePeriodsCount,
+      freePeriodKeys,
+      freePeriodLabels,
+    };
+  });
+
+  const buildKpis = (list: TodayStaffItem[]) => ({
+    totalStaff: list.length,
+    presentCount: list.filter(
+      (i) => i.todayAttendance.status === "present" || i.todayAttendance.status === "late",
+    ).length,
+    lateCount: list.filter((i) => i.todayAttendance.status === "late").length,
+    absentCount: list.filter((i) => i.todayAttendance.status === "absent").length,
+    leaveCount: list.filter((i) => i.todayAttendance.status === "leave").length,
+    odCount: list.filter((i) => i.todayAttendance.status === "od").length,
+    permissionCount: list.filter((i) => i.todayAttendance.status === "permission").length,
+    withSlotsCount: list.filter((i) => i.busyPeriodsCount > 0).length,
+    freeAllDayCount: list.filter((i) => i.busyPeriodsCount === 0).length,
+    totalSlotsToday: list.reduce((acc, i) => acc + i.todaySlotsCount, 0),
+    totalBusyPeriods: list.reduce((acc, i) => acc + i.busyPeriodsCount, 0),
+    totalFreePeriods: list.reduce((acc, i) => acc + i.freePeriodsCount, 0),
+  });
+
+  const globalKpis = buildKpis(periodItems);
+
+  let contextualItems = periodItems;
+
+  if (filters.search) {
+    const q = filters.search.trim().toLowerCase();
+    contextualItems = contextualItems.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.code.toLowerCase().includes(q) ||
+        item.hrmsEmployeeId.toLowerCase().includes(q) ||
+        item.department.toLowerCase().includes(q) ||
+        item.designation.toLowerCase().includes(q) ||
+        item.college.toLowerCase().includes(q) ||
+        item.teachingSubjects.some((s) => s.toLowerCase().includes(q)) ||
+        item.todaySlots.some(
+          (s) =>
+            s.subjectName.toLowerCase().includes(q) ||
+            (s.subjectCode ?? "").toLowerCase().includes(q) ||
+            (s.sectionName ?? "").toLowerCase().includes(q) ||
+            (s.branchName ?? "").toLowerCase().includes(q),
+        ),
+    );
+  }
+
+  if (filters.college && filters.college !== "all") {
+    const col = filters.college.toLowerCase();
+    contextualItems = contextualItems.filter((i) => i.college.toLowerCase() === col);
+  }
+
+  if (filters.division && filters.division !== "all") {
+    const sep = filters.division.includes("||") ? "||" : ",";
+    const divs = new Set(
+      filters.division
+        .split(sep)
+        .map((v) => v.trim().toLowerCase())
+        .filter((v) => v && v !== "all"),
+    );
+    if (divs.size > 0) {
+      contextualItems = contextualItems.filter((i) => divs.has(i.division.toLowerCase()));
+    }
+  }
+
+  const scopedDepartments = Array.from(
+    new Set(
+      contextualItems
+        .map((i) => i.department)
+        .filter((d) => d && d !== "—"),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
+
+  if (filters.department && filters.department !== "all") {
+    const sep = filters.department.includes("||") ? "||" : ",";
+    const depts = new Set(
+      filters.department
+        .split(sep)
+        .map((v) => v.trim().toLowerCase())
+        .filter((v) => v && v !== "all"),
+    );
+    if (depts.size > 0) {
+      contextualItems = contextualItems.filter((i) => depts.has(i.department.toLowerCase()));
+    }
+  }
+
+  if (filters.designation && filters.designation !== "all") {
+    const des = filters.designation.toLowerCase();
+    contextualItems = contextualItems.filter((i) => i.designation.toLowerCase() === des);
+  }
+
+  if (filters.availability && filters.availability !== "all") {
+    if (filters.availability === "has_classes") {
+      contextualItems = contextualItems.filter((i) => i.busyPeriodsCount > 0);
+    } else if (filters.availability === "free_all_day") {
+      contextualItems = contextualItems.filter((i) => i.busyPeriodsCount === 0);
+    } else if (filters.availability === "has_free_periods") {
+      contextualItems = contextualItems.filter((i) => i.freePeriodsCount > 0);
+    }
+  }
+
+  if (filters.freeInPeriod && filters.freeInPeriod !== "all") {
+    const targetKey = normalizePeriodKey(filters.freeInPeriod);
+    contextualItems = contextualItems.filter((i) => i.freePeriodKeys.includes(targetKey));
+  }
+
+  const kpis = buildKpis(contextualItems);
+
+  let tableItems = contextualItems;
+  if (filters.status && filters.status !== "all") {
+    const st = filters.status.toLowerCase();
+    if (st === "present") {
+      tableItems = tableItems.filter(
+        (i) => i.todayAttendance.status === "present" || i.todayAttendance.status === "late",
+      );
+    } else {
+      tableItems = tableItems.filter((i) => i.todayAttendance.status === st);
+    }
+  }
+
+  const filteredTotal = tableItems.length;
+  const totalPages = Math.max(1, Math.ceil(filteredTotal / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const start = (safePage - 1) * pageSize;
+  const data = tableItems.slice(start, start + pageSize);
+
+  return {
+    date: selectedDate,
+    dayOfWeek: dayCode,
+    periods,
+    data,
+    kpis,
+    globalKpis,
+    pagination: {
+      page: safePage,
+      pageSize,
+      total: filteredTotal,
+      totalPages,
+      hasNext: safePage < totalPages,
+      hasPrev: safePage > 1,
+    },
+    filterOptions: {
+      colleges,
+      divisions,
+      departments: scopedDepartments.length > 0 ? scopedDepartments : departments,
       designations,
     },
   };

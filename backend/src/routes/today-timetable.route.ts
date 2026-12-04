@@ -1,10 +1,13 @@
 import { Router } from "express";
 import type { AuthedRequest } from "../middleware/auth.middleware.js";
 import {
+  getAuthz,
   requirePermission,
   scopedFilters,
   statusFromAuthzError,
 } from "../authz/require-permission.js";
+import { allowedCollegeNames } from "../authz/academic-entity-scope.js";
+import { getTodayStaffSchedule } from "../services/staff.service.js";
 import {
   getDailyTimetableData,
   getAllBatchesDailyTimetableData,
@@ -29,6 +32,16 @@ function str(value: unknown) {
   return value.trim();
 }
 
+function strList(value: unknown): string | undefined {
+  if (Array.isArray(value)) {
+    const items = value
+      .map((v) => (typeof v === "string" ? v.trim() : ""))
+      .filter((v) => v && v !== "all");
+    return items.length > 0 ? items.join("||") : undefined;
+  }
+  return str(value);
+}
+
 function sendAuthzError(res: import("express").Response, error: unknown, next: import("express").NextFunction) {
   const status = statusFromAuthzError(error);
   if (status === 401 || status === 403) {
@@ -37,6 +50,45 @@ function sendAuthzError(res: import("express").Response, error: unknown, next: i
   }
   next(error);
 }
+
+// GET /api/today-timetable/staff - Today's staff list with attendance status & period-wise slots/free periods
+todayTimetableRouter.get(
+  "/staff",
+  requirePermission("today_timetable.view", "timetable.view", "faculty.view", "workload.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const names = await allowedCollegeNames(getAuthz(req));
+      const collegeNames = names == null ? undefined : names;
+      const availabilityRaw = str(req.query.availability);
+      const availability = (
+        availabilityRaw === "has_classes" ||
+        availabilityRaw === "free_all_day" ||
+        availabilityRaw === "has_free_periods"
+          ? availabilityRaw
+          : "all"
+      ) as "all" | "has_classes" | "free_all_day" | "has_free_periods";
+
+      const data = await getTodayStaffSchedule({
+        date: str(req.query.date),
+        search: str(req.query.search || req.query.q),
+        college: str(req.query.college),
+        department: strList(req.query.department),
+        division: strList(req.query.division),
+        designation: str(req.query.designation),
+        status: str(req.query.status),
+        availability,
+        freeInPeriod: str(req.query.freeInPeriod),
+        collegeNames,
+        page: num(req.query.page),
+        pageSize: num(req.query.pageSize),
+      });
+
+      res.json(data);
+    } catch (error) {
+      sendAuthzError(res, error, next);
+    }
+  },
+);
 
 // GET /api/today-timetable/all-batches
 todayTimetableRouter.get("/all-batches", requirePermission("today_timetable.view", "timetable.view"), async (req: AuthedRequest, res, next) => {

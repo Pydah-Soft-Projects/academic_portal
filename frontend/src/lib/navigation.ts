@@ -133,6 +133,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CalendarCheck,
         permissions: ["today_timetable.view", "timetable.view"],
       },
+      {
+        label: "Today Staff",
+        href: "/today-staff",
+        icon: Users,
+        permissions: ["today_timetable.view", "timetable.view", "faculty.view", "workload.view"],
+      },
     ],
   },
   {

@@ -3,12 +3,17 @@ import type { FacultyTimetable } from "@/features/workload/WorkloadTimetableGrid
 export type StaffSlotDetail = {
   id?: number;
   timingSlotId?: number;
+  slotOrder?: number | null;
   slotLabel: string;
   startTime: string | null;
   endTime: string | null;
   subjectName: string;
   subjectCode: string | null;
   sectionName: string | null;
+  branchName?: string | null;
+  semesterNumber?: number | null;
+  batchLabel?: string | null;
+  slotType?: string | null;
   status: string;
   isPosted: boolean;
   roomLabel?: string | null;
@@ -84,6 +89,44 @@ export type StaffOverviewResponse = {
   globalKpis?: StaffOverviewKPIs;
   pagination: StaffPagination;
   filterOptions: StaffFilterOptions;
+};
+
+export type TodayStaffPeriodColumn = {
+  key: string;
+  label: string;
+  shortLabel: string;
+  slotOrder: number;
+  startTime: string | null;
+  endTime: string | null;
+};
+
+export type TodayStaffItem = StaffOverviewItem & {
+  periodSlots: Record<string, StaffSlotDetail[]>;
+  totalPeriods: number;
+  busyPeriodsCount: number;
+  freePeriodsCount: number;
+  freePeriodKeys: string[];
+  freePeriodLabels: string[];
+};
+
+export type TodayStaffKPIs = StaffOverviewKPIs & {
+  freeAllDayCount: number;
+  totalPeriodsCount: number;
+  totalBusySlots: number;
+  totalFreeSlots: number;
+};
+
+export type TodayStaffResponse = {
+  date: string;
+  dayOfWeek: string;
+  periods: TodayStaffPeriodColumn[];
+  data: TodayStaffItem[];
+  kpis: TodayStaffKPIs;
+  globalKpis?: TodayStaffKPIs;
+  pagination: StaffPagination;
+  filterOptions: StaffFilterOptions & {
+    colleges?: string[];
+  };
 };
 
 export type StaffPunchRecord = {
