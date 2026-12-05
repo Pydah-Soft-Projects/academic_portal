@@ -7,7 +7,14 @@ import {
   statusFromAuthzError,
 } from "../authz/require-permission.js";
 import { allowedCollegeNames } from "../authz/academic-entity-scope.js";
-import { getTodayStaffSchedule } from "../services/staff.service.js";
+import {
+  getTodayStaffSchedule,
+  invalidateTodayStaffCache,
+} from "../services/staff.service.js";
+import {
+  assignStaffInvigilations,
+  cancelStaffInvigilation,
+} from "../services/today-staff-exam.service.js";
 import {
   getDailyTimetableData,
   getAllBatchesDailyTimetableData,
@@ -84,6 +91,71 @@ todayTimetableRouter.get(
       });
 
       res.json(data);
+    } catch (error) {
+      sendAuthzError(res, error, next);
+    }
+  },
+);
+
+// POST /api/today-timetable/staff/invigilation - Assign invigilation duty to staff for selected period(s)
+todayTimetableRouter.post(
+  "/staff/invigilation",
+  requirePermission("today_timetable.edit", "timetable.edit"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const body = req.body || {};
+      const assignmentDate = str(body.assignmentDate || body.date);
+      const hrmsEmployeeId = str(body.hrmsEmployeeId);
+      const facultyStaffLinkId = num(body.facultyStaffLinkId) ?? null;
+      const periods = Array.isArray(body.periods) ? body.periods : [];
+      const examId = num(body.examId) ?? null;
+      const examName = str(body.examName) ?? "Exam Invigilation";
+      const roomLabel = str(body.roomLabel) ?? null;
+      const remarks = str(body.remarks) ?? null;
+
+      if (!assignmentDate || !hrmsEmployeeId || periods.length === 0) {
+        res.status(400).json({
+          message: "assignmentDate, hrmsEmployeeId, and at least one period are required",
+        });
+        return;
+      }
+
+      const result = await assignStaffInvigilations({
+        assignmentDate,
+        hrmsEmployeeId,
+        facultyStaffLinkId,
+        periods,
+        examId,
+        examName,
+        roomLabel,
+        remarks,
+        actorUserId: req.authUser?.id ?? null,
+        actorName: req.authUser?.name ?? req.authUser?.username ?? null,
+      });
+
+      invalidateTodayStaffCache(assignmentDate);
+      res.status(201).json(result);
+    } catch (error) {
+      sendAuthzError(res, error, next);
+    }
+  },
+);
+
+// DELETE /api/today-timetable/staff/invigilation/:id - Cancel an invigilation assignment
+todayTimetableRouter.delete(
+  "/staff/invigilation/:id",
+  requirePermission("today_timetable.edit", "timetable.edit"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const id = num(req.params.id);
+      if (!id) {
+        res.status(400).json({ message: "Invalid invigilation ID" });
+        return;
+      }
+      const date = str(req.query.date);
+      const result = await cancelStaffInvigilation(id);
+      invalidateTodayStaffCache(date);
+      res.json(result);
     } catch (error) {
       sendAuthzError(res, error, next);
     }
@@ -289,6 +361,7 @@ todayTimetableRouter.post("/override", requirePermission("today_timetable.edit",
     }
 
     invalidateDashboardCache();
+    invalidateTodayStaffCache(timetableDate);
     res.json(lastResult ?? { success: true });
   } catch (error) {
     sendAuthzError(res, error, next);

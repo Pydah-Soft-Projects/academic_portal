@@ -134,7 +134,7 @@ export const NAV_GROUPS: NavGroup[] = [
         permissions: ["today_timetable.view", "timetable.view"],
       },
       {
-        label: "Today Staff",
+        label: "Today Staff Workloads",
         href: "/today-staff",
         icon: Users,
         permissions: ["today_timetable.view", "timetable.view", "faculty.view", "workload.view"],

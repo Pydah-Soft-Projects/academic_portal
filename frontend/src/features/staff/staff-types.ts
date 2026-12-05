@@ -1,5 +1,41 @@
 import type { FacultyTimetable } from "@/features/workload/WorkloadTimetableGrid";
 
+export type ExamFreeInfo = {
+  examId: number;
+  examName: string;
+  examType: string;
+  examCategory: string | null;
+  subjectCode: string | null;
+  subjectName: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  session: string | null;
+};
+
+export type ActiveExamForDate = {
+  examId: number;
+  examName: string;
+  examType: string;
+  examCategory: string | null;
+  college: string | null;
+  course: string | null;
+  branch: string | null;
+  batch: string | null;
+  yearOfStudy: number | null;
+  semester: number | null;
+  papers: Array<{
+    paperId: number;
+    subjectId: number | null;
+    subjectCode: string | null;
+    subjectName: string | null;
+    branch: string | null;
+    section: string | null;
+    session: string | null;
+    startTime: string | null;
+    endTime: string | null;
+  }>;
+};
+
 export type StaffSlotDetail = {
   id?: number;
   timingSlotId?: number;
@@ -7,16 +43,37 @@ export type StaffSlotDetail = {
   slotLabel: string;
   startTime: string | null;
   endTime: string | null;
+  subjectId?: number | null;
   subjectName: string;
   subjectCode: string | null;
   sectionName: string | null;
+  collegeId?: number | null;
+  courseId?: number | null;
+  branchId?: number | null;
   branchName?: string | null;
+  yearOfStudy?: number | null;
   semesterNumber?: number | null;
+  batch?: string | null;
   batchLabel?: string | null;
+  academicYear?: string | null;
   slotType?: string | null;
   status: string;
   isPosted: boolean;
   roomLabel?: string | null;
+  isExamFree?: boolean;
+  examFreeInfo?: ExamFreeInfo | null;
+  isInvigilation?: boolean;
+  invigilationId?: number | null;
+  invigilationExamName?: string | null;
+  invigilationRemarks?: string | null;
+  isAdjustedOut?: boolean;
+  adjustedToFacultyName?: string | null;
+  adjustedToFacultyHrmsId?: string | null;
+  adjustedSubjectCode?: string | null;
+  adjustedSubjectName?: string | null;
+  adjustmentRemarks?: string | null;
+  isAdjustedIn?: boolean;
+  adjustedFromFacultyName?: string | null;
 };
 
 export type StaffAttendanceStatus = {
@@ -120,6 +177,7 @@ export type TodayStaffResponse = {
   date: string;
   dayOfWeek: string;
   periods: TodayStaffPeriodColumn[];
+  activeExams?: ActiveExamForDate[];
   data: TodayStaffItem[];
   kpis: TodayStaffKPIs;
   globalKpis?: TodayStaffKPIs;

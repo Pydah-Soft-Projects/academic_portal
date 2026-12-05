@@ -9,6 +9,13 @@ import {
   employeeMatchesFacultyGroupFilter,
   getFacultyGroupFilter,
 } from "./portal-settings.service.js";
+import {
+  loadActiveExamsForDate,
+  listDailyInvigilationsForDate,
+  type ActiveExamForDate,
+  type DailyInvigilationItem,
+  type ExamFreeInfo,
+} from "./today-staff-exam.service.js";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
@@ -19,16 +26,37 @@ export type StaffSlotDetail = {
   slotLabel: string;
   startTime: string | null;
   endTime: string | null;
+  subjectId?: number | null;
   subjectName: string;
   subjectCode: string | null;
   sectionName: string | null;
+  collegeId?: number | null;
+  courseId?: number | null;
+  branchId?: number | null;
   branchName?: string | null;
+  yearOfStudy?: number | null;
   semesterNumber?: number | null;
+  batch?: string | null;
   batchLabel?: string | null;
+  academicYear?: string | null;
   slotType?: string | null;
   status: string;
   isPosted: boolean;
   roomLabel?: string | null;
+  isExamFree?: boolean;
+  examFreeInfo?: ExamFreeInfo | null;
+  isInvigilation?: boolean;
+  invigilationId?: number | null;
+  invigilationExamName?: string | null;
+  invigilationRemarks?: string | null;
+  isAdjustedOut?: boolean;
+  adjustedToFacultyName?: string | null;
+  adjustedToFacultyHrmsId?: string | null;
+  adjustedSubjectCode?: string | null;
+  adjustedSubjectName?: string | null;
+  adjustmentRemarks?: string | null;
+  isAdjustedIn?: boolean;
+  adjustedFromFacultyName?: string | null;
 };
 
 export type TodayStaffPeriodColumn = {
@@ -190,6 +218,11 @@ const BASE_STAFF_TTL_MS = 60 * 1000;
 let baseStaffCache: { expiresAt: number; rows: BaseStaffRow[] } | null = null;
 let baseStaffInflight: Promise<BaseStaffRow[]> | null = null;
 
+export function invalidateBaseStaffCache() {
+  baseStaffCache = null;
+  todayStaffPoolCache.clear();
+}
+
 async function loadBaseStaffRows(): Promise<BaseStaffRow[]> {
   if (baseStaffCache && baseStaffCache.expiresAt > Date.now()) {
     return baseStaffCache.rows;
@@ -224,6 +257,7 @@ async function loadBaseStaffRows(): Promise<BaseStaffRow[]> {
 
       const rows: BaseStaffRow[] = [];
       const seenHrmsIds = new Set<string>();
+      const excludedHrmsIds = new Set<string>();
 
       for (const raw of employees) {
         const emp = extractHrmsStaffProfile(raw as Record<string, unknown>, lookups);
@@ -234,6 +268,7 @@ async function loadBaseStaffRows(): Promise<BaseStaffRow[]> {
             emp.employeeGroup,
           )
         ) {
+          if (emp.hrmsId) excludedHrmsIds.add(emp.hrmsId);
           continue;
         }
 
@@ -256,10 +291,10 @@ async function loadBaseStaffRows(): Promise<BaseStaffRow[]> {
         });
       }
 
-      // Also include any staff in ap_staff_link that wasn't found in HRMS employees
+      // Also include any staff in ap_staff_link that wasn't found in HRMS employees (never re-add excluded HRMS groups)
       for (const link of linkRows) {
         const hrmsId = String(link.hrms_employee_id || link.employee_code || "").trim();
-        if (hrmsId && !seenHrmsIds.has(hrmsId)) {
+        if (hrmsId && !seenHrmsIds.has(hrmsId) && !excludedHrmsIds.has(hrmsId)) {
           seenHrmsIds.add(hrmsId);
           rows.push({
             hrmsEmployeeId: hrmsId,
@@ -341,7 +376,7 @@ async function loadDailyStaffOverviewPool(
   const [dayA, dayB] = dayCodeQueryPair(dayCode);
 
   // 2. Fetch teaching subjects (from master timetable + class sessions) in parallel with today's slots & branches
-  const [teachingSubjectRows, todaySessionRows, masterDayRows, branchRows] = await Promise.all([
+  const [teachingSubjectRows, todaySessionRows, masterDayRows, branchRows, dailyActivitiesRows, activeTimetableFacultyRows, collegeRows] = await Promise.all([
     queryAcademic<
       (RowDataPacket & {
         faculty_staff_link_id: number;
@@ -370,13 +405,19 @@ async function loadDailyStaffOverviewPool(
         id: number;
         faculty_staff_link_id: number;
         timing_slot_id: number;
+        subject_id: number | null;
         subject_name: string | null;
         subject_code: string | null;
         start_time: string | null;
         end_time: string | null;
         section_name: string | null;
+        college_id: number | null;
+        course_id: number | null;
         branch_id: number | null;
+        year_of_study: number | null;
         semester_number: number | null;
+        batch: string | null;
+        academic_year_label: string | null;
         batch_label: string | null;
         room_label: string | null;
         status: string;
@@ -389,14 +430,20 @@ async function loadDailyStaffOverviewPool(
       `SELECT 
          cs.id,
          cs.faculty_staff_link_id,
-         cs.timing_slot_id,
+         COALESCE(cs.timing_slot_id, cs.period_slot_id) as timing_slot_id,
+         cs.subject_id,
          cs.subject_name,
          cs.subject_code,
          cs.start_time,
          cs.end_time,
          cs.section_name,
+         cs.college_id,
+         p.course_id,
          cs.branch_id,
-         cs.semester_number,
+         p.year_of_study,
+         COALESCE(cs.semester_number, p.semester_number) as semester_number,
+         p.batch,
+         cs.academic_year_label,
          cs.batch_label,
          cs.room_label,
          cs.status,
@@ -405,6 +452,7 @@ async function loadDailyStaffOverviewPool(
          ts.slot_type,
          ap.id as post_id
        FROM ap_class_sessions cs
+       LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
        LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
        LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
        WHERE cs.session_date = ? AND cs.faculty_staff_link_id IS NOT NULL AND cs.status != 'cancelled'
@@ -418,11 +466,17 @@ async function loadDailyStaffOverviewPool(
             id: number;
             faculty_staff_link_id: number;
             timing_slot_id: number | null;
+            subject_id: number | null;
             subject_name: string | null;
             subject_code: string | null;
             section_name: string | null;
+            college_id: number | null;
+            course_id: number | null;
             branch_id: number | null;
+            year_of_study: number | null;
             semester_number: number | null;
+            batch: string | null;
+            academic_year_label: string | null;
             batch_label: string | null;
             slot_label: string | null;
             start_time: string | null;
@@ -436,11 +490,17 @@ async function loadDailyStaffOverviewPool(
              te.id,
              te.faculty_staff_link_id,
              COALESCE(te.timing_slot_id, te.period_slot_id) as timing_slot_id,
+             te.subject_id,
              te.subject_name,
              te.subject_code,
              p.section_name,
+             p.college_id,
+             p.course_id,
              p.branch_id,
+             p.year_of_study,
              p.semester_number,
+             p.batch,
+             p.academic_year_label,
              te.batch_label,
              ts.label as slot_label,
              ts.start_time,
@@ -460,7 +520,81 @@ async function loadDailyStaffOverviewPool(
     queryStudent<(RowDataPacket & { id: number; name: string })[]>(
       `SELECT id, name FROM course_branches`,
     ).catch(() => []),
+
+    queryAcademic<
+      (RowDataPacket & {
+        id: number;
+        branch_id: number;
+        semester: number;
+        section_name: string | null;
+        timing_slot_id: number;
+        master_subject_code: string | null;
+        master_subject_name: string | null;
+        master_faculty_hrms_id: string | null;
+        master_faculty_name: string | null;
+        new_subject_code: string | null;
+        new_subject_name: string | null;
+        new_faculty_hrms_id: string | null;
+        new_faculty_name: string | null;
+        change_type: string;
+        remarks: string | null;
+      })[]
+    >(
+      `SELECT id, branch_id, semester, section_name, timing_slot_id,
+              master_subject_code, master_subject_name, master_faculty_hrms_id, master_faculty_name,
+              new_subject_code, new_subject_name, new_faculty_hrms_id, new_faculty_name,
+              change_type, remarks
+       FROM ap_daily_timetable_activities
+       WHERE timetable_date = ?
+       ORDER BY id ASC`,
+      [selectedDate],
+    ).catch(() => []),
+
+    queryAcademic<
+      (RowDataPacket & {
+        faculty_staff_link_id: number;
+        college_id: number | null;
+      })[]
+    >(
+      `SELECT DISTINCT
+         te.faculty_staff_link_id,
+         p.college_id
+       FROM ap_timetable_entries te
+       INNER JOIN ap_timetable_plans p ON p.id = te.plan_id AND p.status = 'published'
+       WHERE te.faculty_staff_link_id IS NOT NULL`,
+    ).catch(() => []),
+
+    collegeNames?.length
+      ? queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+          `SELECT id, name FROM colleges`,
+        ).catch(() => [])
+      : Promise.resolve([]),
   ]);
+
+  const allowedCollegeIds = new Set<number>();
+  if (collegeNames?.length) {
+    const allowedCollegeNames = new Set(
+      collegeNames.map((n) => n.trim().toLowerCase()).filter(Boolean),
+    );
+    for (const c of collegeRows) {
+      if (c.id != null && c.name && allowedCollegeNames.has(String(c.name).trim().toLowerCase())) {
+        allowedCollegeIds.add(Number(c.id));
+      }
+    }
+  }
+
+  const activeTimetableFacultyIds = new Set<number>();
+  for (const row of activeTimetableFacultyRows) {
+    if (row.faculty_staff_link_id == null) continue;
+    if (
+      collegeNames?.length &&
+      allowedCollegeIds.size > 0 &&
+      (row.college_id == null || !allowedCollegeIds.has(Number(row.college_id)))
+    ) {
+      continue;
+    }
+    activeTimetableFacultyIds.add(Number(row.faculty_staff_link_id));
+  }
 
   const branchNameMap = new Map<number, string>();
   for (const br of branchRows) {
@@ -469,7 +603,45 @@ async function loadDailyStaffOverviewPool(
     }
   }
 
-  // Index teaching subjects by staffLinkId
+  const staffNameByLinkId = new Map<number, string>();
+  const staffHrmsByLinkId = new Map<number, string>();
+  for (const st of scopedStaff) {
+    if (st.staffLinkId != null) {
+      staffNameByLinkId.set(st.staffLinkId, st.name);
+      staffHrmsByLinkId.set(st.staffLinkId, st.hrmsEmployeeId);
+    }
+  }
+
+  const slotKeyOf = (
+    branchId: number | null | undefined,
+    semester: number | null | undefined,
+    sectionName: string | null | undefined,
+    timingSlotId: number | null | undefined,
+  ) =>
+    `${Number(branchId || 0)}|${Number(semester || 0)}|${String(sectionName || "").trim().toUpperCase()}|${Number(timingSlotId || 0)}`;
+
+  const activityBySlotKey = new Map<string, (typeof dailyActivitiesRows)[number]>();
+  for (const act of dailyActivitiesRows) {
+    const k = slotKeyOf(act.branch_id, act.semester, act.section_name, act.timing_slot_id);
+    activityBySlotKey.set(k, act);
+  }
+
+  const sessionBySlotKey = new Map<string, any>();
+  const sessionFacultiesBySlotKey = new Map<string, Set<number>>();
+  for (const cs of todaySessionRows) {
+    const k = slotKeyOf(cs.branch_id, cs.semester_number, cs.section_name, cs.timing_slot_id);
+    if (!sessionBySlotKey.has(k)) {
+      sessionBySlotKey.set(k, cs);
+    }
+    let fSet = sessionFacultiesBySlotKey.get(k);
+    if (!fSet) {
+      fSet = new Set<number>();
+      sessionFacultiesBySlotKey.set(k, fSet);
+    }
+    if (cs.faculty_staff_link_id != null) {
+      fSet.add(Number(cs.faculty_staff_link_id));
+    }
+  }
   const teachingSubjectsMap = new Map<number, Set<string>>();
   for (const row of teachingSubjectRows) {
     const sName = row.subject_name?.trim();
@@ -511,6 +683,15 @@ async function loadDailyStaffOverviewPool(
       .filter((cs) => !isBreakOrLunchSlot(cs.slot_label, cs.slot_type))
       .map((cs) => {
         const isPosted = cs.status === "posted" || cs.status === "completed" || cs.post_id != null;
+        const k = slotKeyOf(cs.branch_id, cs.semester_number, cs.section_name, cs.timing_slot_id);
+        const act = activityBySlotKey.get(k);
+        const currentHrms = staffHrmsByLinkId.get(Number(cs.faculty_staff_link_id)) ?? "";
+        const isAdjustedIn = Boolean(
+          act &&
+            act.change_type === "PERIOD_CHANGE" &&
+            act.master_faculty_hrms_id &&
+            act.master_faculty_hrms_id !== currentHrms,
+        );
         return {
           id: cs.id,
           timingSlotId: cs.timing_slot_id,
@@ -518,25 +699,112 @@ async function loadDailyStaffOverviewPool(
           slotLabel: cs.slot_label || `Slot ${cs.timing_slot_id}`,
           startTime: cs.start_time ? String(cs.start_time).slice(0, 5) : null,
           endTime: cs.end_time ? String(cs.end_time).slice(0, 5) : null,
+          subjectId: cs.subject_id != null ? Number(cs.subject_id) : null,
           subjectName: cs.subject_name || "Class Session",
           subjectCode: cs.subject_code,
           sectionName: cs.section_name,
+          collegeId: cs.college_id != null ? Number(cs.college_id) : null,
+          courseId: cs.course_id != null ? Number(cs.course_id) : null,
+          branchId: cs.branch_id != null ? Number(cs.branch_id) : null,
           branchName: cs.branch_id != null ? branchNameMap.get(Number(cs.branch_id)) ?? null : null,
+          yearOfStudy: cs.year_of_study != null ? Number(cs.year_of_study) : null,
           semesterNumber: cs.semester_number != null ? Number(cs.semester_number) : null,
+          batch: cs.batch ?? null,
           batchLabel: cs.batch_label ?? null,
+          academicYear: cs.academic_year_label ?? null,
           slotType: cs.slot_type ?? null,
           status: cs.status,
           isPosted,
           roomLabel: cs.room_label ?? null,
+          isAdjustedIn,
+          adjustedFromFacultyName: isAdjustedIn ? act?.master_faculty_name ?? null : null,
         };
       });
     todaySlotsMap.set(staffId, list);
   }
 
-  // Master timetable fallback for staff members who don't have sessions recorded yet for today
+  // Master timetable fallback & adjustment detection
   for (const me of masterDayRows) {
     if (isBreakOrLunchSlot(me.slot_label, me.slot_type)) continue;
     const staffId = Number(me.faculty_staff_link_id);
+    const k = slotKeyOf(me.branch_id, me.semester_number, me.section_name, me.timing_slot_id);
+    const act = activityBySlotKey.get(k);
+    const liveSess = sessionBySlotKey.get(k);
+    const liveFacultySet = sessionFacultiesBySlotKey.get(k);
+    const masterHrms = staffHrmsByLinkId.get(staffId) ?? "";
+
+    const adjustedViaActivity = Boolean(
+      act &&
+        act.change_type === "PERIOD_CHANGE" &&
+        act.new_faculty_hrms_id &&
+        act.new_faculty_hrms_id !== masterHrms,
+    );
+    const adjustedViaSession = Boolean(
+      liveSess && liveFacultySet && !liveFacultySet.has(staffId),
+    );
+
+    if (adjustedViaActivity || adjustedViaSession) {
+      let list = todaySlotsMap.get(staffId);
+      if (!list) {
+        list = [];
+        todaySlotsMap.set(staffId, list);
+      }
+      const replName =
+        (adjustedViaActivity ? act?.new_faculty_name : null) ||
+        (liveSess ? staffNameByLinkId.get(Number(liveSess.faculty_staff_link_id)) ?? null : null) ||
+        "Replacement Faculty";
+      const replHrms =
+        (adjustedViaActivity ? act?.new_faculty_hrms_id : null) ||
+        (liveSess ? staffHrmsByLinkId.get(Number(liveSess.faculty_staff_link_id)) ?? null : null);
+
+      const existingIdx = list.findIndex(
+        (s) =>
+          Number(s.timingSlotId || 0) === Number(me.timing_slot_id || 0) &&
+          Number(s.branchId || 0) === Number(me.branch_id || 0) &&
+          String(s.sectionName || "").trim().toUpperCase() ===
+            String(me.section_name || "").trim().toUpperCase(),
+      );
+
+      const adjustedSlot: StaffSlotDetail = {
+        id: me.id,
+        timingSlotId: me.timing_slot_id != null ? Number(me.timing_slot_id) : undefined,
+        slotOrder: me.slot_order != null ? Number(me.slot_order) : null,
+        slotLabel: me.slot_label || "Period",
+        startTime: me.start_time ? String(me.start_time).slice(0, 5) : null,
+        endTime: me.end_time ? String(me.end_time).slice(0, 5) : null,
+        subjectId: me.subject_id != null ? Number(me.subject_id) : null,
+        subjectName: me.subject_name || "Class Session",
+        subjectCode: me.subject_code,
+        sectionName: me.section_name,
+        collegeId: me.college_id != null ? Number(me.college_id) : null,
+        courseId: me.course_id != null ? Number(me.course_id) : null,
+        branchId: me.branch_id != null ? Number(me.branch_id) : null,
+        branchName: me.branch_id != null ? branchNameMap.get(Number(me.branch_id)) ?? null : null,
+        yearOfStudy: me.year_of_study != null ? Number(me.year_of_study) : null,
+        semesterNumber: me.semester_number != null ? Number(me.semester_number) : null,
+        batch: me.batch ?? null,
+        batchLabel: me.batch_label ?? null,
+        academicYear: me.academic_year_label ?? null,
+        slotType: me.slot_type ?? null,
+        status: "adjusted",
+        isPosted: false,
+        roomLabel: me.room_label,
+        isAdjustedOut: true,
+        adjustedToFacultyName: replName,
+        adjustedToFacultyHrmsId: replHrms,
+        adjustedSubjectCode: act?.new_subject_code ?? liveSess?.subject_code ?? null,
+        adjustedSubjectName: act?.new_subject_name ?? liveSess?.subject_name ?? null,
+        adjustmentRemarks: act?.remarks ?? null,
+      };
+
+      if (existingIdx >= 0) {
+        list[existingIdx] = adjustedSlot;
+      } else {
+        list.push(adjustedSlot);
+      }
+      continue;
+    }
+
     const existing = todaySlotsMap.get(staffId);
     if (!existing || existing.length === 0) {
       let list = existing;
@@ -551,12 +819,19 @@ async function loadDailyStaffOverviewPool(
         slotLabel: me.slot_label || "Period",
         startTime: me.start_time ? String(me.start_time).slice(0, 5) : null,
         endTime: me.end_time ? String(me.end_time).slice(0, 5) : null,
+        subjectId: me.subject_id != null ? Number(me.subject_id) : null,
         subjectName: me.subject_name || "Class Session",
         subjectCode: me.subject_code,
         sectionName: me.section_name,
+        collegeId: me.college_id != null ? Number(me.college_id) : null,
+        courseId: me.course_id != null ? Number(me.course_id) : null,
+        branchId: me.branch_id != null ? Number(me.branch_id) : null,
         branchName: me.branch_id != null ? branchNameMap.get(Number(me.branch_id)) ?? null : null,
+        yearOfStudy: me.year_of_study != null ? Number(me.year_of_study) : null,
         semesterNumber: me.semester_number != null ? Number(me.semester_number) : null,
+        batch: me.batch ?? null,
         batchLabel: me.batch_label ?? null,
+        academicYear: me.academic_year_label ?? null,
         slotType: me.slot_type ?? null,
         status: "scheduled",
         isPosted: false,
@@ -820,10 +1095,13 @@ async function loadDailyStaffOverviewPool(
     };
   });
 
-  // 2. Extract filter options from the full pool
+  // 2. Extract filter options from the pool (divisions & departments only where active timetables are configured)
+  const activeTimetableItems = allItems.filter(
+    (i) => i.staffLinkId != null && activeTimetableFacultyIds.has(i.staffLinkId),
+  );
   const colleges = [...new Set(allItems.map((i) => i.college).filter((c) => c && c !== "—"))].sort();
-  const divisions = [...new Set(allItems.map((i) => i.division).filter((d) => d && d !== "—"))].sort();
-  const departments = [...new Set(allItems.map((i) => i.department).filter((d) => d && d !== "—"))].sort();
+  const divisions = [...new Set(activeTimetableItems.map((i) => i.division).filter((d) => d && d !== "—"))].sort();
+  const departments = [...new Set(activeTimetableItems.map((i) => i.department).filter((d) => d && d !== "—"))].sort();
   const designations = [...new Set(allItems.map((i) => i.designation).filter((d) => d && d !== "—"))].sort();
 
   return { allItems, colleges, divisions, departments, designations };
@@ -968,20 +1246,60 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
   };
 }
 
-export async function getTodayStaffSchedule(filters: TodayStaffFilters = {}) {
-  const selectedDate =
-    filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date)
-      ? filters.date
-      : getTodayIST();
-  const dayCode = dayCodeForDate(selectedDate);
+type TodayStaffPoolCacheEntry = {
+  expiresAt: number;
+  periods: TodayStaffPeriodColumn[];
+  periodItems: TodayStaffItem[];
+  activeExams: ActiveExamForDate[];
+  colleges: string[];
+  divisions: string[];
+  departments: string[];
+  designations: string[];
+};
+
+const TODAY_STAFF_POOL_TTL_MS = 45 * 1000;
+const todayStaffPoolCache = new Map<string, TodayStaffPoolCacheEntry>();
+const todayStaffPoolInflight = new Map<string, Promise<Omit<TodayStaffPoolCacheEntry, "expiresAt">>>();
+
+export function invalidateTodayStaffCache(date?: string) {
+  if (!date) {
+    todayStaffPoolCache.clear();
+    return;
+  }
+  for (const key of todayStaffPoolCache.keys()) {
+    if (key.startsWith(`${date}::`)) {
+      todayStaffPoolCache.delete(key);
+    }
+  }
+}
+
+async function loadTodayStaffPool(
+  selectedDate: string,
+  dayCode: string,
+  collegeNames?: string[],
+): Promise<Omit<TodayStaffPoolCacheEntry, "expiresAt">> {
+  const scopeKey = collegeNames?.length
+    ? collegeNames.map((n) => n.trim().toLowerCase()).sort().join("|")
+    : "*";
+  const cacheKey = `${selectedDate}::${scopeKey}`;
+
+  const cached = todayStaffPoolCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached;
+  }
+
+  const inflight = todayStaffPoolInflight.get(cacheKey);
+  if (inflight) return inflight;
+
   const [dayA, dayB] = dayCodeQueryPair(dayCode);
-
-  const page = Math.max(1, Number(filters.page) || 1);
-  const pageSize = Math.min(200, Math.max(1, Number(filters.pageSize) || 50));
-
-  const [{ allItems, colleges, divisions, departments, designations }, templateSlotRows] =
-    await Promise.all([
-      loadDailyStaffOverviewPool(selectedDate, dayCode, filters.collegeNames),
+  const task = (async () => {
+    const [
+      { allItems, colleges, divisions, departments, designations },
+      templateSlotRows,
+      { activeExams, matchSlotToExam },
+      invigilations,
+    ] = await Promise.all([
+      loadDailyStaffOverviewPool(selectedDate, dayCode, collegeNames),
       dayCode !== "SUN"
         ? queryAcademic<
             (RowDataPacket & {
@@ -1002,100 +1320,192 @@ export async function getTodayStaffSchedule(filters: TodayStaffFilters = {}) {
             [dayA, dayB],
           ).catch(() => [])
         : Promise.resolve([]),
+      loadActiveExamsForDate(selectedDate),
+      listDailyInvigilationsForDate(selectedDate),
     ]);
 
-  // Build canonical period columns for the day (excluding breaks/lunch)
-  const periodMap = new Map<
-    string,
-    { label: string; slotOrder: number; startTime: string | null; endTime: string | null }
-  >();
-
-  const registerPeriod = (
-    label: string | null | undefined,
-    slotOrder: number | null | undefined,
-    startTime: string | null | undefined,
-    endTime: string | null | undefined,
-    slotType?: string | null,
-  ) => {
-    const cleanLabel = String(label || "").trim();
-    if (!cleanLabel || isBreakOrLunchSlot(cleanLabel, slotType)) return;
-    const key = normalizePeriodKey(cleanLabel);
-    const order = slotOrder != null && Number.isFinite(Number(slotOrder)) ? Number(slotOrder) : 99;
-    const st = startTime ? String(startTime).slice(0, 5) : null;
-    const et = endTime ? String(endTime).slice(0, 5) : null;
-    const existing = periodMap.get(key);
-    if (!existing) {
-      periodMap.set(key, { label: cleanLabel, slotOrder: order, startTime: st, endTime: et });
-    } else {
-      if (order < existing.slotOrder) existing.slotOrder = order;
-      if (st && (!existing.startTime || st < existing.startTime)) existing.startTime = st;
-      if (et && (!existing.endTime || et > existing.endTime)) existing.endTime = et;
-    }
-  };
-
-  for (const row of templateSlotRows) {
-    registerPeriod(row.label, row.slot_order, row.start_time, row.end_time, row.slot_type);
-  }
-  for (const item of allItems) {
-    for (const slot of item.todaySlots) {
-      registerPeriod(slot.slotLabel, slot.slotOrder, slot.startTime, slot.endTime, slot.slotType);
-    }
-  }
-
-  const periods: TodayStaffPeriodColumn[] = Array.from(periodMap.entries())
-    .sort(([, a], [, b]) => {
-      if (a.slotOrder !== b.slotOrder) return a.slotOrder - b.slotOrder;
-      if (a.startTime && b.startTime && a.startTime !== b.startTime) {
-        return a.startTime.localeCompare(b.startTime);
-      }
-      return a.label.localeCompare(b.label);
-    })
-    .map(([key, info], idx) => ({
-      key,
-      label: info.label,
-      shortLabel: formatShortPeriodLabel(info.label, idx),
-      slotOrder: info.slotOrder,
-      startTime: info.startTime,
-      endTime: info.endTime,
-    }));
-
-  const periodItems: TodayStaffItem[] = allItems.map((item) => {
-    const periodSlots: Record<string, StaffSlotDetail[]> = {};
-    for (const slot of item.todaySlots) {
-      if (isBreakOrLunchSlot(slot.slotLabel, slot.slotType)) continue;
-      const key = normalizePeriodKey(slot.slotLabel);
-      if (!key) continue;
-      if (!periodSlots[key]) periodSlots[key] = [];
-      periodSlots[key].push(slot);
+    const invigByEmpPeriod = new Map<string, DailyInvigilationItem[]>();
+    for (const inv of invigilations) {
+      const empKey = `${inv.hrmsEmployeeId.trim().toLowerCase()}::${inv.periodKey}`;
+      const list = invigByEmpPeriod.get(empKey) ?? [];
+      list.push(inv);
+      invigByEmpPeriod.set(empKey, list);
     }
 
-    const totalPeriods = periods.length;
-    const freePeriodKeys: string[] = [];
-    const freePeriodLabels: string[] = [];
-    let busyPeriodsCount = 0;
+    // Build canonical period columns for the day (excluding breaks/lunch)
+    const periodMap = new Map<
+      string,
+      { label: string; slotOrder: number; startTime: string | null; endTime: string | null }
+    >();
 
-    for (const p of periods) {
-      const assigned = periodSlots[p.key];
-      if (assigned && assigned.length > 0) {
-        busyPeriodsCount++;
+    const registerPeriod = (
+      label: string | null | undefined,
+      slotOrder: number | null | undefined,
+      startTime: string | null | undefined,
+      endTime: string | null | undefined,
+      slotType?: string | null,
+    ) => {
+      const cleanLabel = String(label || "").trim();
+      if (!cleanLabel || isBreakOrLunchSlot(cleanLabel, slotType)) return;
+      const key = normalizePeriodKey(cleanLabel);
+      const order = slotOrder != null && Number.isFinite(Number(slotOrder)) ? Number(slotOrder) : 99;
+      const st = startTime ? String(startTime).slice(0, 5) : null;
+      const et = endTime ? String(endTime).slice(0, 5) : null;
+      const existing = periodMap.get(key);
+      if (!existing) {
+        periodMap.set(key, { label: cleanLabel, slotOrder: order, startTime: st, endTime: et });
       } else {
-        freePeriodKeys.push(p.key);
-        freePeriodLabels.push(p.shortLabel);
+        if (order < existing.slotOrder) existing.slotOrder = order;
+        if (st && (!existing.startTime || st < existing.startTime)) existing.startTime = st;
+        if (et && (!existing.endTime || et > existing.endTime)) existing.endTime = et;
+      }
+    };
+
+    for (const row of templateSlotRows) {
+      registerPeriod(row.label, row.slot_order, row.start_time, row.end_time, row.slot_type);
+    }
+    for (const item of allItems) {
+      for (const slot of item.todaySlots) {
+        registerPeriod(slot.slotLabel, slot.slotOrder, slot.startTime, slot.endTime, slot.slotType);
       }
     }
 
-    const freePeriodsCount = Math.max(0, totalPeriods - busyPeriodsCount);
+    const periods: TodayStaffPeriodColumn[] = Array.from(periodMap.entries())
+      .sort(([, a], [, b]) => {
+        if (a.slotOrder !== b.slotOrder) return a.slotOrder - b.slotOrder;
+        if (a.startTime && b.startTime && a.startTime !== b.startTime) {
+          return a.startTime.localeCompare(b.startTime);
+        }
+        return a.label.localeCompare(b.label);
+      })
+      .map(([key, info], idx) => ({
+        key,
+        label: info.label,
+        shortLabel: formatShortPeriodLabel(info.label, idx),
+        slotOrder: info.slotOrder,
+        startTime: info.startTime,
+        endTime: info.endTime,
+      }));
 
-    return {
-      ...item,
-      periodSlots,
-      totalPeriods,
-      busyPeriodsCount,
-      freePeriodsCount,
-      freePeriodKeys,
-      freePeriodLabels,
+    const periodItems: TodayStaffItem[] = allItems.map((item) => {
+      const periodSlots: Record<string, StaffSlotDetail[]> = {};
+      for (const slot of item.todaySlots) {
+        if (isBreakOrLunchSlot(slot.slotLabel, slot.slotType)) continue;
+        const key = normalizePeriodKey(slot.slotLabel);
+        if (!key) continue;
+
+        const examMatch = matchSlotToExam({
+          branchId: slot.branchId,
+          branchName: slot.branchName,
+          batch: slot.batch,
+          yearOfStudy: slot.yearOfStudy,
+          semesterNumber: slot.semesterNumber,
+          sectionName: slot.sectionName,
+          subjectCode: slot.subjectCode,
+          startTime: slot.startTime,
+          endTime: slot.endTime,
+        });
+
+        const enrichedSlot: StaffSlotDetail = examMatch
+          ? { ...slot, isExamFree: true, examFreeInfo: examMatch }
+          : slot;
+
+        if (!periodSlots[key]) periodSlots[key] = [];
+        periodSlots[key].push(enrichedSlot);
+      }
+
+      // Inject daily invigilation assignments for this staff member
+      for (const p of periods) {
+        const empKey = `${item.hrmsEmployeeId.trim().toLowerCase()}::${p.key}`;
+        const invList = invigByEmpPeriod.get(empKey) ?? [];
+        for (const inv of invList) {
+          if (!periodSlots[p.key]) periodSlots[p.key] = [];
+          periodSlots[p.key].push({
+            id: inv.id,
+            timingSlotId: inv.timingSlotId ?? undefined,
+            slotOrder: p.slotOrder,
+            slotLabel: p.label,
+            startTime: p.startTime,
+            endTime: p.endTime,
+            subjectName: inv.examName || "Exam Invigilation",
+            subjectCode: "INVIGILATION",
+            sectionName: null,
+            status: "invigilation",
+            isPosted: false,
+            roomLabel: inv.roomLabel,
+            isInvigilation: true,
+            invigilationId: inv.id,
+            invigilationExamName: inv.examName,
+            invigilationRemarks: inv.remarks,
+          });
+        }
+      }
+
+      const totalPeriods = periods.length;
+      const freePeriodKeys: string[] = [];
+      const freePeriodLabels: string[] = [];
+      let busyPeriodsCount = 0;
+
+      for (const p of periods) {
+        const assigned = periodSlots[p.key] ?? [];
+        const hasActiveWork = assigned.some(
+          (s) => s.isInvigilation || (!s.isExamFree && !s.isAdjustedOut),
+        );
+        if (hasActiveWork) {
+          busyPeriodsCount++;
+        } else {
+          freePeriodKeys.push(p.key);
+          freePeriodLabels.push(p.shortLabel);
+        }
+      }
+
+      const freePeriodsCount = Math.max(0, totalPeriods - busyPeriodsCount);
+
+      return {
+        ...item,
+        periodSlots,
+        totalPeriods,
+        busyPeriodsCount,
+        freePeriodsCount,
+        freePeriodKeys,
+        freePeriodLabels,
+      };
+    });
+
+    const entry: TodayStaffPoolCacheEntry = {
+      expiresAt: Date.now() + TODAY_STAFF_POOL_TTL_MS,
+      periods,
+      periodItems,
+      activeExams,
+      colleges,
+      divisions,
+      departments,
+      designations,
     };
-  });
+    todayStaffPoolCache.set(cacheKey, entry);
+    return entry;
+  })();
+
+  todayStaffPoolInflight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    todayStaffPoolInflight.delete(cacheKey);
+  }
+}
+
+export async function getTodayStaffSchedule(filters: TodayStaffFilters = {}) {
+  const selectedDate =
+    filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date)
+      ? filters.date
+      : getTodayIST();
+  const dayCode = dayCodeForDate(selectedDate);
+
+  const page = Math.max(1, Number(filters.page) || 1);
+  const pageSize = Math.min(2000, Math.max(1, Number(filters.pageSize) || 50));
+
+  const { periods, periodItems, activeExams, colleges, divisions, departments, designations } =
+    await loadTodayStaffPool(selectedDate, dayCode, filters.collegeNames);
 
   const buildKpis = (list: TodayStaffItem[]) => ({
     totalStaff: list.length,
@@ -1157,11 +1567,12 @@ export async function getTodayStaffSchedule(filters: TodayStaffFilters = {}) {
     }
   }
 
+  const activeDepartmentSet = new Set(departments.map((d) => d.toLowerCase()));
   const scopedDepartments = Array.from(
     new Set(
       contextualItems
         .map((i) => i.department)
-        .filter((d) => d && d !== "—"),
+        .filter((d) => d && d !== "—" && activeDepartmentSet.has(d.toLowerCase())),
     ),
   ).sort((a, b) => a.localeCompare(b));
 
@@ -1222,6 +1633,7 @@ export async function getTodayStaffSchedule(filters: TodayStaffFilters = {}) {
     date: selectedDate,
     dayOfWeek: dayCode,
     periods,
+    activeExams,
     data,
     kpis,
     globalKpis,
@@ -1236,7 +1648,7 @@ export async function getTodayStaffSchedule(filters: TodayStaffFilters = {}) {
     filterOptions: {
       colleges,
       divisions,
-      departments: scopedDepartments.length > 0 ? scopedDepartments : departments,
+      departments: filters.division && filters.division !== "all" ? scopedDepartments : departments,
       designations,
     },
   };

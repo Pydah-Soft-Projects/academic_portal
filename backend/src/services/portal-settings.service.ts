@@ -215,7 +215,9 @@ export async function setFacultyEnabledGroups(enabledGroupIds: string[]) {
   });
 
   const { invalidateFacultyRowsCache } = await import("./faculty.service.js");
+  const { invalidateBaseStaffCache } = await import("./staff.service.js");
   invalidateFacultyRowsCache();
+  invalidateBaseStaffCache();
   invalidateFacultyGroupFilterCache();
 
   return getFacultyDisplaySettings();
