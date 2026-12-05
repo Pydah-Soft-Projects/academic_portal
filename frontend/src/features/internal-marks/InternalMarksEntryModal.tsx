@@ -276,7 +276,7 @@ export function InternalMarksEntryModal({
       }
     }
     void loadStudents();
-  }, [collegeId, courseId, branchId, subjectId, facultyStaffLinkId, year, semester, batch, section]);
+  }, [collegeId, courseId, branchId, subjectId, facultyStaffLinkId, year, semester, batch, section, examNotification?.id]);
 
   // Handle Attendance Status Change (Present / Absent / Not Eligible)
   function handleAttendanceStatusChange(studentDbId: number, status: AttendanceStatus) {

@@ -1863,7 +1863,6 @@ export async function getStudentsForMarksEntry(params: {
       normSec,
       rawSec,
       normSec,
-      normSec,
       ...(params.examId ? [params.examId] : []),
       params.examId || null,
       params.examId || null,
