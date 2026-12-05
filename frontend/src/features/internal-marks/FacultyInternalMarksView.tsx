@@ -433,7 +433,10 @@ export function FacultyInternalMarksView() {
           setActiveTab("my_subjects");
           return;
         }
-        const res = await apiFetch("/internal-marks/pending-report");
+        const pendingUrl = selectedExamDetailId != null
+          ? `/internal-marks/pending-report?examId=${selectedExamDetailId}`
+          : "/internal-marks/pending-report";
+        const res = await apiFetch(pendingUrl);
         if (!res.ok) throw new Error("Failed to load pending report and notifications");
         const body = await res.json();
         setReportData(body);
@@ -447,7 +450,7 @@ export function FacultyInternalMarksView() {
 
   useEffect(() => {
     void loadData();
-  }, [activeTab]);
+  }, [activeTab, selectedExamDetailId]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {

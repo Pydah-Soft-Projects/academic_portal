@@ -15,6 +15,7 @@ import {
 import { queryAcademic } from "../db/pools.js";
 import {
   getSubjectFacultyHierarchy,
+  listExamNotificationsForAccess,
   listAccessRules,
   saveAccessRule,
   deleteAccessRule,
@@ -47,6 +48,30 @@ function str(val: unknown): string | undefined {
   return val.trim();
 }
 
+/** Exam Notifications Overview for Access Management */
+internalMarksRouter.get(
+  "/exam-notifications",
+  requirePermission("internal_marks_mgmt.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const collegeId = num(req.query.collegeId);
+      const scoped = scopedFilters(req, { collegeId });
+      const data = await listExamNotificationsForAccess({
+        collegeId: scoped.collegeId ?? collegeId,
+        collegeIds: scoped.collegeIds,
+      });
+      res.json({ data });
+    } catch (error) {
+      const status = statusFromAuthzError(error);
+      if (status === 401 || status === 403) {
+        res.status(status).json({ message: (error as Error).message || "Forbidden" });
+        return;
+      }
+      next(error);
+    }
+  }
+);
+
 /** Superadmin / HOD Hierarchy View */
 internalMarksRouter.get(
   "/subjects-hierarchy",
@@ -60,6 +85,7 @@ internalMarksRouter.get(
       const facultyId = num(req.query.facultyId);
       const year = num(req.query.year);
       const semester = num(req.query.semester);
+      const examId = num(req.query.examId);
       const regParam = req.query.regulationId;
       const regulationId = regParam === "all" ? "all" : regParam === "auto" ? "auto" : num(regParam);
 
@@ -67,13 +93,16 @@ internalMarksRouter.get(
 
       const result = await getSubjectFacultyHierarchy({
         collegeId: scoped.collegeId ?? collegeId,
+        collegeIds: scoped.collegeIds,
         courseId,
         branchId: scoped.branchId ?? branchId,
+        branchIds: scoped.branchIds,
         subjectId,
         facultyId,
         year,
         semester,
         regulationId,
+        examId,
       });
 
       res.json(result);

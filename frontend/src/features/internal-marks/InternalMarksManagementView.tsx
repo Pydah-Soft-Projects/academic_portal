@@ -13,7 +13,37 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import Link from "next/link";
-import { Shield, Sliders, History, Layers, Check, X, Plus, Trash2, Bell } from "lucide-react";
+import { Shield, Sliders, History, Layers, Check, X, Plus, Trash2, Bell, ArrowLeft, Calendar, Search, ChevronRight, RefreshCw } from "lucide-react";
+
+type ExamNotificationAccessItem = {
+  id: number;
+  name: string;
+  type: string;
+  examCategory: string;
+  regulationId: number | null;
+  regulationCode: string | null;
+  college: string | null;
+  collegeId: number | null;
+  course: string | null;
+  courseIds: number[];
+  branch: string | null;
+  branchIds: number[];
+  batch: string | null;
+  yearOfStudy: number | null;
+  semester: number | null;
+  status: string;
+  examinationStartDate: string | null;
+  examinationEndDate: string | null;
+  applicationEndDate: string | null;
+  publishedAt: string | null;
+  accessSummary: {
+    hasCollegeAccess: boolean;
+    activeCourseCount: number;
+    activeBranchCount: number;
+    activeIndividualCount: number;
+    isAnyAccessEnabled: boolean;
+  };
+};
 
 type HierarchyItem = {
   collegeId: number;
@@ -121,6 +151,13 @@ export function InternalMarksManagementView() {
   // Quick Action Level selection for the filter bar
   const [quickLevel, setQuickLevel] = useState<"college" | "course" | "branch">("branch");
 
+  // Exam-wise view state (default)
+  const [hierarchyMode, setHierarchyMode] = useState<"exams" | "all_subjects">("exams");
+  const [selectedExam, setSelectedExam] = useState<ExamNotificationAccessItem | null>(null);
+  const [examNotifications, setExamNotifications] = useState<ExamNotificationAccessItem[]>([]);
+  const [examSearch, setExamSearch] = useState("");
+  const [examStatusFilter, setExamStatusFilter] = useState<"all" | "published" | "approved" | "draft">("all");
+
   // Data states
   const [hierarchy, setHierarchy] = useState<HierarchyItem[]>([]);
   const [accessRules, setAccessRules] = useState<AccessRule[]>([]);
@@ -178,20 +215,32 @@ export function InternalMarksManagementView() {
     setError(null);
     try {
       if (activeTab === "hierarchy") {
-        const query = new URLSearchParams();
-        if (filterCollegeId !== "all") query.set("collegeId", filterCollegeId);
-        if (filterCourseId !== "all") query.set("courseId", filterCourseId);
-        if (filterBranchId !== "all") query.set("branchId", filterBranchId);
-        if (filterYear !== "all") query.set("year", filterYear);
-        if (filterSemester !== "all") query.set("semester", filterSemester);
-        if (filterRegulationId !== "auto") query.set("regulationId", filterRegulationId);
+        if (hierarchyMode === "exams" && !selectedExam) {
+          const res = await apiFetch("/internal-marks/exam-notifications");
+          if (!res.ok) throw new Error("Failed to load exam notifications");
+          const body = await res.json();
+          setExamNotifications(body.data || []);
+        } else {
+          const query = new URLSearchParams();
+          if (selectedExam) {
+            query.set("examId", String(selectedExam.id));
+            if (filterBranchId !== "all") query.set("branchId", filterBranchId);
+          } else {
+            if (filterCollegeId !== "all") query.set("collegeId", filterCollegeId);
+            if (filterCourseId !== "all") query.set("courseId", filterCourseId);
+            if (filterBranchId !== "all") query.set("branchId", filterBranchId);
+            if (filterYear !== "all") query.set("year", filterYear);
+            if (filterSemester !== "all") query.set("semester", filterSemester);
+            if (filterRegulationId !== "auto") query.set("regulationId", filterRegulationId);
+          }
 
-        const res = await apiFetch(`/internal-marks/subjects-hierarchy?${query.toString()}`);
-        if (!res.ok) throw new Error("Failed to load subject hierarchy");
-        const body = await res.json();
-        setHierarchy(body.data || []);
-        if (body.activeRegulation !== undefined) setActiveRegulation(body.activeRegulation);
-        if (body.regulations?.length) setAvailableRegulations(body.regulations);
+          const res = await apiFetch(`/internal-marks/subjects-hierarchy?${query.toString()}`);
+          if (!res.ok) throw new Error("Failed to load subject hierarchy");
+          const body = await res.json();
+          setHierarchy(body.data || []);
+          if (body.activeRegulation !== undefined) setActiveRegulation(body.activeRegulation);
+          if (body.regulations?.length) setAvailableRegulations(body.regulations);
+        }
       } else if (activeTab === "rules") {
         const res = await apiFetch("/internal-marks/access-rules");
         if (!res.ok) throw new Error("Failed to load access rules");
@@ -219,17 +268,124 @@ export function InternalMarksManagementView() {
 
   useEffect(() => {
     void fetchData(true);
-  }, [activeTab, filterCollegeId, filterCourseId, filterBranchId, filterYear, filterSemester, filterRegulationId]);
+  }, [activeTab, hierarchyMode, selectedExam?.id, filterCollegeId, filterCourseId, filterBranchId, filterYear, filterSemester, filterRegulationId]);
+
+  async function handleExamAccessToggle(exam: ExamNotificationAccessItem, isEnabled: boolean) {
+    if (!exam.collegeId) {
+      alert("Could not resolve college for this exam notification.");
+      return;
+    }
+    setSavingRule(true);
+    try {
+      if (exam.branchIds.length > 0) {
+        const branchCourseMap = new Map(masters.branches.map((b) => [b.id, b.courseId]));
+        for (const bId of exam.branchIds) {
+          const cId = branchCourseMap.get(bId) ?? exam.courseIds[0] ?? null;
+          const res = await apiFetch("/internal-marks/access-rules", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              accessLevel: "branch",
+              collegeId: exam.collegeId,
+              courseId: cId,
+              branchId: bId,
+              isEnabled,
+            }),
+          });
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            throw new Error(body.message || "Failed to update branch access");
+          }
+        }
+      } else if (exam.courseIds.length > 0) {
+        for (const cId of exam.courseIds) {
+          const res = await apiFetch("/internal-marks/access-rules", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              accessLevel: "course",
+              collegeId: exam.collegeId,
+              courseId: cId,
+              isEnabled,
+            }),
+          });
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            throw new Error(body.message || "Failed to update course access");
+          }
+        }
+      } else {
+        const res = await apiFetch("/internal-marks/access-rules", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            accessLevel: "college",
+            collegeId: exam.collegeId,
+            isEnabled,
+          }),
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.message || "Failed to update college access");
+        }
+      }
+      await fetchData(false);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to update exam access");
+    } finally {
+      setSavingRule(false);
+    }
+  }
+
+  const filteredExamNotifications = useMemo(() => {
+    return examNotifications.filter((ex) => {
+      if (filterCollegeId !== "all" && ex.collegeId !== Number(filterCollegeId)) return false;
+      if (filterCourseId !== "all" && !ex.courseIds.includes(Number(filterCourseId))) return false;
+      if (filterBranchId !== "all" && !ex.branchIds.includes(Number(filterBranchId))) return false;
+      if (filterYear !== "all" && ex.yearOfStudy !== Number(filterYear)) return false;
+      if (filterSemester !== "all" && ex.semester !== Number(filterSemester)) return false;
+      if (examStatusFilter !== "all" && ex.status.toLowerCase() !== examStatusFilter) return false;
+      if (!examSearch.trim()) return true;
+      const q = examSearch.toLowerCase().trim();
+      return (
+        ex.name.toLowerCase().includes(q) ||
+        (ex.college || "").toLowerCase().includes(q) ||
+        (ex.course || "").toLowerCase().includes(q) ||
+        (ex.branch || "").toLowerCase().includes(q) ||
+        (ex.regulationCode || "").toLowerCase().includes(q) ||
+        (ex.batch || "").toLowerCase().includes(q)
+      );
+    });
+  }, [
+    examNotifications,
+    filterCollegeId,
+    filterCourseId,
+    filterBranchId,
+    filterYear,
+    filterSemester,
+    examStatusFilter,
+    examSearch,
+  ]);
 
   // Direct Quick Save from Selection Bar
   async function handleQuickSaveAccess(isEnabled: boolean) {
-    let cId: number | null = filterCollegeId !== "all" ? Number(filterCollegeId) : null;
+    let cId: number | null =
+      filterCollegeId !== "all"
+        ? Number(filterCollegeId)
+        : selectedExam?.collegeId ?? null;
     if (!cId && masters.colleges.length === 1) {
       cId = masters.colleges[0].id;
     }
 
-    let crId: number | null = filterCourseId !== "all" ? Number(filterCourseId) : null;
     let bId: number | null = filterBranchId !== "all" ? Number(filterBranchId) : null;
+    let crId: number | null =
+      filterCourseId !== "all"
+        ? Number(filterCourseId)
+        : bId
+        ? masters.branches.find((b) => Number(b.id) === bId)?.courseId ?? null
+        : selectedExam?.courseIds.length === 1
+        ? selectedExam.courseIds[0]
+        : null;
 
     // Fall back to applying access for all currently displayed hierarchy items if specific filter wasn't explicitly selected or if year/semester is filtered
     if (
@@ -239,7 +395,7 @@ export function InternalMarksManagementView() {
       filterYear !== "all" ||
       filterSemester !== "all"
     ) {
-      if (filteredHierarchy.length > 0) {
+      if (filteredHierarchy.length > 0 && (selectedExam || hierarchyMode === "all_subjects")) {
         setSavingRule(true);
         try {
           for (const item of filteredHierarchy) {
@@ -265,6 +421,16 @@ export function InternalMarksManagementView() {
           await fetchData(false);
         } catch (err) {
           alert(err instanceof Error ? err.message : "Failed to update access rules");
+        } finally {
+          setSavingRule(false);
+        }
+        return;
+      } else if (hierarchyMode === "exams" && !selectedExam && filteredExamNotifications.length > 0 && (filterYear !== "all" || filterSemester !== "all")) {
+        setSavingRule(true);
+        try {
+          for (const ex of filteredExamNotifications) {
+            await handleExamAccessToggle(ex, isEnabled);
+          }
         } finally {
           setSavingRule(false);
         }
@@ -693,9 +859,19 @@ export function InternalMarksManagementView() {
     (c) => filterCollegeId === "all" || Number(c.collegeId) === Number(filterCollegeId)
   );
 
-  const availableBranches = masters.branches.filter(
-    (b) => filterCourseId === "all" || Number(b.courseId) === Number(filterCourseId)
-  );
+  const availableBranches = useMemo(() => {
+    if (selectedExam) {
+      if (selectedExam.branchIds.length > 0) {
+        return masters.branches.filter((b) => selectedExam.branchIds.includes(Number(b.id)));
+      }
+      if (selectedExam.courseIds.length > 0) {
+        return masters.branches.filter((b) => selectedExam.courseIds.includes(Number(b.courseId)));
+      }
+    }
+    return masters.branches.filter(
+      (b) => filterCourseId === "all" || Number(b.courseId) === Number(filterCourseId)
+    );
+  }, [masters.branches, filterCourseId, selectedExam]);
 
   const selectedCourse = useMemo(() => {
     return masters.courses.find((c) => filterCourseId !== "all" && String(c.id) === String(filterCourseId));
@@ -796,8 +972,8 @@ export function InternalMarksManagementView() {
               : "border-transparent text-slate-500 hover:text-slate-700"
             }`}
         >
-          <Layers className="h-4 w-4" />
-          Subject & Faculty Hierarchy
+          <Bell className="h-4 w-4" />
+          Exam Notifications & Access
         </button>
         <button
           type="button"
@@ -841,14 +1017,12 @@ export function InternalMarksManagementView() {
         </Link>
       </div>
 
-      {/* Tab Content 1: Hierarchy View */}
-      {activeTab === "hierarchy" && (
+      {/* Tab Content 1: Exam Notifications & Access (or All Subjects Hierarchy) */}
+      {activeTab === "hierarchy" && hierarchyMode === "exams" && !selectedExam && (
         <div className="space-y-4">
-          {/* SINGLE UNIFIED FILTER & SELECTION BAR */}
-          <Card className="p-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              {/* Dropdown Filters & Search */}
-              <div className="flex items-center gap-2 flex-1 min-w-0 flex-wrap">
+          <Card className="p-3 space-y-2.5">
+            <div className="flex flex-wrap items-end justify-between gap-2.5">
+              <div className="flex flex-wrap items-end gap-2 flex-1 min-w-0">
                 <div className="w-full sm:w-44 shrink-0">
                   <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                     College
@@ -896,23 +1070,449 @@ export function InternalMarksManagementView() {
                   </select>
                 </div>
 
-                <div className="w-full sm:w-32 shrink-0">
+                <div className="w-full sm:w-36 shrink-0">
                   <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                     Branch
                   </label>
                   <select
                     className="w-full rounded-md border border-border bg-white h-8 px-2 text-xs outline-none focus:border-brand-600"
                     value={filterBranchId}
-                    onChange={(e) => {
-                      setFilterBranchId(e.target.value);
-                      setFilterYear("all");
-                      setFilterSemester("all");
-                    }}
+                    onChange={(e) => setFilterBranchId(e.target.value)}
                   >
                     <option value="all">All Branches</option>
                     {availableBranches.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="w-full sm:w-24 shrink-0">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    Year
+                  </label>
+                  <select
+                    className="w-full rounded-md border border-border bg-white h-8 px-2 text-xs outline-none focus:border-brand-600"
+                    value={filterYear}
+                    onChange={(e) => {
+                      setFilterYear(e.target.value);
+                      setFilterSemester("all");
+                    }}
+                  >
+                    <option value="all">All Years</option>
+                    {availableYears.map((y) => (
+                      <option key={y} value={y}>
+                        Year {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="w-full sm:w-24 shrink-0">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    Sem
+                  </label>
+                  <select
+                    className="w-full rounded-md border border-border bg-white h-8 px-2 text-xs outline-none focus:border-brand-600"
+                    value={filterSemester}
+                    onChange={(e) => setFilterSemester(e.target.value)}
+                  >
+                    <option value="all">All Sems</option>
+                    {availableSemesters.map((s) => (
+                      <option key={s} value={s}>
+                        Sem {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="w-full sm:w-28 shrink-0">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    Status
+                  </label>
+                  <select
+                    className="w-full rounded-md border border-border bg-white h-8 px-2 text-xs font-medium text-slate-700 outline-none focus:border-brand-600"
+                    value={examStatusFilter}
+                    onChange={(e) => setExamStatusFilter(e.target.value as "all" | "published" | "approved" | "draft")}
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="published">Published</option>
+                    <option value="approved">Approved</option>
+                    <option value="draft">Draft</option>
+                  </select>
+                </div>
+
+                <div className="relative min-w-[180px] flex-1 max-w-xs">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    Search
+                  </label>
+                  <div className="relative">
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Exam, branch, regulation..."
+                      value={examSearch}
+                      onChange={(e) => setExamSearch(e.target.value)}
+                      className="h-8 w-full rounded-md border border-border bg-white pl-8 pr-2.5 text-xs text-slate-800 outline-none focus:border-brand-600"
+                    />
+                  </div>
+                </div>
+
+                {(filterCollegeId !== "all" ||
+                  filterCourseId !== "all" ||
+                  filterBranchId !== "all" ||
+                  filterYear !== "all" ||
+                  filterSemester !== "all" ||
+                  examStatusFilter !== "all" ||
+                  examSearch) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilterCollegeId("all");
+                      setFilterCourseId("all");
+                      setFilterBranchId("all");
+                      setFilterYear("all");
+                      setFilterSemester("all");
+                      setExamStatusFilter("all");
+                      setExamSearch("");
+                    }}
+                    className="text-[11px] text-slate-500 hover:text-brand-600 underline whitespace-nowrap pb-1.5"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {canEdit && (
+                  <>
+                    <select
+                      className="h-8 rounded border border-border bg-slate-50 px-2 text-xs font-semibold text-slate-800 outline-none focus:border-brand-600 cursor-pointer"
+                      value={quickLevel}
+                      onChange={(e) => setQuickLevel(e.target.value as "college" | "course" | "branch")}
+                    >
+                      <option value="branch">Branch Level</option>
+                      <option value="course">Course Level</option>
+                      <option value="college">College Level</option>
+                    </select>
+                    <Button
+                      size="sm"
+                      disabled={savingRule}
+                      onClick={() => void handleQuickSaveAccess(true)}
+                      className="h-8 bg-green-600 hover:bg-green-700 text-white text-xs px-2.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <Check className="h-3.5 w-3.5 mr-1" />
+                      Enable Access
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={savingRule}
+                      variant="secondary"
+                      onClick={() => void handleQuickSaveAccess(false)}
+                      className="h-8 text-red-700 border-red-300 hover:bg-red-50 text-xs px-2.5 whitespace-nowrap cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5 mr-1" />
+                      Disable Access
+                    </Button>
+                  </>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void fetchData(true)}
+                  className="h-8 text-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 mr-1" />
+                  Refresh
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setHierarchyMode("all_subjects");
+                    setSelectedExam(null);
+                  }}
+                  className="h-8 text-xs"
+                >
+                  <Layers className="h-3.5 w-3.5 mr-1" />
+                  All Curriculum Subjects
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {loading ? (
+            <TableSkeleton columns={6} rows={6} showHeader />
+          ) : error ? (
+            <DataErrorState message={error} />
+          ) : filteredExamNotifications.length === 0 ? (
+            <EmptyState
+              title="No exam notifications found"
+              description="No internal exam notifications match your filter."
+            />
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-border bg-white shadow-xs">
+              <table className="w-full text-left text-sm text-slate-700">
+                <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-border">
+                  <tr>
+                    <th className="px-4 py-3">Exam Notification</th>
+                    <th className="px-4 py-3">College / Course / Branches</th>
+                    <th className="px-4 py-3">Term & Batch</th>
+                    <th className="px-4 py-3">Exam Dates</th>
+                    <th className="px-4 py-3">Upload Access</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {filteredExamNotifications.map((exam) => {
+                    const summary = exam.accessSummary;
+                    const accessLabel = summary.hasCollegeAccess
+                      ? "College Access Active"
+                      : summary.activeCourseCount > 0
+                      ? "Course Access Active"
+                      : summary.activeBranchCount > 0
+                      ? `${summary.activeBranchCount} Branch(es) Active`
+                      : summary.activeIndividualCount > 0
+                      ? `${summary.activeIndividualCount} Faculty Active`
+                      : "Inactive";
+                    return (
+                      <tr key={exam.id} className="hover:bg-slate-50/70 transition">
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-navy-900">{exam.name}</div>
+                          <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-700 border border-indigo-200">
+                              {exam.examCategory}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase border ${
+                                exam.status === "published"
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : exam.status === "approved"
+                                  ? "bg-blue-50 text-blue-700 border-blue-200"
+                                  : "bg-amber-50 text-amber-700 border-amber-200"
+                              }`}
+                            >
+                              {exam.status}
+                            </span>
+                            {exam.regulationCode && (
+                              <span className="rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-bold text-purple-700 border border-purple-200">
+                                {exam.regulationCode}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="font-medium text-slate-900 text-xs">{exam.college || "—"}</div>
+                          <div className="text-xs font-semibold text-brand-700 mt-0.5">{exam.course || "—"}</div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 max-w-xs truncate" title={exam.branch || ""}>
+                            {exam.branch || "All Branches"}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
+                              Year {exam.yearOfStudy ?? "-"} · Sem {exam.semester ?? "-"}
+                            </span>
+                            {exam.batch && (
+                              <span className="rounded bg-brand-50 px-1.5 py-0.5 font-semibold text-brand-700 border border-brand-200">
+                                Batch {exam.batch}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-600">
+                          <div className="flex items-center gap-1">
+                            <Calendar className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                            <span>
+                              {exam.examinationStartDate || "TBD"} – {exam.examinationEndDate || "TBD"}
+                            </span>
+                          </div>
+                          {exam.applicationEndDate && (
+                            <div className="text-[11px] text-red-600 font-medium mt-0.5">
+                              Deadline: {exam.applicationEndDate}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
+                              summary.isAnyAccessEnabled
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-slate-100 text-slate-600 border-slate-200"
+                            }`}
+                          >
+                            {accessLabel}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5 justify-end">
+                            {canEdit && (
+                              summary.isAnyAccessEnabled ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={savingRule}
+                                  onClick={() => void handleExamAccessToggle(exam, false)}
+                                  className="h-7 px-2.5 text-xs text-red-700 border-red-200 hover:bg-red-50"
+                                >
+                                  Disable
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  disabled={savingRule}
+                                  onClick={() => void handleExamAccessToggle(exam, true)}
+                                  className="h-7 px-2.5 text-xs bg-green-600 hover:bg-green-700 text-white"
+                                >
+                                  Enable All
+                                </Button>
+                              )
+                            )}
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setFilterBranchId("all");
+                                setSearchQuery("");
+                                setSelectedRowIds(new Set());
+                                setSelectedExam(exam);
+                              }}
+                              className="h-7 px-2.5 text-xs font-semibold text-brand-700 border-brand-200 hover:bg-brand-50"
+                            >
+                              Manage Subjects
+                              <ChevronRight className="h-3.5 w-3.5 ml-0.5" />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tab Content 1b: Exam Drilldown or All Curriculum Subjects */}
+      {activeTab === "hierarchy" && (hierarchyMode === "all_subjects" || selectedExam !== null) && (
+        <div className="space-y-4">
+          {selectedExam && (
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white px-4 py-3 rounded-xl border border-border shadow-2xs">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setSelectedExam(null);
+                    setFilterBranchId("all");
+                    setSearchQuery("");
+                    setSelectedRowIds(new Set());
+                  }}
+                  className="h-8 text-xs font-semibold text-slate-700 border-slate-300"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5 mr-1" />
+                  Back to Exams
+                </Button>
+                <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+                <span className="font-bold text-navy-900 text-sm sm:text-base">{selectedExam.name}</span>
+                {selectedExam.regulationCode && (
+                  <span className="rounded bg-purple-50 px-2 py-0.5 text-[11px] font-bold text-purple-700 border border-purple-200">
+                    {selectedExam.regulationCode}
+                  </span>
+                )}
+                <span className="font-semibold text-xs text-brand-700 bg-brand-50 border border-brand-200 px-2 py-0.5 rounded">
+                  {selectedExam.course} • Year {selectedExam.yearOfStudy ?? "-"}, Sem {selectedExam.semester ?? "-"}
+                  {selectedExam.batch ? ` • Batch ${selectedExam.batch}` : ""}
+                </span>
+              </div>
+              {canEdit && (
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    disabled={savingRule}
+                    onClick={() => void handleExamAccessToggle(selectedExam, true)}
+                    className="h-8 bg-green-600 hover:bg-green-700 text-white text-xs px-3"
+                  >
+                    <Check className="h-3.5 w-3.5 mr-1" />
+                    Enable All for Exam
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={savingRule}
+                    onClick={() => void handleExamAccessToggle(selectedExam, false)}
+                    className="h-8 text-red-700 border-red-300 hover:bg-red-50 text-xs px-3"
+                  >
+                    <X className="h-3.5 w-3.5 mr-1" />
+                    Disable All for Exam
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* SINGLE UNIFIED FILTER & SELECTION BAR */}
+          <Card className="p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {/* Dropdown Filters & Search */}
+              <div className="flex items-center gap-2 flex-1 min-w-0 flex-wrap">
+                {!selectedExam && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setHierarchyMode("exams")}
+                    className="h-8 text-xs self-end"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5 mr-1" />
+                    Exam Notifications
+                  </Button>
+                )}
+                {!selectedExam && (
+                  <>
+                    <div className="w-full sm:w-44 shrink-0">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    College
+                  </label>
+                  <select
+                    className="w-full rounded-md border border-border bg-white h-8 px-2 text-xs outline-none focus:border-brand-600"
+                    value={filterCollegeId}
+                    onChange={(e) => {
+                      setFilterCollegeId(e.target.value);
+                      setFilterCourseId("all");
+                      setFilterBranchId("all");
+                      setFilterYear("all");
+                      setFilterSemester("all");
+                    }}
+                  >
+                    <option value="all">All Colleges</option>
+                    {masters.colleges.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="w-full sm:w-32 shrink-0">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    Course
+                  </label>
+                  <select
+                    className="w-full rounded-md border border-border bg-white h-8 px-2 text-xs outline-none focus:border-brand-600"
+                    value={filterCourseId}
+                    onChange={(e) => {
+                      setFilterCourseId(e.target.value);
+                      setFilterBranchId("all");
+                      setFilterYear("all");
+                      setFilterSemester("all");
+                    }}
+                  >
+                    <option value="all">All Courses</option>
+                    {availableCourses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
                       </option>
                     ))}
                   </select>
@@ -973,6 +1573,30 @@ export function InternalMarksManagementView() {
                     {availableRegulations.map((r) => (
                       <option key={r.id} value={r.id}>
                         {r.code} {activeRegulation?.id === r.id ? "• Active" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                  </>
+                )}
+
+                <div className="w-full sm:w-40 shrink-0">
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
+                    Branch
+                  </label>
+                  <select
+                    className="w-full rounded-md border border-border bg-white h-8 px-2 text-xs outline-none focus:border-brand-600"
+                    value={filterBranchId}
+                    onChange={(e) => {
+                      setFilterBranchId(e.target.value);
+                      setFilterYear("all");
+                      setFilterSemester("all");
+                    }}
+                  >
+                    <option value="all">All Branches</option>
+                    {availableBranches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
                       </option>
                     ))}
                   </select>

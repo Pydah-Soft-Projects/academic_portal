@@ -430,6 +430,250 @@ export async function resolveFacultySubjectAccess(
 }
 
 /** Superadmin & HOD Hierarchy Listing */
+export type ExamNotificationAccessItem = {
+  id: number;
+  name: string;
+  type: string;
+  examCategory: string;
+  regulationId: number | null;
+  regulationCode: string | null;
+  college: string | null;
+  collegeId: number | null;
+  course: string | null;
+  courseIds: number[];
+  branch: string | null;
+  branchIds: number[];
+  batch: string | null;
+  yearOfStudy: number | null;
+  semester: number | null;
+  status: string;
+  examinationStartDate: string | null;
+  examinationEndDate: string | null;
+  applicationEndDate: string | null;
+  publishedAt: string | null;
+  accessSummary: {
+    hasCollegeAccess: boolean;
+    activeCourseCount: number;
+    activeBranchCount: number;
+    activeIndividualCount: number;
+    isAnyAccessEnabled: boolean;
+  };
+};
+
+export async function listExamNotificationsForAccess(filters: {
+  collegeId?: number;
+  collegeIds?: number[];
+}): Promise<ExamNotificationAccessItem[]> {
+  await ensureInternalMarksSchema();
+
+  const [examRows, colleges, courses, branches, regulations, accessRows] = await Promise.all([
+    queryExam<
+      (RowDataPacket & {
+        id: number;
+        name: string;
+        type: string;
+        regulationId: number | null;
+        college: string | null;
+        course: string | null;
+        branch: string | null;
+        batch: string | null;
+        yearOfStudy: number | null;
+        semester: number | null;
+        status: string;
+        examinationStartDate: string | null;
+        examinationEndDate: string | null;
+        applicationEndDate: string | null;
+        publishedAt: string | null;
+        examCategory: string | null;
+      })[]
+    >(
+      `
+      SELECT
+        id, name, type, regulationId, college, course, branch, batch,
+        yearOfStudy, semester, status, examinationStartDate, examinationEndDate,
+        applicationEndDate, publishedAt, examCategory
+      FROM exams
+      WHERE (examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%')))
+        AND (status = 'published' OR status = 'approved' OR status = 'draft')
+      ORDER BY id DESC
+      LIMIT 40
+      `,
+    ),
+    queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+      `SELECT id, name FROM colleges WHERE is_active = 1 OR is_active IS NULL`,
+    ),
+    queryStudent<(RowDataPacket & { id: number; name: string; college_id: number })[]>(
+      `SELECT id, name, college_id FROM courses WHERE is_active = 1 OR is_active IS NULL`,
+    ),
+    queryStudent<(RowDataPacket & { id: number; name: string; course_id: number })[]>(
+      `SELECT id, name, course_id FROM course_branches WHERE is_active = 1 OR is_active IS NULL`,
+    ),
+    queryExam<(RowDataPacket & { id: number; code: string })[]>(
+      `SELECT id, code FROM regulations`,
+    ),
+    queryAcademic<
+      (RowDataPacket & {
+        access_level: AccessLevel;
+        college_id: number | null;
+        course_id: number | null;
+        branch_id: number | null;
+        subject_id: number | null;
+        is_enabled: number;
+      })[]
+    >(
+      `SELECT access_level, college_id, course_id, branch_id, subject_id, is_enabled FROM ap_internal_marks_access WHERE is_enabled = 1`,
+    ),
+  ]);
+
+  const regMap = new Map(regulations.map((r) => [Number(r.id), r.code]));
+  const collegeByName = new Map(colleges.map((c) => [c.name.trim().toLowerCase(), Number(c.id)]));
+
+  const individualSubjectIds = Array.from(
+    new Set(
+      accessRows
+        .filter((r) => r.access_level === "individual" && r.subject_id != null)
+        .map((r) => Number(r.subject_id)),
+    ),
+  );
+  const subjectTermMap = new Map<number, Set<string>>();
+  if (individualSubjectIds.length > 0) {
+    const smeRows = await queryExam<
+      (RowDataPacket & {
+        subjectId: number;
+        yearOfStudy: number | null;
+        semester: number | null;
+        regulationId: number | null;
+      })[]
+    >(
+      `SELECT DISTINCT subjectId, yearOfStudy, semester, regulationId
+       FROM subject_mapping_entries
+       WHERE subjectId IN (${individualSubjectIds.map(() => "?").join(",")})`,
+      individualSubjectIds,
+    ).catch(() => []);
+    for (const s of smeRows) {
+      const sid = Number(s.subjectId);
+      if (!subjectTermMap.has(sid)) subjectTermMap.set(sid, new Set());
+      subjectTermMap.get(sid)!.add(`${s.yearOfStudy ?? ""}_${s.semester ?? ""}_${s.regulationId ?? ""}`);
+    }
+  }
+
+  const allowedCollegeSet = new Set<number>();
+  if (filters.collegeId) allowedCollegeSet.add(filters.collegeId);
+  if (filters.collegeIds) {
+    for (const cid of filters.collegeIds) allowedCollegeSet.add(cid);
+  }
+
+  const results: ExamNotificationAccessItem[] = [];
+
+  for (const e of examRows) {
+    const colName = e.college ? e.college.trim().toLowerCase() : "";
+    const resolvedCollegeId = colName ? collegeByName.get(colName) ?? null : null;
+
+    if (allowedCollegeSet.size > 0 && resolvedCollegeId != null && !allowedCollegeSet.has(resolvedCollegeId)) {
+      continue;
+    }
+
+    const courseTokens = (e.course || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const resolvedCourseIds = courses
+      .filter(
+        (c) =>
+          (resolvedCollegeId == null || Number(c.college_id) === resolvedCollegeId) &&
+          courseTokens.includes(c.name.trim().toLowerCase()),
+      )
+      .map((c) => Number(c.id));
+
+    const branchTokens = (e.branch || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s && s !== "all");
+    const resolvedBranchIds = branches
+      .filter(
+        (b) =>
+          (resolvedCourseIds.length === 0 || resolvedCourseIds.includes(Number(b.course_id))) &&
+          (branchTokens.length === 0 || branchTokens.includes(b.name.trim().toLowerCase())),
+      )
+      .map((b) => Number(b.id));
+
+    const matchingRules = accessRows.filter((r) => {
+      if (resolvedCollegeId != null && r.college_id != null && Number(r.college_id) !== resolvedCollegeId) {
+        return false;
+      }
+      if (r.access_level === "college") {
+        return resolvedCollegeId == null || Number(r.college_id) === resolvedCollegeId;
+      }
+      if (r.access_level === "course") {
+        return r.course_id != null && resolvedCourseIds.includes(Number(r.course_id));
+      }
+      if (r.access_level === "branch") {
+        if (r.branch_id != null && resolvedBranchIds.length > 0) {
+          return resolvedBranchIds.includes(Number(r.branch_id));
+        }
+        return r.course_id != null && resolvedCourseIds.includes(Number(r.course_id));
+      }
+      if (r.access_level === "individual") {
+        const matchesBranch =
+          r.branch_id != null && resolvedBranchIds.length > 0
+            ? resolvedBranchIds.includes(Number(r.branch_id))
+            : r.course_id != null && resolvedCourseIds.includes(Number(r.course_id));
+        if (!matchesBranch) return false;
+        if (r.subject_id != null && (e.yearOfStudy != null || e.semester != null || e.regulationId != null)) {
+          const keys = subjectTermMap.get(Number(r.subject_id));
+          if (!keys || keys.size === 0) return false;
+          const targetKey = `${e.yearOfStudy ?? ""}_${e.semester ?? ""}_${e.regulationId ?? ""}`;
+          return keys.has(targetKey);
+        }
+        return true;
+      }
+      return false;
+    });
+
+    const hasCollegeAccess = matchingRules.some((r) => r.access_level === "college");
+    const activeCourseCount = new Set(
+      matchingRules.filter((r) => r.access_level === "course" && r.course_id != null).map((r) => Number(r.course_id)),
+    ).size;
+    const activeBranchCount = new Set(
+      matchingRules.filter((r) => r.access_level === "branch" && r.branch_id != null).map((r) => Number(r.branch_id)),
+    ).size;
+    const activeIndividualCount = matchingRules.filter((r) => r.access_level === "individual").length;
+
+    results.push({
+      id: Number(e.id),
+      name: e.name,
+      type: e.type,
+      examCategory: e.examCategory || "INTERNAL",
+      regulationId: e.regulationId != null ? Number(e.regulationId) : null,
+      regulationCode: e.regulationId != null ? regMap.get(Number(e.regulationId)) ?? null : null,
+      college: e.college,
+      collegeId: resolvedCollegeId,
+      course: e.course,
+      courseIds: resolvedCourseIds,
+      branch: e.branch,
+      branchIds: resolvedBranchIds,
+      batch: e.batch,
+      yearOfStudy: e.yearOfStudy != null ? Number(e.yearOfStudy) : null,
+      semester: e.semester != null ? Number(e.semester) : null,
+      status: e.status,
+      examinationStartDate: e.examinationStartDate ? String(e.examinationStartDate).split("T")[0] : null,
+      examinationEndDate: e.examinationEndDate ? String(e.examinationEndDate).split("T")[0] : null,
+      applicationEndDate: e.applicationEndDate ? String(e.applicationEndDate).split("T")[0] : null,
+      publishedAt: e.publishedAt ? String(e.publishedAt).split("T")[0] : null,
+      accessSummary: {
+        hasCollegeAccess,
+        activeCourseCount,
+        activeBranchCount,
+        activeIndividualCount,
+        isAnyAccessEnabled:
+          hasCollegeAccess || activeCourseCount > 0 || activeBranchCount > 0 || activeIndividualCount > 0,
+      },
+    });
+  }
+
+  return results;
+}
+
 export async function getSubjectFacultyHierarchy(filters: {
   collegeId?: number;
   collegeIds?: number[];
@@ -441,6 +685,7 @@ export async function getSubjectFacultyHierarchy(filters: {
   year?: number;
   semester?: number;
   regulationId?: number | "all" | "auto";
+  examId?: number;
 }): Promise<{
   data: HierarchySubjectItem[];
   activeRegulation: { id: number; code: string; name: string } | null;
@@ -518,9 +763,61 @@ export async function getSubjectFacultyHierarchy(filters: {
   const whereExam: string[] = ["1=1"];
   const paramsExam: unknown[] = [];
 
-  if (filters.collegeId) {
+  let examCourseIds: number[] = [];
+  let examBranchIds: number[] = [];
+  let examCollegeId: number | undefined;
+  let examYear: number | undefined;
+  let examSemester: number | undefined;
+  let examRegulationId: number | undefined;
+
+  if (filters.examId) {
+    const examRows = await queryExam<
+      (RowDataPacket & {
+        regulationId: number | null;
+        college: string | null;
+        course: string | null;
+        branch: string | null;
+        yearOfStudy: number | null;
+        semester: number | null;
+      })[]
+    >(
+      `SELECT regulationId, college, course, branch, yearOfStudy, semester FROM exams WHERE id = ? LIMIT 1`,
+      [filters.examId],
+    );
+    const ex = examRows[0];
+    if (ex) {
+      if (ex.college) {
+        const matchedCol = colleges.find((c) => c.name.trim().toLowerCase() === ex.college!.trim().toLowerCase());
+        if (matchedCol) examCollegeId = Number(matchedCol.id);
+      }
+      if (ex.course) {
+        const cTokens = ex.course.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+        examCourseIds = courses
+          .filter((c) => (!examCollegeId || Number(c.college_id) === examCollegeId) && cTokens.includes(c.name.trim().toLowerCase()))
+          .map((c) => Number(c.id));
+      }
+      if (ex.branch) {
+        const bTokens = ex.branch.split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "all");
+        if (bTokens.length > 0) {
+          examBranchIds = branches
+            .filter(
+              (b) =>
+                (examCourseIds.length === 0 || examCourseIds.includes(Number(b.course_id))) &&
+                bTokens.includes(b.name.trim().toLowerCase()),
+            )
+            .map((b) => Number(b.id));
+        }
+      }
+      if (ex.yearOfStudy != null) examYear = Number(ex.yearOfStudy);
+      if (ex.semester != null) examSemester = Number(ex.semester);
+      if (ex.regulationId != null) examRegulationId = Number(ex.regulationId);
+    }
+  }
+
+  const effectiveCollegeId = filters.collegeId ?? examCollegeId;
+  if (effectiveCollegeId) {
     whereExam.push("sme.collegeId = ?");
-    paramsExam.push(filters.collegeId);
+    paramsExam.push(effectiveCollegeId);
   } else if (filters.collegeIds && filters.collegeIds.length > 0) {
     whereExam.push(`sme.collegeId IN (${filters.collegeIds.map(() => "?").join(",")})`);
     paramsExam.push(...filters.collegeIds);
@@ -528,6 +825,9 @@ export async function getSubjectFacultyHierarchy(filters: {
   if (filters.courseId) {
     whereExam.push("sme.courseId = ?");
     paramsExam.push(filters.courseId);
+  } else if (examCourseIds.length > 0) {
+    whereExam.push(`sme.courseId IN (${examCourseIds.map(() => "?").join(",")})`);
+    paramsExam.push(...examCourseIds);
   }
   if (filters.branchId) {
     whereExam.push("sme.branchId = ?");
@@ -535,18 +835,23 @@ export async function getSubjectFacultyHierarchy(filters: {
   } else if (filters.branchIds && filters.branchIds.length > 0) {
     whereExam.push(`sme.branchId IN (${filters.branchIds.map(() => "?").join(",")})`);
     paramsExam.push(...filters.branchIds);
+  } else if (examBranchIds.length > 0) {
+    whereExam.push(`sme.branchId IN (${examBranchIds.map(() => "?").join(",")})`);
+    paramsExam.push(...examBranchIds);
   }
   if (filters.subjectId) {
     whereExam.push("s.id = ?");
     paramsExam.push(filters.subjectId);
   }
-  if (filters.year) {
+  const effectiveYear = filters.year ?? examYear;
+  if (effectiveYear) {
     whereExam.push("sme.yearOfStudy = ?");
-    paramsExam.push(filters.year);
+    paramsExam.push(effectiveYear);
   }
-  if (filters.semester) {
+  const effectiveSemester = filters.semester ?? examSemester;
+  if (effectiveSemester) {
     whereExam.push("sme.semester = ?");
-    paramsExam.push(filters.semester);
+    paramsExam.push(effectiveSemester);
   }
 
   // Determine effective regulation filter
@@ -555,6 +860,8 @@ export async function getSubjectFacultyHierarchy(filters: {
     effectiveRegulationId = filters.regulationId;
   } else if (filters.regulationId === "all") {
     effectiveRegulationId = null; // show all regulations
+  } else if (examRegulationId != null) {
+    effectiveRegulationId = examRegulationId;
   } else if (detectedRegulationId) {
     // Default to the students' active regulation
     effectiveRegulationId = detectedRegulationId;
@@ -3786,6 +4093,7 @@ export async function getInternalMarksPendingReport(filters: {
       updated_at,
       updated_at AS submitted_at
     FROM ap_internal_marks_submissions
+    ORDER BY CASE WHEN status IN ('submitted', 'pending_approval', 'approved', 'forwarded_to_ems') THEN 0 ELSE 1 END ASC, id DESC
     `
   );
 
