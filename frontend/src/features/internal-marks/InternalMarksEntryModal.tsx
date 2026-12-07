@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { LoadingAnimation } from "@/components/ui/LoadingAnimation";
 import { TableSkeleton } from "@/components/ui/TableSkeleton";
 import { apiFetch } from "@/lib/api";
-import { Check, Save, Send, AlertCircle, Search, Filter, FileText, CheckCircle2, UserCheck } from "lucide-react";
+import { Check, Save, Send, AlertCircle, Search, Filter, FileText, CheckCircle2, UserCheck, ArrowUp, ArrowDown } from "lucide-react";
 
 export type AttendanceStatus = "present" | "absent" | "not_eligible";
 
@@ -104,6 +104,7 @@ export function InternalMarksEntryModal({
   const [filterSection, setFilterSection] = useState<string>(initialSection);
   const [filterStatus, setFilterStatus] = useState<"all" | AttendanceStatus>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [pinSortOrder, setPinSortOrder] = useState<"asc" | "desc">("asc");
 
   useEffect(() => {
     if (section && !section.includes(",") && section !== "all") {
@@ -174,16 +175,18 @@ export function InternalMarksEntryModal({
       if (pinA && !pinB) return -1;
       if (!pinA && pinB) return 1;
 
+      const dir = pinSortOrder === "asc" ? 1 : -1;
+
       if (pinA && pinB) {
-        return pinA.localeCompare(pinB, undefined, { numeric: true, sensitivity: "base" });
+        return dir * pinA.localeCompare(pinB, undefined, { numeric: true, sensitivity: "base" });
       }
 
       // If neither has a PIN number, order by admission number
       const admA = (a.admissionNumber || a.rollNumber || "").trim();
       const admB = (b.admissionNumber || b.rollNumber || "").trim();
-      return admA.localeCompare(admB, undefined, { numeric: true, sensitivity: "base" });
+      return dir * admA.localeCompare(admB, undefined, { numeric: true, sensitivity: "base" });
     });
-  }, [students, filterSection, filterStatus, searchQuery, marksState]);
+  }, [students, filterSection, filterStatus, searchQuery, marksState, pinSortOrder]);
 
   const stats = useMemo(() => {
     let present = 0;
@@ -661,6 +664,19 @@ export function InternalMarksEntryModal({
                       Merged: {availableSections.join(", ")}
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setPinSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                    className="inline-flex items-center gap-1 rounded border border-border bg-white px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                    title="Toggle PIN number sort order"
+                  >
+                    {pinSortOrder === "asc" ? (
+                      <ArrowUp className="h-3 w-3 text-brand-600" />
+                    ) : (
+                      <ArrowDown className="h-3 w-3 text-brand-600" />
+                    )}
+                    <span>PIN: {pinSortOrder === "asc" ? "Asc" : "Desc"}</span>
+                  </button>
                 </div>
 
                 {isEditable && (
@@ -797,7 +813,21 @@ export function InternalMarksEntryModal({
                     <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-border">
                       <tr>
                         <th className="px-3 py-2.5">#</th>
-                        <th className="px-3 py-2.5">Roll / PIN Number</th>
+                        <th className="px-3 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setPinSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                            className="inline-flex items-center gap-1 uppercase font-semibold text-slate-600 hover:text-brand-700 cursor-pointer"
+                            title="Sort by Roll / PIN Number"
+                          >
+                            <span>Roll / PIN Number</span>
+                            {pinSortOrder === "asc" ? (
+                              <ArrowUp className="h-3.5 w-3.5 text-brand-600" />
+                            ) : (
+                              <ArrowDown className="h-3.5 w-3.5 text-brand-600" />
+                            )}
+                          </button>
+                        </th>
                         <th className="px-3 py-2.5">Student Name</th>
                         <th className="px-3 py-2.5">Section</th>
                         <th className="px-3 py-2.5 w-36">Exam Attendance</th>
