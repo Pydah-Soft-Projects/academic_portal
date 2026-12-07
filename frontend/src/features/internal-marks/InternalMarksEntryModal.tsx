@@ -240,7 +240,10 @@ export function InternalMarksEntryModal({
         setSubmissionId(data.submissionId);
         setStatus(data.status || "draft");
         setUploadAccess(data.uploadAccess !== false);
-        if (data.examNotification) {
+        if (
+          data.examNotification &&
+          (!examNotification?.id || Number(data.examNotification.id) === Number(examNotification.id))
+        ) {
           setExamMeta(data.examNotification);
         }
 

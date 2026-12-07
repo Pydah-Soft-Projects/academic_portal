@@ -2568,24 +2568,29 @@ export async function getStudentsForMarksEntry(params: {
   const courseName = branchMeta[0]?.courseName || "";
   const branchName = branchMeta[0]?.branchName || "";
 
-  const matchedExam = (activeExams || []).find((e) => {
-    if (params.examId != null && Number(e.id) === Number(params.examId)) return true;
-    if (examId != null && Number(e.id) === examId) return true;
-    if (targetYear != null && e.yearOfStudy != null && Number(e.yearOfStudy) !== Number(targetYear)) return false;
-    if (params.semester != null && e.semester != null && Number(e.semester) !== Number(params.semester)) return false;
-    if (courseName && e.course) {
-      const c1 = courseName.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const c2 = e.course.toLowerCase().replace(/[^a-z0-9]/g, "");
-      if (!c1.includes(c2) && !c2.includes(c1)) return false;
-    }
-    if (branchName && e.branch) {
-      const b1 = branchName.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const branches = e.branch.toLowerCase().split(",").map((b) => b.replace(/[^a-z0-9]/g, "").trim());
-      const matches = branches.some((b) => b.length > 0 && (b1.includes(b) || b.includes(b1)));
-      if (!matches && branches.length > 0 && e.branch.trim() !== "") return false;
-    }
-    return true;
-  });
+  const explicitExamId = params.examId ?? examId;
+  const matchedExam =
+    (explicitExamId != null
+      ? (activeExams || []).find((e) => Number(e.id) === Number(explicitExamId))
+      : undefined) ??
+    (explicitExamId == null
+      ? (activeExams || []).find((e) => {
+          if (targetYear != null && e.yearOfStudy != null && Number(e.yearOfStudy) !== Number(targetYear)) return false;
+          if (params.semester != null && e.semester != null && Number(e.semester) !== Number(params.semester)) return false;
+          if (courseName && e.course) {
+            const c1 = courseName.toLowerCase().replace(/[^a-z0-9]/g, "");
+            const c2 = e.course.toLowerCase().replace(/[^a-z0-9]/g, "");
+            if (!c1.includes(c2) && !c2.includes(c1)) return false;
+          }
+          if (branchName && e.branch) {
+            const b1 = branchName.toLowerCase().replace(/[^a-z0-9]/g, "");
+            const branches = e.branch.toLowerCase().split(",").map((b) => b.replace(/[^a-z0-9]/g, "").trim());
+            const matches = branches.some((b) => b.length > 0 && (b1.includes(b) || b.includes(b1)));
+            if (!matches && branches.length > 0 && e.branch.trim() !== "") return false;
+          }
+          return true;
+        })
+      : undefined);
 
   const start = matchedExam?.examinationStartDate ? String(matchedExam.examinationStartDate).split("T")[0] : null;
   const end = matchedExam?.examinationEndDate ? String(matchedExam.examinationEndDate).split("T")[0] : null;
