@@ -57,13 +57,17 @@ import {
   ChevronDown,
   ChevronUp,
   Crown,
+  Pencil,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { FacultyAvatar } from "@/components/ui/FacultyAvatar";
 import { Button } from "@/components/ui/Button";
 import { InlineLoader } from "@/components/ui/InlineLoader";
 import { WorkloadTimetableGrid, type FacultyTimetable } from "@/features/workload/WorkloadTimetableGrid";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { isHodUser, isPrincipalUser } from "@/lib/teaching-scope";
 import type {
   StaffDetailResponse,
   StaffPersonalDetails,
@@ -233,6 +237,53 @@ function buildWorkloadTimetableFromWeekly(
   };
 }
 
+function normalizeDeptToken(value: string | null | undefined): string {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function deptInitials(normalized: string): string {
+  const stopWords = new Set(["and", "of", "the", "in", "for", "department", "dept"]);
+  return normalized
+    .split(" ")
+    .filter((w) => w && !stopWords.has(w))
+    .map((w) => w[0])
+    .join("");
+}
+
+function departmentMatchesAllowed(
+  staffDepartment: string,
+  allowedBranches: Array<{ name: string; code: string | null }>,
+): boolean {
+  const staffNorm = normalizeDeptToken(staffDepartment);
+  if (!staffNorm) return false;
+  const staffInitials = deptInitials(staffNorm);
+
+  for (const branch of allowedBranches) {
+    const candidates = [branch.name, branch.code]
+      .map((v) => normalizeDeptToken(v))
+      .filter(Boolean);
+    for (const cand of candidates) {
+      if (cand === staffNorm) return true;
+      if (cand.length >= 2 && (staffNorm === cand || staffNorm.split(" ").includes(cand))) {
+        return true;
+      }
+      if (staffNorm.length >= 2 && (cand === staffNorm || cand.split(" ").includes(staffNorm))) {
+        return true;
+      }
+      if (staffInitials && staffInitials === cand.replace(/\s+/g, "")) return true;
+      const candInitials = deptInitials(cand);
+      if (candInitials && candInitials === staffNorm.replace(/\s+/g, "")) return true;
+      if (cand.length >= 4 && staffNorm.startsWith(cand)) return true;
+      if (staffNorm.length >= 4 && cand.startsWith(staffNorm)) return true;
+    }
+  }
+  return false;
+}
+
 export function StaffProfileModal({
   identifier,
   isOpen,
@@ -241,6 +292,10 @@ export function StaffProfileModal({
   selectedDate: initialDate,
   inline = false,
 }: Props) {
+  const { user, authorization } = useAuth();
+  const { masters } = useAcademicContext();
+  const isHod = isHodUser(authorization);
+  const isPrincipal = isPrincipalUser(authorization);
   const [activeTab, setActiveTab] = useState<string>(initialTab);
   const [expandedTargetHistoryIdx, setExpandedTargetHistoryIdx] = useState<number | null>(null);
   const [data, setData] = useState<StaffDetailResponse | null>(null);
@@ -251,6 +306,8 @@ export function StaffProfileModal({
   const [isAddAchievementOpen, setIsAddAchievementOpen] = useState(false);
   const [isAssignRoleOpen, setIsAssignRoleOpen] = useState(false);
   const [isUploadDocOpen, setIsUploadDocOpen] = useState(false);
+  const [selectedAchievementTarget, setSelectedAchievementTarget] = useState<StaffAchievement | null>(null);
+  const [isEditingAchievement, setIsEditingAchievement] = useState(false);
   const [reviewAchievementTarget, setReviewAchievementTarget] = useState<StaffAchievement | null>(null);
   const [documentPreviewTarget, setDocumentPreviewTarget] = useState<{ title: string; url: string; type: string } | null>(null);
 
@@ -280,8 +337,7 @@ export function StaffProfileModal({
     semester: string;
     achievement_url: string;
     status: string;
-    docFileName?: string;
-    docFileUrl?: string;
+    docFiles: Array<{ fileName: string; fileUrl: string; fileSize: number; fileType: string }>;
   }>({
     category: "Research Papers Published",
     title: "",
@@ -294,8 +350,7 @@ export function StaffProfileModal({
     semester: "1",
     achievement_url: "",
     status: "submitted",
-    docFileName: "",
-    docFileUrl: "",
+    docFiles: [],
   });
 
   const [expandedStudentRoleIds, setExpandedStudentRoleIds] = useState<Record<string, boolean>>({});
@@ -327,6 +382,23 @@ export function StaffProfileModal({
   });
 
   const [reviewRemarks, setReviewRemarks] = useState("");
+  const [editAchievementForm, setEditAchievementForm] = useState({
+    category: "Research Papers Published",
+    title: "",
+    description: "",
+    publication_name: "",
+    issuing_organization: "",
+    publication_date: "",
+    certificate_number_or_doi: "",
+    academic_year: "2026-2027",
+    semester: "1",
+    achievement_url: "",
+    status: "pending_hod_approval",
+  });
+  const [editExistingDocs, setEditExistingDocs] = useState<StaffAchievement["documents"]>([]);
+  const [editNewDocs, setEditNewDocs] = useState<
+    Array<{ fileName: string; fileUrl: string; fileSize: number; fileType: string }>
+  >([]);
   const [submitting, setSubmitting] = useState(false);
   const [achievementCatFilter, setAchievementCatFilter] = useState("all");
   const [achievementStatusFilter, setAchievementStatusFilter] = useState("all");
@@ -360,8 +432,10 @@ export function StaffProfileModal({
         const match = json.monthlyCalendar.days.find((d) => d.date === selectedDate) || json.monthlyCalendar.days[0];
         setSelectedCalDay(match || null);
       }
+      return json;
     } catch (err) {
       setError(err instanceof Error ? err.message : "An error occurred");
+      return null;
     } finally {
       setLoading(false);
     }
@@ -406,7 +480,10 @@ export function StaffProfileModal({
       if (e.key === "Escape") {
         if (documentPreviewTarget) setDocumentPreviewTarget(null);
         else if (reviewAchievementTarget) setReviewAchievementTarget(null);
-        else if (isAddAchievementOpen) setIsAddAchievementOpen(false);
+        else if (selectedAchievementTarget) {
+          setSelectedAchievementTarget(null);
+          setIsEditingAchievement(false);
+        } else if (isAddAchievementOpen) setIsAddAchievementOpen(false);
         else if (isAssignRoleOpen) setIsAssignRoleOpen(false);
         else if (isUploadDocOpen) setIsUploadDocOpen(false);
         else onClose();
@@ -414,7 +491,7 @@ export function StaffProfileModal({
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose, isAddAchievementOpen, isAssignRoleOpen, isUploadDocOpen, reviewAchievementTarget, documentPreviewTarget]);
+  }, [isOpen, onClose, isAddAchievementOpen, isAssignRoleOpen, isUploadDocOpen, selectedAchievementTarget, reviewAchievementTarget, documentPreviewTarget]);
 
   if (!isOpen) return null;
 
@@ -423,7 +500,7 @@ export function StaffProfileModal({
     e.preventDefault();
     setSubmitting(true);
     try {
-      const payload: any = {
+      const payload: Record<string, unknown> = {
         category: achievementForm.category,
         title: achievementForm.title,
         description: achievementForm.description,
@@ -437,15 +514,8 @@ export function StaffProfileModal({
         status: achievementForm.status,
       };
 
-      if (achievementForm.docFileUrl) {
-        payload.documents = [
-          {
-            fileName: achievementForm.docFileName || "supporting_document.pdf",
-            fileUrl: achievementForm.docFileUrl,
-            fileSize: 1024,
-            fileType: "application/pdf",
-          },
-        ];
+      if (achievementForm.docFiles.length > 0) {
+        payload.documents = achievementForm.docFiles;
       }
 
       const res = await apiFetch(`/staff/${encodeURIComponent(identifier)}/achievements`, {
@@ -470,8 +540,7 @@ export function StaffProfileModal({
         semester: "1",
         achievement_url: "",
         status: "submitted",
-        docFileName: "",
-        docFileUrl: "",
+        docFiles: [],
       });
       await loadData();
     } catch (err) {
@@ -481,9 +550,184 @@ export function StaffProfileModal({
     }
   };
 
+  const canEditAchievement = (ach: StaffAchievement): boolean => {
+    if (!isOwnStaffProfile) return false;
+    const st = String(ach.status || "").trim().toLowerCase();
+    return st !== "approved";
+  };
+
+  const getAchievementStatusMeta = (status: string) => {
+    const key = String(status || "").trim().toLowerCase();
+    const badgeMap: Record<string, { badge: string; border: string; label: string }> = {
+      approved: {
+        badge: "bg-emerald-50 text-emerald-800 border-emerald-200",
+        border: "border-l-emerald-500",
+        label: "Verified & Approved",
+      },
+      pending_hod: {
+        badge: "bg-amber-50 text-amber-800 border-amber-200",
+        border: "border-l-amber-500",
+        label: "Pending HOD Review",
+      },
+      pending_hod_approval: {
+        badge: "bg-amber-50 text-amber-800 border-amber-200",
+        border: "border-l-amber-500",
+        label: "Pending HOD Review",
+      },
+      pending_principal: {
+        badge: "bg-blue-50 text-blue-800 border-blue-200",
+        border: "border-l-blue-500",
+        label: "Pending Principal Approval",
+      },
+      pending_principal_approval: {
+        badge: "bg-blue-50 text-blue-800 border-blue-200",
+        border: "border-l-blue-500",
+        label: "Pending Principal Approval",
+      },
+      submitted: {
+        badge: "bg-slate-100 text-slate-700 border-slate-200",
+        border: "border-l-slate-400",
+        label: "Submitted",
+      },
+      draft: {
+        badge: "bg-slate-100 text-slate-600 border-slate-200",
+        border: "border-l-slate-400",
+        label: "Draft",
+      },
+      rejected: {
+        badge: "bg-rose-50 text-rose-800 border-rose-200",
+        border: "border-l-rose-500",
+        label: "Rejected",
+      },
+    };
+    return (
+      badgeMap[key] || {
+        badge: "bg-slate-100 text-slate-700 border-slate-200",
+        border: "border-l-brand-600",
+        label: status,
+      }
+    );
+  };
+
+  const openAchievementModal = (ach: StaffAchievement, startInEdit = false) => {
+    setSelectedAchievementTarget(ach);
+    setEditAchievementForm({
+      category: ach.category || "Research Papers Published",
+      title: ach.title || "",
+      description: ach.description || "",
+      publication_name: ach.publicationName || "",
+      issuing_organization: ach.issuingOrganization || "",
+      publication_date: ach.publicationDate || "",
+      certificate_number_or_doi: ach.certificateNumberOrDoi || "",
+      academic_year: ach.academicYear || "2026-2027",
+      semester: ach.semester || "1",
+      achievement_url: ach.achievementUrl || "",
+      status: ach.status || "pending_hod_approval",
+    });
+    setEditExistingDocs(ach.documents || []);
+    setEditNewDocs([]);
+    setIsEditingAchievement(startInEdit && canEditAchievement(ach));
+  };
+
+  const readAchievementFiles = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    onLoaded: (doc: { fileName: string; fileUrl: string; fileSize: number; fileType: string }) => void,
+  ) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
+
+    for (const file of files) {
+      if (file.size > 15 * 1024 * 1024) {
+        alert(`"${file.name}" exceeds the 15MB limit. Please upload a smaller file.`);
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = reader.result as string;
+        const inferredType =
+          file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/png");
+        onLoaded({
+          fileName: file.name,
+          fileUrl: dataUrl,
+          fileSize: file.size,
+          fileType: inferredType,
+        });
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleAddFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    readAchievementFiles(e, (doc) =>
+      setAchievementForm((prev) => ({
+        ...prev,
+        docFiles: [...prev.docFiles, doc],
+      })),
+    );
+  };
+
+  const handleEditFilesChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    readAchievementFiles(e, (doc) => setEditNewDocs((prev) => [...prev, doc]));
+  };
+
+  const handleUpdateAchievement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAchievementTarget || !canEditAchievement(selectedAchievementTarget)) return;
+    if (!editAchievementForm.title.trim()) {
+      alert("Achievement title is required.");
+      return;
+    }
+
+    const targetId = selectedAchievementTarget.id;
+    setSubmitting(true);
+    try {
+      const res = await apiFetch(
+        `/staff/${encodeURIComponent(identifier)}/achievements/${targetId}`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            category: editAchievementForm.category,
+            title: editAchievementForm.title.trim(),
+            description: editAchievementForm.description || null,
+            publication_name: editAchievementForm.publication_name || null,
+            issuing_organization: editAchievementForm.issuing_organization || null,
+            publication_date: editAchievementForm.publication_date || null,
+            certificate_number_or_doi: editAchievementForm.certificate_number_or_doi || null,
+            academic_year: editAchievementForm.academic_year || null,
+            semester: editAchievementForm.semester || null,
+            achievement_url: editAchievementForm.achievement_url || null,
+            status: editAchievementForm.status,
+            keepDocumentIds: editExistingDocs.map((d) => d.id),
+            documents: editNewDocs,
+          }),
+        },
+      );
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.message || "Failed to update achievement");
+      }
+
+      const refreshed = await loadData();
+      const updated = refreshed?.achievements?.find((a) => a.id === targetId);
+      if (updated) {
+        openAchievementModal(updated, false);
+      } else {
+        setIsEditingAchievement(false);
+        setSelectedAchievementTarget(null);
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Failed to update achievement");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   // Review Achievement (HOD or Principal)
   const handleReviewAchievement = async (action: "hod_approve" | "hod_reject" | "principal_approve" | "principal_reject") => {
-    if (!reviewAchievementTarget) return;
+    if (!reviewAchievementTarget || !canReviewAchievement(reviewAchievementTarget)) return;
+    if (reviewerRole === "hod" && action !== "hod_approve" && action !== "hod_reject") return;
+    if (reviewerRole === "principal" && action !== "principal_approve" && action !== "principal_reject") return;
     setSubmitting(true);
     try {
       const res = await apiFetch(`/staff/${encodeURIComponent(identifier)}/achievements/${reviewAchievementTarget.id}/review`, {
@@ -608,7 +852,7 @@ export function StaffProfileModal({
   };
 
   // File picker handler converting to DataURL (PDF, JPG, PNG)
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, target: "achievement" | "doc") => {
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, target: "doc") => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -620,13 +864,7 @@ export function StaffProfileModal({
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = reader.result as string;
-      if (target === "achievement") {
-        setAchievementForm((prev) => ({
-          ...prev,
-          docFileName: file.name,
-          docFileUrl: dataUrl,
-        }));
-      } else {
+      if (target === "doc") {
         setDocUploadForm((prev) => ({
           ...prev,
           file_name: file.name,
@@ -668,6 +906,72 @@ export function StaffProfileModal({
     if (achievementStatusFilter !== "all" && a.status !== achievementStatusFilter) return false;
     return true;
   });
+
+  const reviewerRole: "principal" | "hod" | null = isPrincipal
+    ? "principal"
+    : isHod
+      ? "hod"
+      : null;
+
+  const isOwnStaffProfile = (() => {
+    if (identifier.trim().toLowerCase() === "me") return true;
+    const myHrms = user?.hrmsEmployeeId?.trim().toLowerCase();
+    if (!myHrms) return false;
+    const targetHrms = staff?.hrmsEmployeeId?.trim().toLowerCase();
+    const targetCode = staff?.code?.trim().toLowerCase();
+    return Boolean((targetHrms && myHrms === targetHrms) || (targetCode && myHrms === targetCode));
+  })();
+
+  const isInAchievementReviewScope = (() => {
+    if (!reviewerRole || isOwnStaffProfile) return false;
+
+    const scope = authorization?.scope;
+    if (scope && !scope.isGlobal) {
+      if (scope.collegeIds && scope.collegeIds.length > 0 && masters?.colleges?.length) {
+        const allowedColleges = masters.colleges
+          .filter((c) => scope.collegeIds!.includes(c.id))
+          .map((c) => c.name.trim().toLowerCase());
+        if (
+          allowedColleges.length > 0 &&
+          staff?.college &&
+          staff.college !== "—" &&
+          !allowedColleges.includes(staff.college.trim().toLowerCase())
+        ) {
+          return false;
+        }
+      }
+
+      if (
+        reviewerRole === "hod" &&
+        scope.branchIds &&
+        scope.branchIds.length > 0 &&
+        masters?.branches?.length
+      ) {
+        const allowedBranches = masters.branches
+          .filter((b) => scope.branchIds!.includes(b.id))
+          .map((b) => ({ name: b.name, code: b.code }));
+        if (
+          allowedBranches.length > 0 &&
+          staff?.department &&
+          staff.department !== "—" &&
+          !departmentMatchesAllowed(staff.department, allowedBranches)
+        ) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  })();
+
+  const canReviewAchievement = (ach: StaffAchievement): boolean => {
+    if (!isInAchievementReviewScope || !reviewerRole) return false;
+    const st = String(ach.status || "").trim().toLowerCase();
+    if (reviewerRole === "hod") {
+      return st === "pending_hod_approval" || st === "pending_hod" || st === "submitted";
+    }
+    return st === "pending_principal_approval" || st === "pending_principal";
+  };
 
   // Calculate day cells padding for monthly calendar grid (where 1st day starts)
   const calendarDays = monthlyCalendar?.days || [];
@@ -2067,36 +2371,15 @@ export function StaffProfileModal({
                         )}
                       >
                         {filteredAchievements.map((ach) => {
-                          const statusColors: Record<string, string> = {
-                            approved: "bg-emerald-50 text-emerald-800 border-emerald-200",
-                            pending_hod: "bg-amber-50 text-amber-800 border-amber-200",
-                            pending_principal: "bg-blue-50 text-blue-800 border-blue-200",
-                            submitted: "bg-slate-100 text-slate-700 border-slate-200",
-                            rejected: "bg-rose-50 text-rose-800 border-rose-200",
-                          };
-
-                          const accentBorderColors: Record<string, string> = {
-                            approved: "border-l-emerald-500",
-                            pending_hod: "border-l-amber-500",
-                            pending_principal: "border-l-blue-500",
-                            submitted: "border-l-slate-400",
-                            rejected: "border-l-rose-500",
-                          };
-
-                          const statusLabels: Record<string, string> = {
-                            approved: "Verified & Approved",
-                            pending_hod: "Pending HOD Review",
-                            pending_principal: "Pending Principal Approval",
-                            submitted: "Submitted",
-                            rejected: "Rejected",
-                          };
+                          const statusMeta = getAchievementStatusMeta(ach.status);
 
                           return (
                             <div
                               key={ach.id}
+                              onClick={() => openAchievementModal(ach)}
                               className={cn(
-                                "bg-white rounded-2xl border border-slate-200 border-l-4 p-4 shadow-2xs hover:border-slate-300 transition space-y-3",
-                                accentBorderColors[ach.status] || "border-l-brand-600",
+                                "bg-white rounded-2xl border border-slate-200 border-l-4 p-4 shadow-2xs hover:border-slate-300 transition space-y-3 cursor-pointer",
+                                statusMeta.border,
                               )}
                             >
                               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
@@ -2105,8 +2388,8 @@ export function StaffProfileModal({
                                     <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200/50">
                                       {ach.category}
                                     </span>
-                                    <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border", statusColors[ach.status] || "bg-slate-100 text-slate-700")}>
-                                      {statusLabels[ach.status] || ach.status}
+                                    <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border", statusMeta.badge)}>
+                                      {statusMeta.label}
                                     </span>
                                     {ach.academicYear && (
                                       <span className="text-[10px] text-slate-400 font-mono">
@@ -2121,23 +2404,46 @@ export function StaffProfileModal({
 
                                   {(ach.publicationName || ach.issuingOrganization) && (
                                     <p className="text-xs text-slate-600 font-medium">
-                                      {ach.publicationName} {ach.issuingOrganization ? `&bull; ${ach.issuingOrganization}` : ""}
+                                      {ach.publicationName} {ach.issuingOrganization ? `• ${ach.issuingOrganization}` : ""}
                                     </p>
                                   )}
                                 </div>
 
                                 <div className="shrink-0 flex items-center gap-1.5 pt-1 sm:pt-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => setReviewAchievementTarget(ach)}
-                                    className="text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 px-2.5 py-1 rounded-md transition cursor-pointer"
-                                  >
-                                    Review
-                                  </button>
+                                  {canEditAchievement(ach) && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openAchievementModal(ach, true);
+                                      }}
+                                      className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-md transition cursor-pointer"
+                                      title="Edit achievement"
+                                    >
+                                      <Pencil className="h-3 w-3" />
+                                      <span>Edit</span>
+                                    </button>
+                                  )}
+
+                                  {canReviewAchievement(ach) && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setReviewAchievementTarget(ach);
+                                      }}
+                                      className="text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 px-2.5 py-1 rounded-md transition cursor-pointer"
+                                    >
+                                      Review
+                                    </button>
+                                  )}
 
                                   <button
                                     type="button"
-                                    onClick={() => void handleDeleteAchievement(ach.id)}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleDeleteAchievement(ach.id);
+                                    }}
                                     className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
                                     title="Delete record"
                                   >
@@ -2164,12 +2470,15 @@ export function StaffProfileModal({
                                 </div>
 
                                 {ach.documents && ach.documents.length > 0 && (
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
                                     {ach.documents.map((d) => (
                                       <button
                                         key={d.id}
                                         type="button"
-                                        onClick={() => setDocumentPreviewTarget({ title: d.fileName, url: d.fileUrl, type: d.fileType })}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setDocumentPreviewTarget({ title: d.fileName, url: d.fileUrl, type: d.fileType });
+                                        }}
                                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 bg-brand-50/70 border border-brand-200 px-2 py-0.5 rounded hover:bg-brand-100 transition cursor-pointer"
                                       >
                                         <FileText className="h-3 w-3" />
@@ -2822,42 +3131,43 @@ export function StaffProfileModal({
       {/* ─── Sub-Modal: Add Achievement ─── */}
       {isAddAchievementOpen && (
         <div className="fixed inset-0 z-60 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3">
-          <div className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden p-5 space-y-4">
-            <div className="flex items-center justify-between border-b pb-3 border-slate-100">
+          <div className="w-full max-w-2xl max-h-[90vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b px-5 py-3.5 border-slate-100 bg-slate-50/70 shrink-0">
               <h3 className="font-bold text-slate-900 text-sm">Submit Faculty Achievement</h3>
               <button type="button" onClick={() => setIsAddAchievementOpen(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveAchievement} className="space-y-3 text-xs">
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Achievement Category *</label>
-                <select
-                  value={achievementForm.category}
-                  onChange={(e) => setAchievementForm((prev) => ({ ...prev, category: e.target.value }))}
-                  className="w-full p-2 border rounded-lg bg-slate-50 text-slate-800"
-                  required
-                >
-                  {ACHIEVEMENT_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>{cat}</option>
-                  ))}
-                </select>
+            <form onSubmit={handleSaveAchievement} className="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Achievement Category *</label>
+                  <select
+                    value={achievementForm.category}
+                    onChange={(e) => setAchievementForm((prev) => ({ ...prev, category: e.target.value }))}
+                    className="w-full p-2 border rounded-lg bg-slate-50 text-slate-800"
+                    required
+                  >
+                    {ACHIEVEMENT_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>{cat}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Achievement Title *</label>
+                  <input
+                    type="text"
+                    value={achievementForm.title}
+                    onChange={(e) => setAchievementForm((prev) => ({ ...prev, title: e.target.value }))}
+                    placeholder="e.g. Machine Learning Approach to Renewable Power Dispatch"
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                    required
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Achievement Title *</label>
-                <input
-                  type="text"
-                  value={achievementForm.title}
-                  onChange={(e) => setAchievementForm((prev) => ({ ...prev, title: e.target.value }))}
-                  placeholder="e.g. Machine Learning Approach to Renewable Power Dispatch"
-                  className="w-full p-2 border rounded-lg text-slate-800"
-                  required
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-700 block mb-1">Publication / Organization</label>
                   <input
@@ -2869,6 +3179,19 @@ export function StaffProfileModal({
                   />
                 </div>
                 <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Issuing Organization</label>
+                  <input
+                    type="text"
+                    value={achievementForm.issuing_organization}
+                    onChange={(e) => setAchievementForm((prev) => ({ ...prev, issuing_organization: e.target.value }))}
+                    placeholder="e.g. NPTEL / AICTE / University"
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div>
                   <label className="font-semibold text-slate-700 block mb-1">Date</label>
                   <input
                     type="date"
@@ -2877,19 +3200,120 @@ export function StaffProfileModal({
                     className="w-full p-2 border rounded-lg text-slate-800"
                   />
                 </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">DOI / Ref No.</label>
+                  <input
+                    type="text"
+                    value={achievementForm.certificate_number_or_doi}
+                    onChange={(e) => setAchievementForm((prev) => ({ ...prev, certificate_number_or_doi: e.target.value }))}
+                    placeholder="e.g. DOI / Cert ID"
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Academic Year</label>
+                  <input
+                    type="text"
+                    value={achievementForm.academic_year}
+                    onChange={(e) => setAchievementForm((prev) => ({ ...prev, academic_year: e.target.value }))}
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Semester</label>
+                  <input
+                    type="text"
+                    value={achievementForm.semester}
+                    onChange={(e) => setAchievementForm((prev) => ({ ...prev, semester: e.target.value }))}
+                    className="w-full p-2 border rounded-lg text-slate-800"
+                  />
+                </div>
               </div>
 
               <div>
-                <label className="font-semibold text-slate-700 block mb-1">Supporting Document (PDF, JPG, PNG)</label>
+                <label className="font-semibold text-slate-700 block mb-1">Reference / Verification URL</label>
                 <input
-                  type="file"
-                  accept=".pdf,image/png,image/jpeg"
-                  onChange={(e) => handleFileChange(e, "achievement")}
-                  className="w-full text-xs text-slate-500 file:mr-2 file:py-1 file:px-3 file:rounded-lg file:border-0 file:bg-brand-50 file:text-brand-700"
+                  type="url"
+                  value={achievementForm.achievement_url}
+                  onChange={(e) => setAchievementForm((prev) => ({ ...prev, achievement_url: e.target.value }))}
+                  placeholder="https://..."
+                  className="w-full p-2 border rounded-lg text-slate-800"
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <div>
+                <label className="font-semibold text-slate-700 block mb-1">Description</label>
+                <textarea
+                  rows={2}
+                  value={achievementForm.description}
+                  onChange={(e) => setAchievementForm((prev) => ({ ...prev, description: e.target.value }))}
+                  placeholder="Enter achievement description or summary..."
+                  className="w-full p-2 border rounded-lg text-slate-800"
+                />
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-700">
+                    Supporting Document (PDF, JPG, PNG) ({achievementForm.docFiles.length})
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-100 cursor-pointer transition">
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add File(s)</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,image/png,image/jpeg"
+                      onChange={handleAddFilesChange}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {achievementForm.docFiles.length === 0 ? (
+                  <p className="text-[11px] text-slate-400">No files attached. Use Add File(s) to upload PDF, JPG, or PNG files.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {achievementForm.docFiles.map((d, idx) => (
+                      <div
+                        key={`add-doc-${idx}-${d.fileName}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText className="h-3.5 w-3.5 text-brand-600 shrink-0" />
+                          <span className="truncate font-medium text-slate-800">{d.fileName}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setDocumentPreviewTarget({ title: d.fileName, url: d.fileUrl, type: d.fileType })}
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-50 cursor-pointer"
+                          >
+                            <Eye className="h-3 w-3" />
+                            <span>View</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAchievementForm((prev) => ({
+                                ...prev,
+                                docFiles: prev.docFiles.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="Remove file"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <Button type="button" variant="secondary" size="sm" onClick={() => setIsAddAchievementOpen(false)}>
                   Cancel
                 </Button>
@@ -3097,8 +3521,430 @@ export function StaffProfileModal({
         </div>
       )}
 
+      {/* ─── Sub-Modal: View / Edit Achievement Details & Files ─── */}
+      {selectedAchievementTarget && (() => {
+        const ach = selectedAchievementTarget;
+        const statusMeta = getAchievementStatusMeta(ach.status);
+        const editable = canEditAchievement(ach);
+        return (
+          <div
+            className="fixed inset-0 z-60 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3"
+            onClick={() => {
+              setSelectedAchievementTarget(null);
+              setIsEditingAchievement(false);
+            }}
+          >
+            <div
+              className="w-full max-w-2xl max-h-[90vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 bg-slate-50/70 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200/50 truncate">
+                    {isEditingAchievement ? "Edit Achievement" : ach.category}
+                  </span>
+                  <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0", statusMeta.badge)}>
+                    {statusMeta.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {editable && !isEditingAchievement && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => openAchievementModal(ach, true)}
+                      className="gap-1 text-xs"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      <span>Edit</span>
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedAchievementTarget(null);
+                      setIsEditingAchievement(false);
+                    }}
+                    className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label="Close"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+              </div>
+
+              {isEditingAchievement ? (
+                <form onSubmit={handleUpdateAchievement} className="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Achievement Category *</label>
+                      <select
+                        value={editAchievementForm.category}
+                        onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, category: e.target.value }))}
+                        className="w-full p-2 border rounded-lg bg-slate-50 text-slate-800"
+                        required
+                      >
+                        {ACHIEVEMENT_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Achievement Title *</label>
+                      <input
+                        type="text"
+                        value={editAchievementForm.title}
+                        onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, title: e.target.value }))}
+                        placeholder="e.g. Machine Learning Approach to Renewable Power Dispatch"
+                        className="w-full p-2 border rounded-lg text-slate-800"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Publication / Organization</label>
+                      <input
+                        type="text"
+                        value={editAchievementForm.publication_name}
+                        onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, publication_name: e.target.value }))}
+                        placeholder="e.g. IEEE Transactions"
+                        className="w-full p-2 border rounded-lg text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Issuing Organization</label>
+                      <input
+                        type="text"
+                        value={editAchievementForm.issuing_organization}
+                        onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, issuing_organization: e.target.value }))}
+                        placeholder="e.g. NPTEL / AICTE / University"
+                        className="w-full p-2 border rounded-lg text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Date</label>
+                      <input
+                        type="date"
+                        value={editAchievementForm.publication_date}
+                        onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, publication_date: e.target.value }))}
+                        className="w-full p-2 border rounded-lg text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">DOI / Ref No.</label>
+                      <input
+                        type="text"
+                        value={editAchievementForm.certificate_number_or_doi}
+                        onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, certificate_number_or_doi: e.target.value }))}
+                        placeholder="e.g. DOI / Cert ID"
+                        className="w-full p-2 border rounded-lg text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Academic Year</label>
+                      <input
+                        type="text"
+                        value={editAchievementForm.academic_year}
+                        onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, academic_year: e.target.value }))}
+                        className="w-full p-2 border rounded-lg text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="font-semibold text-slate-700 block mb-1">Semester</label>
+                      <input
+                        type="text"
+                        value={editAchievementForm.semester}
+                        onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, semester: e.target.value }))}
+                        className="w-full p-2 border rounded-lg text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Reference / Verification URL</label>
+                    <input
+                      type="url"
+                      value={editAchievementForm.achievement_url}
+                      onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, achievement_url: e.target.value }))}
+                      placeholder="https://..."
+                      className="w-full p-2 border rounded-lg text-slate-800"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="font-semibold text-slate-700 block mb-1">Description</label>
+                    <textarea
+                      rows={2}
+                      value={editAchievementForm.description}
+                      onChange={(e) => setEditAchievementForm((prev) => ({ ...prev, description: e.target.value }))}
+                      placeholder="Enter achievement description or summary..."
+                      className="w-full p-2 border rounded-lg text-slate-800"
+                    />
+                  </div>
+
+                  {/* Supporting Document(s) (View, Remove, Upload New) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700">
+                        Supporting Document (PDF, JPG, PNG) ({editExistingDocs.length + editNewDocs.length})
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-100 cursor-pointer transition">
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Add File(s)</span>
+                        <input
+                          type="file"
+                          multiple
+                          accept=".pdf,image/png,image/jpeg"
+                          onChange={handleEditFilesChange}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    {editExistingDocs.length === 0 && editNewDocs.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">No files attached. Use Add File(s) to upload PDF, JPG, or PNG files.</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {editExistingDocs.map((d) => (
+                          <div
+                            key={`existing-${d.id}`}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <FileText className="h-3.5 w-3.5 text-brand-600 shrink-0" />
+                              <span className="truncate font-medium text-slate-800">{d.fileName}</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setDocumentPreviewTarget({ title: d.fileName, url: d.fileUrl, type: d.fileType })}
+                                className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-50 cursor-pointer"
+                              >
+                                <Eye className="h-3 w-3" />
+                                <span>View</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditExistingDocs((prev) => prev.filter((item) => item.id !== d.id))}
+                                className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                title="Remove file"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Remove</span>
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        {editNewDocs.map((d, idx) => (
+                          <div
+                            key={`new-${idx}-${d.fileName}`}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/40 px-3 py-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <FileText className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                              <span className="truncate font-medium text-slate-800">{d.fileName}</span>
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 shrink-0">New</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setDocumentPreviewTarget({ title: d.fileName, url: d.fileUrl, type: d.fileType })}
+                                className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-50 cursor-pointer"
+                              >
+                                <Eye className="h-3 w-3" />
+                                <span>View</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditNewDocs((prev) => prev.filter((_, i) => i !== idx))}
+                                className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                title="Remove file"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Remove</span>
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => openAchievementModal(ach, false)}
+                      disabled={submitting}
+                    >
+                      Cancel
+                    </Button>
+                    <Button type="submit" variant="primary" size="sm" disabled={submitting}>
+                      {submitting ? "Saving..." : "Save Changes"}
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">{ach.title}</h3>
+                    {(ach.publicationName || ach.issuingOrganization) && (
+                      <p className="text-slate-600 font-medium mt-0.5">
+                        {ach.publicationName}
+                        {ach.publicationName && ach.issuingOrganization ? " • " : ""}
+                        {ach.issuingOrganization}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
+                    <div>
+                      <span className="text-[10px] uppercase font-semibold text-slate-400 block">Academic Year</span>
+                      <span className="font-semibold text-slate-800">{ach.academicYear || "—"} {ach.semester ? `(Sem ${ach.semester})` : ""}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-semibold text-slate-400 block">Publication Date</span>
+                      <span className="font-semibold text-slate-800">{ach.publicationDate || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-semibold text-slate-400 block">DOI / Reference</span>
+                      <span className="font-mono font-semibold text-slate-800 break-all">{ach.certificateNumberOrDoi || "—"}</span>
+                    </div>
+                  </div>
+
+                  {ach.achievementUrl && (
+                    <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <span className="font-semibold text-slate-600 shrink-0">Reference Link:</span>
+                      <a
+                        href={ach.achievementUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="truncate text-brand-700 hover:underline font-medium"
+                      >
+                        {ach.achievementUrl}
+                      </a>
+                    </div>
+                  )}
+
+                  {ach.description && (
+                    <div className="space-y-1">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Description</span>
+                      <p className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-slate-700 whitespace-pre-wrap">
+                        {ach.description}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Attached Files ({ach.documents?.length || 0})
+                    </span>
+                    {!ach.documents || ach.documents.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-slate-400">
+                        No supporting files attached.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {ach.documents.map((d) => (
+                          <div
+                            key={d.id}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <FileText className="h-4 w-4 text-brand-600 shrink-0" />
+                              <div className="min-w-0">
+                                <span className="block truncate font-semibold text-slate-800">{d.fileName}</span>
+                                <span className="text-[10px] text-slate-400 uppercase">{d.fileType || "document"}</span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setDocumentPreviewTarget({ title: d.fileName, url: d.fileUrl, type: d.fileType })}
+                                className="inline-flex items-center gap-1 rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1 text-[11px] font-semibold text-brand-700 hover:bg-brand-100 transition cursor-pointer"
+                              >
+                                <Eye className="h-3 w-3" />
+                                <span>View</span>
+                              </button>
+                              <a
+                                href={d.fileUrl}
+                                download={d.fileName}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 transition"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>Download</span>
+                              </a>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {(ach.hodRemarks || ach.principalRemarks || ach.rejectionRemarks) && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-slate-700 space-y-1">
+                      {ach.hodRemarks && <div><strong>HOD Remarks:</strong> {ach.hodRemarks}</div>}
+                      {ach.principalRemarks && <div><strong>Principal Remarks:</strong> {ach.principalRemarks}</div>}
+                      {ach.rejectionRemarks && <div className="text-rose-700"><strong>Rejection Reason:</strong> {ach.rejectionRemarks}</div>}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                    {canReviewAchievement(ach) && (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedAchievementTarget(null);
+                          setReviewAchievementTarget(ach);
+                        }}
+                      >
+                        Review
+                      </Button>
+                    )}
+                    {editable && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => openAchievementModal(ach, true)}
+                        className="gap-1"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Edit</span>
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setSelectedAchievementTarget(null);
+                        setIsEditingAchievement(false);
+                      }}
+                    >
+                      Close
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ─── Sub-Modal: Review Achievement (HOD / Principal) ─── */}
-      {reviewAchievementTarget && (
+      {reviewAchievementTarget && canReviewAchievement(reviewAchievementTarget) && (
         <div className="fixed inset-0 z-60 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3">
           <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-5 space-y-4">
             <div className="flex items-center justify-between border-b pb-3 border-slate-100">
@@ -3126,40 +3972,48 @@ export function StaffProfileModal({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={submitting}
-                  onClick={() => void handleReviewAchievement("principal_approve")}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                >
-                  ✓ Approve (Principal)
-                </Button>
+              <div className="pt-2 space-y-2">
+                {reviewerRole === "principal" && (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={() => void handleReviewAchievement("principal_approve")}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                  >
+                    ✓ Approve (Principal)
+                  </Button>
+                )}
+
+                {reviewerRole === "hod" && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={() => void handleReviewAchievement("hod_approve")}
+                    className="w-full bg-blue-50 text-blue-800 border-blue-200 cursor-pointer"
+                  >
+                    ✓ Verify (HOD)
+                  </Button>
+                )}
 
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="ghost"
                   size="sm"
                   disabled={submitting}
-                  onClick={() => void handleReviewAchievement("hod_approve")}
-                  className="bg-blue-50 text-blue-800 border-blue-200 cursor-pointer"
+                  onClick={() =>
+                    void handleReviewAchievement(
+                      reviewerRole === "principal" ? "principal_reject" : "hod_reject",
+                    )
+                  }
+                  className="w-full text-rose-600 hover:bg-rose-50 cursor-pointer"
                 >
-                  ✓ Verify (HOD)
+                  ✕ Reject Submission
                 </Button>
               </div>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={submitting}
-                onClick={() => void handleReviewAchievement("hod_reject")}
-                className="w-full text-rose-600 hover:bg-rose-50 cursor-pointer"
-              >
-                ✕ Reject Submission
-              </Button>
             </div>
           </div>
         </div>

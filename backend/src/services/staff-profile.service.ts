@@ -1,5 +1,6 @@
 import type { RowDataPacket, ResultSetHeader } from "mysql2";
 import { getHrmsDb, queryAcademic, executeAcademic, queryStudent } from "../db/pools.js";
+import type { AuthzContext } from "../authz/authorization.service.js";
 import { getStaffMemberDetail } from "./staff.service.js";
 import { getFacultyWorkloadDetail } from "./workload.service.js";
 import { getCurrentAcademicYearLabel } from "./masters.service.js";
@@ -56,6 +57,10 @@ export type StaffAchievementInput = {
     fileSize?: number;
     fileType?: string;
   }>;
+};
+
+export type StaffAchievementUpdateInput = StaffAchievementInput & {
+  keepDocumentIds?: number[];
 };
 
 export type StaffSemesterRoleInput = {
@@ -132,24 +137,9 @@ export async function getStaffDetailedProfile(
       ).catch(() => []),
 
       queryAcademic<(RowDataPacket & Record<string, unknown>)[]>(
-        `SELECT a.*, 
-           CONCAT('[', 
-             COALESCE(
-               GROUP_CONCAT(
-                 JSON_OBJECT(
-                   'id', d.id, 
-                   'fileName', d.file_name, 
-                   'fileUrl', d.file_url, 
-                   'fileSize', d.file_size, 
-                   'fileType', d.file_type
-                 )
-               ), ''
-             ), 
-           ']') AS documents_json
+        `SELECT a.*
          FROM ap_staff_achievements a
-         LEFT JOIN ap_staff_achievement_documents d ON d.achievement_id = a.id
          WHERE a.hrms_employee_id = ? AND a.deleted_at IS NULL
-         GROUP BY a.id
          ORDER BY a.publication_date DESC, a.created_at DESC`,
         [hrmsId],
       ).catch(() => []),
@@ -275,35 +265,8 @@ export async function getStaffDetailedProfile(
         : Promise.resolve([]),
     ]);
 
-  // Parse achievements documents json
-  const achievements = achievementRows.map((row) => {
-    let docs = [];
-    try {
-      docs = typeof row.documents_json === "string" ? JSON.parse(row.documents_json) : [];
-      docs = docs.filter((d: any) => d && d.id);
-    } catch {
-      docs = [];
-    }
-    return {
-      id: Number(row.id),
-      category: String(row.category || "Professional Certifications"),
-      title: String(row.title || ""),
-      description: row.description ? String(row.description) : null,
-      publicationName: row.publication_name ? String(row.publication_name) : null,
-      issuingOrganization: row.issuing_organization ? String(row.issuing_organization) : null,
-      publicationDate: row.publication_date ? String(row.publication_date).split("T")[0] : null,
-      certificateNumberOrDoi: row.certificate_number_or_doi ? String(row.certificate_number_or_doi) : null,
-      academicYear: row.academic_year ? String(row.academic_year) : null,
-      semester: row.semester ? String(row.semester) : null,
-      achievementUrl: row.achievement_url ? String(row.achievement_url) : null,
-      status: String(row.status || "draft"),
-      hodRemarks: row.hod_remarks ? String(row.hod_remarks) : null,
-      principalRemarks: row.principal_remarks ? String(row.principal_remarks) : null,
-      rejectionRemarks: row.rejection_remarks ? String(row.rejection_remarks) : null,
-      createdAt: String(row.created_at || ""),
-      documents: docs,
-    };
-  });
+  // Fetch full documents separately so large DataURLs are never truncated by MySQL GROUP_CONCAT
+  const achievements = await mapAchievementRowsWithDocuments(achievementRows);
 
   // Fetch full approval audit history for all achievements of this staff
   const achievementIds = achievements.map((a) => a.id);
@@ -1133,46 +1096,58 @@ export async function updateStaffPersonalDetails(
   await executeAcademic(sql, [...insertVals, ...vals]);
 }
 
-export async function getStaffAchievements(identifier: string) {
-  let canonicalHrmsId = identifier.trim();
-  const base = await getStaffMemberDetail({ identifier: canonicalHrmsId }).catch(() => null);
-  if (base?.staff?.hrmsEmployeeId) {
-    canonicalHrmsId = base.staff.hrmsEmployeeId;
+type AchievementDocDto = {
+  id: number;
+  fileName: string;
+  fileUrl: string;
+  fileSize: number;
+  fileType: string;
+};
+
+async function mapAchievementRowsWithDocuments(
+  achievementRows: Array<RowDataPacket & Record<string, unknown>>,
+) {
+  const achievementIds = achievementRows
+    .map((r) => Number(r.id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+
+  const docsByAchId = new Map<number, AchievementDocDto[]>();
+  if (achievementIds.length > 0) {
+    const placeholders = achievementIds.map(() => "?").join(",");
+    const docRows = await queryAcademic<
+      (RowDataPacket & {
+        id: number;
+        achievement_id: number;
+        file_name: string | null;
+        file_url: string | null;
+        file_size: number | null;
+        file_type: string | null;
+      })[]
+    >(
+      `SELECT id, achievement_id, file_name, file_url, file_size, file_type
+       FROM ap_staff_achievement_documents
+       WHERE achievement_id IN (${placeholders})
+       ORDER BY id ASC`,
+      achievementIds,
+    ).catch(() => []);
+
+    for (const d of docRows) {
+      const achId = Number(d.achievement_id);
+      if (!docsByAchId.has(achId)) docsByAchId.set(achId, []);
+      docsByAchId.get(achId)!.push({
+        id: Number(d.id),
+        fileName: String(d.file_name || "document"),
+        fileUrl: String(d.file_url || ""),
+        fileSize: Number(d.file_size || 0),
+        fileType: String(d.file_type || "application/pdf"),
+      });
+    }
   }
 
-  const achievementRows = await queryAcademic<(RowDataPacket & Record<string, unknown>)[]>(
-    `SELECT a.*, 
-       CONCAT('[', 
-         COALESCE(
-           GROUP_CONCAT(
-             JSON_OBJECT(
-               'id', d.id, 
-               'fileName', d.file_name, 
-               'fileUrl', d.file_url, 
-               'fileSize', d.file_size, 
-               'fileType', d.file_type
-             )
-           ), ''
-         ), 
-       ']') AS documents_json
-     FROM ap_staff_achievements a
-     LEFT JOIN ap_staff_achievement_documents d ON d.achievement_id = a.id
-     WHERE a.hrms_employee_id = ? AND a.deleted_at IS NULL
-     GROUP BY a.id
-     ORDER BY a.publication_date DESC, a.created_at DESC`,
-    [canonicalHrmsId],
-  ).catch(() => []);
-
-  const achievements = achievementRows.map((row) => {
-    let docs = [];
-    try {
-      docs = typeof row.documents_json === "string" ? JSON.parse(row.documents_json) : [];
-      docs = docs.filter((d: any) => d && d.id);
-    } catch {
-      docs = [];
-    }
+  return achievementRows.map((row) => {
+    const id = Number(row.id);
     return {
-      id: Number(row.id),
+      id,
       category: String(row.category || "Professional Certifications"),
       title: String(row.title || ""),
       description: row.description ? String(row.description) : null,
@@ -1188,9 +1163,27 @@ export async function getStaffAchievements(identifier: string) {
       principalRemarks: row.principal_remarks ? String(row.principal_remarks) : null,
       rejectionRemarks: row.rejection_remarks ? String(row.rejection_remarks) : null,
       createdAt: String(row.created_at || ""),
-      documents: docs,
+      documents: docsByAchId.get(id) ?? [],
     };
   });
+}
+
+export async function getStaffAchievements(identifier: string) {
+  let canonicalHrmsId = identifier.trim();
+  const base = await getStaffMemberDetail({ identifier: canonicalHrmsId }).catch(() => null);
+  if (base?.staff?.hrmsEmployeeId) {
+    canonicalHrmsId = base.staff.hrmsEmployeeId;
+  }
+
+  const achievementRows = await queryAcademic<(RowDataPacket & Record<string, unknown>)[]>(
+    `SELECT a.*
+     FROM ap_staff_achievements a
+     WHERE a.hrms_employee_id = ? AND a.deleted_at IS NULL
+     ORDER BY a.publication_date DESC, a.created_at DESC`,
+    [canonicalHrmsId],
+  ).catch(() => []);
+
+  const achievements = await mapAchievementRowsWithDocuments(achievementRows);
 
   const achievementIds = achievements.map((a) => a.id);
   let approvalHistory: any[] = [];
@@ -1307,13 +1300,350 @@ export async function createStaffAchievement(
   return achievementId;
 }
 
+export async function updateStaffAchievement(
+  achievementId: number,
+  input: StaffAchievementUpdateInput,
+  actorUserId?: number,
+  actorName?: string,
+  callerHrmsEmployeeId?: string | null,
+) {
+  if (!Number.isFinite(achievementId) || achievementId <= 0) {
+    throw Object.assign(new Error("Invalid achievement ID"), { status: 400 });
+  }
+  if (!input.title || !String(input.title).trim()) {
+    throw Object.assign(new Error("Achievement title is required"), { status: 400 });
+  }
+
+  const rows = await queryAcademic<
+    (RowDataPacket & { id: number; hrms_employee_id: string | null; status: string | null })[]
+  >(
+    `SELECT id, hrms_employee_id, status
+     FROM ap_staff_achievements
+     WHERE id = ? AND deleted_at IS NULL
+     LIMIT 1`,
+    [achievementId],
+  );
+  const existing = rows[0];
+  if (!existing) {
+    throw Object.assign(new Error("Achievement record not found"), { status: 404 });
+  }
+
+  let callerHrmsId = callerHrmsEmployeeId?.trim() || null;
+  if (!callerHrmsId && actorUserId) {
+    const userRows = await queryAcademic<(RowDataPacket & { hrms_employee_id: string | null })[]>(
+      `SELECT hrms_employee_id FROM ap_users WHERE id = ? LIMIT 1`,
+      [actorUserId],
+    ).catch(() => []);
+    callerHrmsId = userRows[0]?.hrms_employee_id?.trim() || null;
+  }
+  if (
+    callerHrmsId &&
+    existing.hrms_employee_id &&
+    callerHrmsId.toLowerCase() !== String(existing.hrms_employee_id).trim().toLowerCase()
+  ) {
+    throw Object.assign(new Error("You can only edit your own achievement submissions"), {
+      status: 403,
+    });
+  }
+
+  const currentStatus = String(existing.status || "").trim().toLowerCase();
+  if (currentStatus === "approved") {
+    throw Object.assign(new Error("Confirmed achievements cannot be edited"), { status: 400 });
+  }
+
+  const nextStatus =
+    input.status === "draft" && currentStatus === "draft"
+      ? "draft"
+      : "pending_hod_approval";
+
+  await executeAcademic(
+    `UPDATE ap_staff_achievements
+     SET category = ?,
+         title = ?,
+         description = ?,
+         publication_name = ?,
+         issuing_organization = ?,
+         publication_date = ?,
+         certificate_number_or_doi = ?,
+         academic_year = ?,
+         semester = ?,
+         achievement_url = ?,
+         status = ?,
+         hod_reviewed_by = NULL,
+         hod_reviewed_at = NULL,
+         hod_remarks = NULL,
+         principal_approved_by = NULL,
+         principal_approved_at = NULL,
+         principal_remarks = NULL,
+         rejection_remarks = NULL,
+         updated_by = ?
+     WHERE id = ?`,
+    [
+      input.category,
+      String(input.title).trim(),
+      input.description || null,
+      input.publication_name || null,
+      input.issuing_organization || null,
+      input.publication_date || null,
+      input.certificate_number_or_doi || null,
+      input.academic_year || null,
+      input.semester || null,
+      input.achievement_url || null,
+      nextStatus,
+      actorUserId || null,
+      achievementId,
+    ],
+  );
+
+  // Sync existing files: keep only requested IDs when provided
+  if (Array.isArray(input.keepDocumentIds)) {
+    const validKeepIds = input.keepDocumentIds
+      .map((id) => Number(id))
+      .filter((id) => Number.isFinite(id) && id > 0);
+    if (validKeepIds.length > 0) {
+      await executeAcademic(
+        `DELETE FROM ap_staff_achievement_documents
+         WHERE achievement_id = ? AND id NOT IN (${validKeepIds.map(() => "?").join(",")})`,
+        [achievementId, ...validKeepIds],
+      );
+    } else {
+      await executeAcademic(
+        `DELETE FROM ap_staff_achievement_documents WHERE achievement_id = ?`,
+        [achievementId],
+      );
+    }
+  }
+
+  // Insert newly uploaded files
+  if (Array.isArray(input.documents) && input.documents.length > 0) {
+    for (const doc of input.documents) {
+      if (!doc?.fileUrl || !doc?.fileName) continue;
+      await executeAcademic(
+        `INSERT INTO ap_staff_achievement_documents
+         (achievement_id, file_name, file_url, file_size, file_type, uploaded_by)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          achievementId,
+          doc.fileName,
+          doc.fileUrl,
+          doc.fileSize || 0,
+          doc.fileType || "application/pdf",
+          actorUserId || null,
+        ],
+      );
+    }
+  }
+
+  await executeAcademic(
+    `INSERT INTO ap_staff_achievement_approvals
+     (achievement_id, actor_user_id, actor_name, actor_role, action, remarks)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [
+      achievementId,
+      actorUserId || null,
+      actorName || "Staff Member",
+      "staff",
+      nextStatus === "draft" ? "draft_saved" : "updated",
+      "Achievement updated before confirmation",
+    ],
+  );
+
+  return { achievementId, status: nextStatus };
+}
+
+function normalizeDeptToken(value: string | null | undefined): string {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function deptInitials(normalized: string): string {
+  const stopWords = new Set(["and", "of", "the", "in", "for", "department", "dept"]);
+  return normalized
+    .split(" ")
+    .filter((w) => w && !stopWords.has(w))
+    .map((w) => w[0])
+    .join("");
+}
+
+function departmentMatchesAllowed(
+  staffDepartment: string,
+  allowedBranches: Array<{ name: string; code: string | null }>,
+  hodOwnDepartment?: string | null,
+): boolean {
+  const staffNorm = normalizeDeptToken(staffDepartment);
+  if (!staffNorm) return false;
+
+  if (hodOwnDepartment && hodOwnDepartment.trim() !== "—") {
+    const hodNorm = normalizeDeptToken(hodOwnDepartment);
+    if (hodNorm && hodNorm === staffNorm) return true;
+  }
+
+  const staffInitials = deptInitials(staffNorm);
+  for (const branch of allowedBranches) {
+    const candidates = [branch.name, branch.code]
+      .map((v) => normalizeDeptToken(v))
+      .filter(Boolean);
+    for (const cand of candidates) {
+      if (cand === staffNorm) return true;
+      if (cand.length >= 2 && (staffNorm === cand || staffNorm.split(" ").includes(cand))) {
+        return true;
+      }
+      if (staffNorm.length >= 2 && (cand === staffNorm || cand.split(" ").includes(staffNorm))) {
+        return true;
+      }
+      if (staffInitials && staffInitials === cand.replace(/\s+/g, "")) return true;
+      const candInitials = deptInitials(cand);
+      if (candInitials && candInitials === staffNorm.replace(/\s+/g, "")) return true;
+      if (cand.length >= 4 && staffNorm.startsWith(cand)) return true;
+      if (staffNorm.length >= 4 && cand.startsWith(staffNorm)) return true;
+    }
+  }
+  return false;
+}
+
 export async function reviewStaffAchievement(
   achievementId: number,
   input: { action: "hod_approve" | "hod_reject" | "principal_approve" | "principal_reject"; remarks?: string },
   actorUserId: number,
   actorName: string,
   actorRole: "hod" | "principal",
+  options?: {
+    authz?: AuthzContext;
+    callerHrmsEmployeeId?: string | null;
+    collegeNames?: string[];
+  },
 ) {
+  if (!Number.isFinite(achievementId) || achievementId <= 0) {
+    throw Object.assign(new Error("Invalid achievement ID"), { status: 400 });
+  }
+
+  const rows = await queryAcademic<
+    (RowDataPacket & { id: number; hrms_employee_id: string | null; status: string | null })[]
+  >(
+    `SELECT id, hrms_employee_id, status
+     FROM ap_staff_achievements
+     WHERE id = ? AND deleted_at IS NULL
+     LIMIT 1`,
+    [achievementId],
+  );
+  const achievement = rows[0];
+  if (!achievement) {
+    throw Object.assign(new Error("Achievement record not found"), { status: 404 });
+  }
+
+  // Prevent self-review
+  let callerHrmsId = options?.callerHrmsEmployeeId?.trim() || null;
+  if (!callerHrmsId && actorUserId) {
+    const userRows = await queryAcademic<(RowDataPacket & { hrms_employee_id: string | null })[]>(
+      `SELECT hrms_employee_id FROM ap_users WHERE id = ? LIMIT 1`,
+      [actorUserId],
+    ).catch(() => []);
+    callerHrmsId = userRows[0]?.hrms_employee_id?.trim() || null;
+  }
+  if (
+    callerHrmsId &&
+    achievement.hrms_employee_id &&
+    callerHrmsId.toLowerCase() === String(achievement.hrms_employee_id).trim().toLowerCase()
+  ) {
+    throw Object.assign(new Error("You cannot review your own achievement submission"), {
+      status: 403,
+    });
+  }
+
+  // Enforce role-specific action
+  if (actorRole === "hod" && input.action !== "hod_approve" && input.action !== "hod_reject") {
+    throw Object.assign(new Error("Only Principal can perform Principal approval actions"), {
+      status: 403,
+    });
+  }
+  if (
+    actorRole === "principal" &&
+    input.action !== "principal_approve" &&
+    input.action !== "principal_reject"
+  ) {
+    throw Object.assign(new Error("Only HOD can perform HOD verification actions"), {
+      status: 403,
+    });
+  }
+
+  // Enforce sequential review stage
+  const currentStatus = String(achievement.status || "").trim().toLowerCase();
+  if (
+    actorRole === "hod" &&
+    !["pending_hod_approval", "pending_hod", "submitted"].includes(currentStatus)
+  ) {
+    throw Object.assign(new Error("This achievement is not awaiting HOD review"), { status: 400 });
+  }
+  if (
+    actorRole === "principal" &&
+    !["pending_principal_approval", "pending_principal"].includes(currentStatus)
+  ) {
+    throw Object.assign(
+      new Error("This achievement must be verified by HOD before Principal approval"),
+      { status: 400 },
+    );
+  }
+
+  // Enforce college & department scope for the particular HOD or Principal
+  const authz = options?.authz;
+  if (authz && !authz.scope.isGlobal && achievement.hrms_employee_id) {
+    const targetDetail = await getStaffMemberDetail({
+      identifier: String(achievement.hrms_employee_id),
+    }).catch(() => null);
+    const targetStaff = targetDetail?.staff;
+
+    const allowedColleges = options?.collegeNames ?? [];
+    if (authz.scope.collegeIds && authz.scope.collegeIds.length > 0) {
+      if (allowedColleges.length === 0) {
+        throw Object.assign(new Error("No college scope assigned for review"), { status: 403 });
+      }
+      if (targetStaff?.college && targetStaff.college !== "—") {
+        const targetCollegeLower = targetStaff.college.trim().toLowerCase();
+        const collegeAllowed = allowedColleges.some(
+          (c) => c.trim().toLowerCase() === targetCollegeLower,
+        );
+        if (!collegeAllowed) {
+          throw Object.assign(
+            new Error("You are not authorized to review achievements outside your college"),
+            { status: 403 },
+          );
+        }
+      }
+    }
+
+    if (actorRole === "hod" && authz.scope.branchIds && authz.scope.branchIds.length > 0) {
+      const placeholders = authz.scope.branchIds.map(() => "?").join(",");
+      const [branchRows, hodDetail] = await Promise.all([
+        queryStudent<(RowDataPacket & { id: number; name: string; code: string | null })[]>(
+          `SELECT id, name, code FROM course_branches WHERE id IN (${placeholders})`,
+          authz.scope.branchIds,
+        ).catch(() => []),
+        callerHrmsId
+          ? getStaffMemberDetail({ identifier: callerHrmsId }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      if (
+        branchRows.length > 0 &&
+        targetStaff?.department &&
+        targetStaff.department !== "—" &&
+        !departmentMatchesAllowed(
+          targetStaff.department,
+          branchRows.map((b) => ({ name: String(b.name || ""), code: b.code ? String(b.code) : null })),
+          hodDetail?.staff?.department,
+        )
+      ) {
+        throw Object.assign(
+          new Error("Only the department HOD can review this staff member's achievement"),
+          { status: 403 },
+        );
+      }
+    }
+  }
+
   let newStatus = "pending_hod_approval";
   let actionLog = "hod_approved";
 

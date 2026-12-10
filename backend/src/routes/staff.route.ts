@@ -13,6 +13,7 @@ import {
   updateStaffPersonalDetails,
   getStaffAchievements,
   createStaffAchievement,
+  updateStaffAchievement,
   reviewStaffAchievement,
   deleteStaffAchievement,
   createStaffSemesterRole,
@@ -194,15 +195,50 @@ staffRouter.post(
   },
 );
 
+// PUT /api/staff/:id/achievements/:achievementId - Update achievement before confirmation
+staffRouter.put(
+  "/:id/achievements/:achievementId",
+  requirePermission("faculty.view", "students.view", "workload.view", "dashboard.view", "my_timetable.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const achId = Number(req.params.achievementId);
+      const result = await updateStaffAchievement(
+        achId,
+        req.body,
+        req.authUser?.id,
+        req.authUser?.name || "Staff Member",
+        req.authUser?.hrmsEmployeeId ?? null,
+      );
+      res.json({ success: true, ...result, message: "Achievement updated successfully" });
+    } catch (error) {
+      const status = statusFromAuthzError(error);
+      if (status !== 500) {
+        res.status(status).json({ message: (error as Error).message || "Failed to update achievement" });
+        return;
+      }
+      next(error);
+    }
+  },
+);
+
 // POST /api/staff/:id/achievements/:achievementId/review - HOD / Principal review
 staffRouter.post(
   "/:id/achievements/:achievementId/review",
   requirePermission("faculty.view", "students.view", "workload.view", "dashboard.view"),
   async (req: AuthedRequest, res, next) => {
     try {
+      const authz = getAuthz(req);
+      const isPrincipal = authz.roleKeys.includes("principal");
+      const isHod = authz.roleKeys.includes("hod");
+
+      if (!isPrincipal && !isHod) {
+        res.status(403).json({ message: "Only HOD or Principal can review staff achievements" });
+        return;
+      }
+
       const achId = Number(req.params.achievementId);
-      const isPrincipal = req.authz?.roleKeys?.includes("principal") || req.authz?.roleKeys?.includes("superadmin");
       const actorRole = isPrincipal ? "principal" : "hod";
+      const collegeNames = await scopedCollegeNames(req);
 
       await reviewStaffAchievement(
         achId,
@@ -210,9 +246,19 @@ staffRouter.post(
         req.authUser?.id || 1,
         req.authUser?.name || (isPrincipal ? "Principal" : "HOD"),
         actorRole,
+        {
+          authz,
+          callerHrmsEmployeeId: req.authUser?.hrmsEmployeeId ?? null,
+          collegeNames,
+        },
       );
       res.json({ success: true, message: "Achievement review updated successfully" });
     } catch (error) {
+      const status = statusFromAuthzError(error);
+      if (status !== 500) {
+        res.status(status).json({ message: (error as Error).message || "Forbidden" });
+        return;
+      }
       next(error);
     }
   },
