@@ -1435,6 +1435,8 @@ type FacultyClashItem = {
   currentSubject?: string | null;
   currentSubjectCode?: string | null;
   currentCustomLabel?: string | null;
+  currentSemStartDate?: string | null;
+  currentSemEndDate?: string | null;
   conflictingPlanId?: number | null;
   conflictingPlanLabel?: string | null;
   conflictingYear?: number | null;
@@ -1443,6 +1445,8 @@ type FacultyClashItem = {
   conflictingCourse?: string | null;
   conflictingSection?: string | null;
   conflictingSemester?: number | null;
+  conflictingSemStartDate?: string | null;
+  conflictingSemEndDate?: string | null;
   conflictingSubject?: string | null;
   conflictingSubjectCode?: string | null;
   conflictingTimeSlot?: string | null;
@@ -1452,6 +1456,137 @@ type FacultyClashItem = {
   isPendingDraftSwap?: boolean;
   message: string;
 };
+
+type PlanDateScope = {
+  id: number;
+  college_id: number;
+  course_id: number;
+  academic_year_label: string;
+  batch: string | null;
+  year_of_study: number | null;
+  semester_number: number | null;
+};
+
+type SemesterDateRange = {
+  startDate: string | null;
+  endDate: string | null;
+};
+
+function getTodayIsoInIst(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+/**
+ * Resolves semester start/end dates from student_database.semesters for a set of timetable plans.
+ * Prefers college-scoped rows over program-wide (college_id IS NULL) rows.
+ */
+async function loadSemesterDateRangesForPlans(
+  plans: PlanDateScope[],
+): Promise<Map<number, SemesterDateRange>> {
+  const result = new Map<number, SemesterDateRange>();
+  if (plans.length === 0) return result;
+
+  const courseIds = [...new Set(plans.map((p) => Number(p.course_id)).filter((id) => id > 0))];
+  const collegeIds = [...new Set(plans.map((p) => Number(p.college_id)).filter((id) => id > 0))];
+  if (courseIds.length === 0) return result;
+
+  type SemDateRow = RowDataPacket & {
+    college_id: number | null;
+    course_id: number;
+    year_of_study: number | null;
+    batch: string;
+    semester_number: number;
+    year_label: string | null;
+    start_date: string | null;
+    end_date: string | null;
+  };
+
+  const rows = await queryStudent<SemDateRow[]>(
+    `
+    SELECT
+      sem.college_id,
+      sem.course_id,
+      sem.year_of_study,
+      TRIM(COALESCE(sem.batch, '')) AS batch,
+      sem.semester_number,
+      ay.year_label,
+      DATE_FORMAT(sem.start_date, '%Y-%m-%d') AS start_date,
+      DATE_FORMAT(sem.end_date, '%Y-%m-%d') AS end_date
+    FROM semesters sem
+    LEFT JOIN academic_years ay ON ay.id = sem.academic_year_id
+    WHERE sem.course_id IN (${courseIds.map(() => "?").join(",")})
+      AND (sem.college_id IS NULL${collegeIds.length > 0 ? ` OR sem.college_id IN (${collegeIds.map(() => "?").join(",")})` : ""})
+      AND (sem.start_date IS NOT NULL OR sem.end_date IS NOT NULL)
+    `,
+    [...courseIds, ...collegeIds],
+  ).catch(() => []);
+
+  for (const p of plans) {
+    const planBatch = (p.batch ?? "").trim();
+    const candidates = rows.filter((r) => {
+      if (Number(r.course_id) !== Number(p.course_id)) return false;
+      if (p.semester_number != null && Number(r.semester_number) !== Number(p.semester_number)) return false;
+      if (p.year_of_study != null && r.year_of_study != null && Number(r.year_of_study) !== Number(p.year_of_study)) {
+        return false;
+      }
+      if (planBatch) {
+        if (r.batch && r.batch !== planBatch) return false;
+        if (!r.batch && r.year_label && r.year_label !== p.academic_year_label) return false;
+      } else if (r.year_label && r.year_label !== p.academic_year_label) {
+        return false;
+      }
+      return true;
+    });
+
+    if (candidates.length === 0) continue;
+
+    // Prefer exact college_id + exact batch match, then college_id match, then program-level (null)
+    candidates.sort((a, b) => {
+      const aCollege = Number(a.college_id) === Number(p.college_id) ? 2 : a.college_id == null ? 1 : 0;
+      const bCollege = Number(b.college_id) === Number(p.college_id) ? 2 : b.college_id == null ? 1 : 0;
+      if (aCollege !== bCollege) return bCollege - aCollege;
+      const aBatch = planBatch && a.batch === planBatch ? 1 : 0;
+      const bBatch = planBatch && b.batch === planBatch ? 1 : 0;
+      return bBatch - aBatch;
+    });
+
+    const best = candidates[0];
+    if (best) {
+      result.set(Number(p.id), {
+        startDate: best.start_date ?? null,
+        endDate: best.end_date ?? null,
+      });
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Returns true when another published plan's semester is still open (not ended before today)
+ * AND its semester dates overlap with the current plan's semester dates (when dates exist).
+ */
+function isPublishedPlanActiveAndOverlapping(
+  currentRange: SemesterDateRange | undefined,
+  otherRange: SemesterDateRange | undefined,
+  todayIso: string,
+): boolean {
+  if (otherRange?.endDate && otherRange.endDate < todayIso) {
+    return false;
+  }
+  if (currentRange?.startDate && otherRange?.endDate && otherRange.endDate < currentRange.startDate) {
+    return false;
+  }
+  if (currentRange?.endDate && otherRange?.startDate && currentRange.endDate < otherRange.startDate) {
+    return false;
+  }
+  return true;
+}
 
 export async function validatePlanAssignments(
   plan: PlanRow,
@@ -1652,6 +1787,10 @@ export async function validatePlanAssignments(
     ...new Set(localFacultyAssignments.map((a) => a.facultyLinkId)),
   ];
 
+  const todayIso = getTodayIsoInIst();
+  let currentPlanSemRange: SemesterDateRange | undefined;
+  const otherPlanSemRanges = new Map<number, SemesterDateRange>();
+
   if (facultyIds.length > 0) {
     const [companionDraftPlans, companionDraftEntries] = await Promise.all([
       queryAcademic<
@@ -1761,7 +1900,42 @@ export async function validatePlanAssignments(
       ],
     );
 
+    const uniqueOtherPlanScopes = new Map<number, PlanDateScope>();
+    uniqueOtherPlanScopes.set(Number(plan.id), {
+      id: Number(plan.id),
+      college_id: Number(plan.college_id),
+      course_id: Number(plan.course_id),
+      academic_year_label: plan.academic_year_label,
+      batch: plan.batch,
+      year_of_study: plan.year_of_study,
+      semester_number: plan.semester_number,
+    });
     for (const other of otherEntries) {
+      if (!uniqueOtherPlanScopes.has(Number(other.other_plan_id))) {
+        uniqueOtherPlanScopes.set(Number(other.other_plan_id), {
+          id: Number(other.other_plan_id),
+          college_id: Number(other.other_college_id),
+          course_id: Number(other.other_course_id),
+          academic_year_label: other.other_academic_year,
+          batch: other.other_batch,
+          year_of_study: other.other_year,
+          semester_number: other.other_semester,
+        });
+      }
+    }
+
+    const semRangeMap = await loadSemesterDateRangesForPlans([...uniqueOtherPlanScopes.values()]);
+    currentPlanSemRange = semRangeMap.get(Number(plan.id));
+    for (const [pid, range] of semRangeMap.entries()) {
+      otherPlanSemRanges.set(pid, range);
+    }
+
+    for (const other of otherEntries) {
+      const otherRange = otherPlanSemRanges.get(Number(other.other_plan_id));
+      if (!isPublishedPlanActiveAndOverlapping(currentPlanSemRange, otherRange, todayIso)) {
+        continue;
+      }
+
       const otherStartMin = parseTimeToMinutes(other.slot_start);
       const otherEndMin = parseTimeToMinutes(other.slot_end);
       for (const local of localFacultyAssignments) {
@@ -1866,9 +2040,18 @@ export async function validatePlanAssignments(
           faculty_staff_link_id: number;
           start_time: string;
           end_time: string;
+          plan_id: number;
+          college_id: number;
+          course_id: number;
+          academic_year_label: string;
+          batch: string | null;
+          year_of_study: number | null;
+          semester_number: number | null;
         })[]
       >(
-        `SELECT e.faculty_staff_link_id, s.start_time, s.end_time
+        `SELECT e.faculty_staff_link_id, s.start_time, s.end_time,
+                p.id AS plan_id, p.college_id, p.course_id, p.academic_year_label,
+                p.batch, p.year_of_study, p.semester_number
          FROM ap_timetable_entries e
          INNER JOIN ap_timetable_plans p ON p.id = e.plan_id
          INNER JOIN ap_timing_template_slots s ON s.id = COALESCE(e.timing_slot_id, e.period_slot_id)
@@ -1888,8 +2071,34 @@ export async function validatePlanAssignments(
     const courseNameMap = new Map<number, string>();
     for (const c of courseRows) courseNameMap.set(Number(c.id), c.name);
 
+    const workloadPlanScopes = new Map<number, PlanDateScope>();
+    for (const row of workloadRows) {
+      const pid = Number(row.plan_id);
+      if (pid > 0 && !otherPlanSemRanges.has(pid) && !workloadPlanScopes.has(pid)) {
+        workloadPlanScopes.set(pid, {
+          id: pid,
+          college_id: Number(row.college_id),
+          course_id: Number(row.course_id),
+          academic_year_label: row.academic_year_label,
+          batch: row.batch,
+          year_of_study: row.year_of_study,
+          semester_number: row.semester_number,
+        });
+      }
+    }
+    if (workloadPlanScopes.size > 0) {
+      const extraRanges = await loadSemesterDateRangesForPlans([...workloadPlanScopes.values()]);
+      for (const [pid, range] of extraRanges.entries()) {
+        otherPlanSemRanges.set(pid, range);
+      }
+    }
+
     const workloadMap = new Map<number, { publishedSlots: number; publishedHours: number }>();
     for (const row of workloadRows) {
+      const wlRange = otherPlanSemRanges.get(Number(row.plan_id));
+      if (!isPublishedPlanActiveAndOverlapping(currentPlanSemRange, wlRange, todayIso)) {
+        continue;
+      }
       const fid = Number(row.faculty_staff_link_id);
       const cur = workloadMap.get(fid) ?? { publishedSlots: 0, publishedHours: 0 };
       const durMin = Math.max(0, parseTimeToMinutes(row.end_time) - parseTimeToMinutes(row.start_time));
@@ -1978,6 +2187,14 @@ export async function validatePlanAssignments(
           ? ` · Existing Load: ${wl.publishedHours} hrs/wk (${wl.publishedSlots} classes)`
           : "";
 
+      const otherRange = otherPlanSemRanges.get(Number(other.other_plan_id));
+      const semDatesDesc =
+        otherRange?.startDate && otherRange?.endDate
+          ? ` (Active Sem: ${otherRange.startDate} to ${otherRange.endDate})`
+          : otherRange?.endDate
+            ? ` (Sem ends: ${otherRange.endDate})`
+            : "";
+
       const detailItem: FacultyClashItem = {
         facultyLinkId: other.faculty_staff_link_id,
         facultyName: facName,
@@ -1991,6 +2208,8 @@ export async function validatePlanAssignments(
         currentSubject: local.subjectName || local.customLabel || null,
         currentSubjectCode: local.subjectCode || null,
         currentCustomLabel: local.customLabel || null,
+        currentSemStartDate: currentPlanSemRange?.startDate ?? null,
+        currentSemEndDate: currentPlanSemRange?.endDate ?? null,
         conflictingPlanId: other.other_plan_id,
         conflictingPlanLabel: otherPlanDesc,
         conflictingYear: other.other_year,
@@ -1999,6 +2218,8 @@ export async function validatePlanAssignments(
         conflictingCourse: courseName || null,
         conflictingSection: other.other_section || null,
         conflictingSemester: other.other_semester || null,
+        conflictingSemStartDate: otherRange?.startDate ?? null,
+        conflictingSemEndDate: otherRange?.endDate ?? null,
         conflictingSubject: other.subject_name || other.custom_label || null,
         conflictingSubjectCode: other.subject_code || null,
         conflictingTimeSlot: otherTime,
@@ -2015,12 +2236,12 @@ export async function validatePlanAssignments(
         warnings.push(swapMsg);
         facultyClashDetails.push(detailItem);
       } else if (isParallel) {
-        const warnMsg = `Combined/Parallel class: ${facLabel} on ${dayLabel} ${otherTime} (parallel in ${otherPlanDesc}${otherSub})${wlDesc}`;
+        const warnMsg = `Combined/Parallel class: ${facLabel} on ${dayLabel} ${otherTime} (parallel in ${otherPlanDesc}${otherSub})${semDatesDesc}${wlDesc}`;
         detailItem.message = warnMsg;
         warnings.push(warnMsg);
         facultyClashDetails.push(detailItem);
       } else {
-        const clashMsg = `Faculty clash: ${facLabel} is already assigned on ${dayLabel} ${otherTime} in ${otherPlanDesc}${otherSub}${localSub}${wlDesc}`;
+        const clashMsg = `Faculty clash: ${facLabel} is already assigned on ${dayLabel} ${otherTime} in ${otherPlanDesc}${otherSub}${semDatesDesc}${localSub}${wlDesc}`;
         detailItem.message = clashMsg;
         if (!clashMessages.has(clashMsg)) {
           clashMessages.add(clashMsg);

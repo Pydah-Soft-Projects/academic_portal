@@ -34,6 +34,8 @@ export type FacultyClashDetail = {
   currentSubject?: string | null;
   currentSubjectCode?: string | null;
   currentCustomLabel?: string | null;
+  currentSemStartDate?: string | null;
+  currentSemEndDate?: string | null;
   conflictingPlanId?: number | null;
   conflictingPlanLabel?: string | null;
   conflictingYear?: number | null;
@@ -42,6 +44,8 @@ export type FacultyClashDetail = {
   conflictingCourse?: string | null;
   conflictingSection?: string | null;
   conflictingSemester?: number | null;
+  conflictingSemStartDate?: string | null;
+  conflictingSemEndDate?: string | null;
   conflictingSubject?: string | null;
   conflictingSubjectCode?: string | null;
   conflictingTimeSlot?: string | null;
@@ -89,6 +93,22 @@ export type TimetableValidationModalProps = {
 };
 
 type TabKey = "all" | "faculty" | "unassigned" | "sections" | "warnings";
+
+function formatShortSemDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(iso);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthIdx = Number(m[2]) - 1;
+  return `${m[3]} ${months[monthIdx] ?? m[2]} ${m[1]}`;
+}
+
+function formatSemDateRange(start?: string | null, end?: string | null): string | null {
+  if (start && end) return `${formatShortSemDate(start)} – ${formatShortSemDate(end)}`;
+  if (end) return `Ends ${formatShortSemDate(end)}`;
+  if (start) return `Starts ${formatShortSemDate(start)}`;
+  return null;
+}
 
 export function TimetableValidationModal({
   isOpen,
@@ -449,6 +469,12 @@ export function TimetableValidationModal({
                                 <Calendar className="h-3.5 w-3.5 text-slate-400" />
                                 <span>{item.dayLabel} at {item.startTime} – {item.endTime}</span>
                               </div>
+                              {formatSemDateRange(item.currentSemStartDate, item.currentSemEndDate) ? (
+                                <div className="text-[11px] text-indigo-700 bg-indigo-50/80 border border-indigo-200/70 rounded-md px-2 py-1 flex items-center gap-1.5 font-medium">
+                                  <Calendar className="h-3 w-3 text-indigo-600 shrink-0" />
+                                  <span>Sem Dates: {formatSemDateRange(item.currentSemStartDate, item.currentSemEndDate)}</span>
+                                </div>
+                              ) : null}
                             </div>
 
                             {/* Conflicting Published Timetable */}
@@ -481,16 +507,30 @@ export function TimetableValidationModal({
                                 <Clock className="h-3.5 w-3.5 text-slate-400" />
                                 <span>Occupied: {item.conflictingTimeSlot || `${item.startTime} – ${item.endTime}`}</span>
                               </div>
+                              {formatSemDateRange(item.conflictingSemStartDate, item.conflictingSemEndDate) ? (
+                                <div className="text-[11px] text-rose-800 bg-rose-100/80 border border-rose-200 rounded-md px-2 py-1 flex items-center gap-1.5 font-semibold">
+                                  <Calendar className="h-3 w-3 text-rose-600 shrink-0" />
+                                  <span>Active Sem Dates: {formatSemDateRange(item.conflictingSemStartDate, item.conflictingSemEndDate)}</span>
+                                </div>
+                              ) : null}
                             </div>
                           </div>
 
                           {/* Quick actionable guidance */}
                           <div className={cn(
-                            "flex items-center justify-between rounded-lg px-3 py-2 text-[11px] border",
+                            "flex flex-col gap-1 rounded-lg px-3 py-2 text-[11px] border",
                             item.isPendingDraftSwap
                               ? "bg-amber-50/70 border-amber-200 text-amber-900"
                               : "bg-slate-50 border-slate-200/60 text-slate-600"
                           )}>
+                            {!item.isPendingDraftSwap && formatSemDateRange(item.conflictingSemStartDate, item.conflictingSemEndDate) ? (
+                              <span className="flex items-center gap-1.5 font-semibold text-rose-700">
+                                <AlertTriangle className="h-3.5 w-3.5 text-rose-600 shrink-0" />
+                                <span>
+                                  Why blocked: This subject has active semester dates ({formatSemDateRange(item.conflictingSemStartDate, item.conflictingSemEndDate)}) that overlap with this timetable, so this faculty cannot be assigned to both at the same time.
+                                </span>
+                              </span>
+                            ) : null}
                             <span className="flex items-center gap-1 font-medium">
                               <Info className={cn("h-3.5 w-3.5 shrink-0", item.isPendingDraftSwap ? "text-amber-600" : "text-indigo-500")} />
                               {item.isPendingDraftSwap ? (
