@@ -169,14 +169,14 @@ function buildWorkloadTimetableFromWeekly(
     sortedSlotDefs.length > 0
       ? sortedSlotDefs
       : [
-          { label: "P1", startTime: "09:15", endTime: "10:05", order: 1 },
-          { label: "P2", startTime: "10:05", endTime: "10:55", order: 2 },
-          { label: "P3", startTime: "11:05", endTime: "11:55", order: 3 },
-          { label: "P4", startTime: "11:55", endTime: "12:45", order: 4 },
-          { label: "P5", startTime: "13:45", endTime: "14:35", order: 5 },
-          { label: "P6", startTime: "14:35", endTime: "15:25", order: 6 },
-          { label: "P7", startTime: "15:25", endTime: "16:15", order: 7 },
-        ];
+        { label: "P1", startTime: "09:15", endTime: "10:05", order: 1 },
+        { label: "P2", startTime: "10:05", endTime: "10:55", order: 2 },
+        { label: "P3", startTime: "11:05", endTime: "11:55", order: 3 },
+        { label: "P4", startTime: "11:55", endTime: "12:45", order: 4 },
+        { label: "P5", startTime: "13:45", endTime: "14:35", order: 5 },
+        { label: "P6", startTime: "14:35", endTime: "15:25", order: 6 },
+        { label: "P7", startTime: "15:25", endTime: "16:15", order: 7 },
+      ];
 
   const headerSlots = finalSlotDefs.map((def, idx) => ({
     id: idx + 1,
@@ -813,14 +813,16 @@ export function StaffProfileModal({
             {/* ─── Executive Faculty Dossier Header Banner ─── */}
             <div
               className={cn(
-                "shrink-0 bg-white/95 bg-cover bg-right-top p-4 sm:p-5 transition-all relative overflow-hidden",
+                "shrink-0 bg-white bg-cover bg-right p-4 sm:p-5 transition-all relative overflow-hidden",
+                "shrink-0 bg-white bg-cover bg-right-bottom bg-no-repeat p-4 sm:p-5 transition-all relative overflow-hidden",
                 inline
                   ? "rounded-2xl border border-slate-200/90 shadow-md shadow-slate-900/5"
                   : "border-b border-slate-200/80",
               )}
               style={{ backgroundImage: "url('/illustrations/my-profile-bg.jpg')" }}
             >
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white/95 via-white/70 to-transparent" />
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-[62%] bg-gradient-to-r from-white via-white/75 to-transparent" />
+              <div className="pointer-events-none absolute inset-y-0 left-0 w-[48%] bg-gradient-to-r from-white via-white/60 to-transparent" />
               <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                 {/* Left: Avatar & Identity Details */}
                 <div className="flex items-start sm:items-center gap-4 min-w-0">
@@ -1018,89 +1020,89 @@ export function StaffProfileModal({
                 !inline && "px-4 sm:px-5 py-3 bg-white border-b border-slate-200/80",
               )}
             >
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("timetable")}
-                  className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-sky-200/90 shadow-md shadow-sky-900/5 hover:border-sky-400 hover:shadow-lg transition text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="p-2.5 rounded-xl bg-sky-50 text-sky-600 shadow-2xs border border-sky-200/80 shrink-0">
-                      <Clock className="h-4 w-4" />
+              <button
+                type="button"
+                onClick={() => setActiveTab("timetable")}
+                className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-sky-50 to-blue-100/75 border border-sky-200/90 ring-1 ring-white/80 shadow-sm hover:border-sky-300 hover:shadow-md transition text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-sky-100/90 text-sky-600 border border-sky-200/70 shrink-0">
+                    <Clock className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 leading-tight">
+                      {workloadSummary.totalWeeklyPeriods} Periods
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-900 leading-tight">
-                        {workloadSummary.totalWeeklyPeriods} Periods
-                      </div>
-                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
-                        {workloadSummary.theoryPeriods} Th &bull; {workloadSummary.labPeriods} Labs / Wk
-                      </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                      {workloadSummary.theoryPeriods} Th &bull; {workloadSummary.labPeriods} Labs / Wk
                     </div>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-sky-500 shrink-0" />
-                </button>
+                </div>
+                <ChevronRight className="h-4 w-4 text-sky-500 shrink-0" />
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("overview")}
-                  className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-violet-200/90 shadow-md shadow-violet-900/5 hover:border-violet-400 hover:shadow-lg transition text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="p-2.5 rounded-xl bg-violet-50 text-violet-600 shadow-2xs border border-violet-200/80 shrink-0">
-                      <BookOpen className="h-4 w-4" />
+              <button
+                type="button"
+                onClick={() => setActiveTab("overview")}
+                className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-violet-50 to-purple-100/75 border border-violet-200/90 ring-1 ring-white/80 shadow-sm hover:border-violet-300 hover:shadow-md transition text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-violet-100/90 text-violet-600 border border-violet-200/70 shrink-0">
+                    <BookOpen className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 leading-tight">
+                      {workloadSummary.totalSubjects} Subjects
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-900 leading-tight">
-                        {workloadSummary.totalSubjects} Subjects
-                      </div>
-                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
-                        Across {workloadSummary.totalSections} Class Sections
-                      </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                      Across {workloadSummary.totalSections} Class Sections
                     </div>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-violet-500 shrink-0" />
-                </button>
+                </div>
+                <ChevronRight className="h-4 w-4 text-violet-500 shrink-0" />
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("calendar")}
-                  className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-amber-200/90 shadow-md shadow-amber-900/5 hover:border-amber-400 hover:shadow-lg transition text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600 shadow-2xs border border-amber-200/80 shrink-0">
-                      <CalendarDays className="h-4 w-4" />
+              <button
+                type="button"
+                onClick={() => setActiveTab("calendar")}
+                className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-amber-50 to-yellow-100/75 border border-amber-200/90 ring-1 ring-white/80 shadow-sm hover:border-amber-300 hover:shadow-md transition text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-amber-100/90 text-amber-600 border border-amber-200/70 shrink-0">
+                    <CalendarDays className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 leading-tight">
+                      {data.todaySlotsCount} Slots Today
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-900 leading-tight">
-                        {data.todaySlotsCount} Slots Today
-                      </div>
-                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
-                        {data.todayPostedSlotsCount} Posted &bull; {data.todayPendingSlotsCount} Pending
-                      </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                      {data.todayPostedSlotsCount} Posted &bull; {data.todayPendingSlotsCount} Pending
                     </div>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-amber-500 shrink-0" />
-                </button>
+                </div>
+                <ChevronRight className="h-4 w-4 text-amber-500 shrink-0" />
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("achievements")}
-                  className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-emerald-200/90 shadow-md shadow-emerald-900/5 hover:border-emerald-400 hover:shadow-lg transition text-left cursor-pointer"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 shadow-2xs border border-emerald-200/80 shrink-0">
-                      <Award className="h-4 w-4" />
+              <button
+                type="button"
+                onClick={() => setActiveTab("achievements")}
+                className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-100/75 border border-emerald-200/90 ring-1 ring-white/80 shadow-sm hover:border-emerald-300 hover:shadow-md transition text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-emerald-100/90 text-emerald-600 border border-emerald-200/70 shrink-0">
+                    <Award className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-slate-900 leading-tight">
+                      {approvedAchievementsCount} Verified
                     </div>
-                    <div className="min-w-0">
-                      <div className="text-sm font-bold text-slate-900 leading-tight">
-                        {approvedAchievementsCount} Verified
-                      </div>
-                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
-                        {achievements.length} Achievements Recorded
-                      </div>
+                    <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                      {achievements.length} Achievements Recorded
                     </div>
                   </div>
-                  <ChevronRight className="h-4 w-4 text-emerald-500 shrink-0" />
-                </button>
+                </div>
+                <ChevronRight className="h-4 w-4 text-emerald-500 shrink-0" />
+              </button>
             </div>
 
             {/* ─── Split Layout: Left Content Headers Sidebar & Right Content Pane ─── */}
@@ -1147,7 +1149,7 @@ export function StaffProfileModal({
                         className={cn(
                           "w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer text-left",
                           isActive
-                            ? "bg-gradient-to-r from-brand-700 to-brand-600 text-white shadow-sm"
+                            ? "bg-gradient-to-r from-[#0a3d7a] to-[#062b5c] text-white shadow-sm"
                             : "text-slate-600 hover:text-slate-900 hover:bg-slate-100",
                         )}
                       >
@@ -1169,7 +1171,7 @@ export function StaffProfileModal({
                           <span
                             className={cn(
                               "px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0",
-                              isActive ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600",
+                              isActive ? "bg-[#1d8cf8] text-white" : "bg-slate-100 text-slate-600",
                             )}
                           >
                             {tab.count}
@@ -1195,536 +1197,71 @@ export function StaffProfileModal({
                 )}
               >
 
-              {/* ══════════════════════════════════════════════════════════════════════
+                {/* ══════════════════════════════════════════════════════════════════════
                   TAB 1: ACADEMIC OVERVIEW
                   ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "overview" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                  {/* Left Column (7 cols): Today Schedule & Assigned Subjects */}
-                  <div className="lg:col-span-7 space-y-4">
-                    {/* Today Schedule Timeline */}
-                    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <div className="flex items-center gap-2">
-                          <CalendarDays className="h-4 w-4 text-brand-600" />
-                          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                            Teaching Slots on {selectedDate}
-                          </h3>
-                        </div>
-                        <span className="text-[11px] font-semibold text-slate-500">
-                          {data.todaySlots.length} Slots Scheduled
-                        </span>
-                      </div>
-
-                      {data.todaySlots.length === 0 ? (
-                        <div className="py-8 text-center text-xs text-slate-400">
-                          No teaching slots scheduled for this faculty on {selectedDate}.
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          {data.todaySlots.map((s: StaffSlotDetail, idx: number) => (
-                            <div
-                              key={idx}
-                              className={cn(
-                                "flex items-center justify-between p-3 rounded-lg border text-xs transition",
-                                s.isPosted
-                                  ? "bg-emerald-50/40 border-emerald-200 text-slate-800"
-                                  : "bg-white border-slate-200 text-slate-800",
-                              )}
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <span className="font-mono font-bold text-xs bg-slate-100 text-slate-800 px-2 py-1 rounded shrink-0">
-                                  {s.slotLabel}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="font-bold text-slate-900 truncate">
-                                    {s.subjectName}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
-                                    <span>Sec: {s.sectionName || "A"}</span>
-                                    <span>&bull;</span>
-                                    <span className="font-mono">{s.startTime || "—"} - {s.endTime || "—"}</span>
-                                    <span>&bull;</span>
-                                    <span className="capitalize text-slate-600">{s.status}</span>
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="shrink-0">
-                                {s.isPosted ? (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                    <CheckCircle className="h-3 w-3" />
-                                    <span>Posted</span>
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                                    <Clock className="h-3 w-3" />
-                                    <span>Pending Posting</span>
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Assigned Subjects in Current Term */}
-                    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <div className="flex items-center gap-2">
-                          <BookOpen className="h-4 w-4 text-purple-600" />
-                          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                            Assigned Teaching Curriculum
-                          </h3>
-                        </div>
-                        <span className="text-[11px] font-semibold text-slate-500">
-                          {data.teachingSubjects.length} Courses
-                        </span>
-                      </div>
-
-                      {data.teachingSubjects.length === 0 ? (
-                        <div className="py-6 text-center text-xs text-slate-400">
-                          No active teaching subjects allocated.
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          {data.teachingSubjects.map((sub, idx) => (
-                            <div key={idx} className="p-3 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1">
-                              <div className="font-bold text-xs text-slate-900 truncate" title={sub.subjectName}>
-                                {sub.subjectName}
-                              </div>
-                              <div className="flex items-center justify-between text-[11px] text-slate-500">
-                                <span className="font-mono text-brand-700 font-semibold">{sub.subjectCode}</span>
-                                <span className="capitalize px-1.5 py-0.2 bg-white rounded border border-slate-200 text-slate-700">
-                                  {sub.entryType || "Theory"}
-                                </span>
-                              </div>
-                              <div className="text-[10px] text-slate-400 pt-0.5">
-                                Sec {sub.sectionName || "A"} {sub.periodsPerWeek ? `&bull; ${sub.periodsPerWeek} Periods/Wk` : ""}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Right Column (5 cols): Biometric Attendance & Workload Distribution */}
-                  <div className="lg:col-span-5 space-y-4">
-                    {/* Live Biometric Thumb Logs */}
-                    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <div className="flex items-center gap-2">
-                          <Fingerprint className="h-4 w-4 text-emerald-600" />
-                          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                            Biometric Logs ({selectedDate})
-                          </h3>
-                        </div>
-                        <span className="text-[11px] font-mono font-bold text-emerald-700">
-                          {attendance?.punches?.length || 0} Punches
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-center">
-                        <div className="p-3 rounded-lg bg-emerald-50/50 border border-emerald-100">
-                          <span className="text-[11px] font-semibold text-emerald-800 block">Check-in</span>
-                          <span className="font-mono font-bold text-sm text-emerald-950 mt-0.5 block">
-                            {attendance?.checkInTime || "—"}
-                          </span>
-                        </div>
-                        <div className="p-3 rounded-lg bg-blue-50/50 border border-blue-100">
-                          <span className="text-[11px] font-semibold text-blue-800 block">Check-out</span>
-                          <span className="font-mono font-bold text-sm text-blue-950 mt-0.5 block">
-                            {attendance?.checkOutTime || "—"}
-                          </span>
-                        </div>
-                      </div>
-
-                      {attendance?.punches && attendance.punches.length > 0 ? (
-                        <div className="space-y-1.5 pt-1">
-                          <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
-                            Terminal Punch Trail
-                          </span>
-                          {attendance.punches.map((p, idx) => (
-                            <div key={idx} className="flex items-center justify-between p-2 rounded bg-slate-50 border border-slate-100 text-xs font-mono">
-                              <span className="font-bold text-slate-800">{p.time}</span>
-                              <span className="text-[11px] text-slate-500 font-sans">{p.device || "Biometric ADMS"}</span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="text-xs text-slate-400 text-center py-2">
-                          No biometric device logs recorded for this date.
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Weekly Workload Distribution */}
-                    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                        <div className="flex items-center gap-2">
-                          <Clock className="h-4 w-4 text-blue-600" />
-                          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                            Weekly Workload Allocation
-                          </h3>
-                        </div>
-                        <span className="text-[11px] font-bold text-slate-800">
-                          {workloadSummary.totalWeeklyPeriods} Total / Wk
-                        </span>
-                      </div>
-
-                      <div className="space-y-2 text-xs">
-                        <div className="flex items-center justify-between">
-                          <span className="text-slate-600">Theory Periods</span>
-                          <span className="font-bold text-slate-900">{workloadSummary.theoryPeriods} Periods</span>
-                        </div>
-                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                          <div
-                            className="bg-blue-600 h-full rounded-full"
-                            style={{ width: `${workloadSummary.totalWeeklyPeriods > 0 ? (workloadSummary.theoryPeriods / workloadSummary.totalWeeklyPeriods) * 100 : 0}%` }}
-                          />
-                        </div>
-
-                        <div className="flex items-center justify-between pt-1">
-                          <span className="text-slate-600">Practical / Lab Periods</span>
-                          <span className="font-bold text-slate-900">{workloadSummary.labPeriods} Periods</span>
-                        </div>
-                        <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                          <div
-                            className="bg-purple-600 h-full rounded-full"
-                            style={{ width: `${workloadSummary.totalWeeklyPeriods > 0 ? (workloadSummary.labPeriods / workloadSummary.totalWeeklyPeriods) * 100 : 0}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 2: WEEKLY TIMETABLE MATRIX (MATCHING STAFF WORKLOAD TIMETABLE UI)
-                  ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "timetable" && (
-                <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-2xs">
-                  {effectiveTimetable ? (
-                    <WorkloadTimetableGrid timetable={effectiveTimetable} embedded />
-                  ) : (
-                    <div className="py-16 text-center text-xs text-slate-400">
-                      No published timetable schedule found for this faculty.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 3: ATTENDANCE & TEACHING CALENDAR (COMPLETE MONTHLY DRILLDOWN)
-                  ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "calendar" && (
-                <div className="space-y-4">
-                  {/* Month Switcher Toolbar & Monthly Compliance KPI Bar */}
-                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                      <div className="flex items-center gap-3">
-                        <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200">
-                          <button
-                            type="button"
-                            onClick={() => shiftMonth(-1)}
-                            className="p-1 rounded text-slate-500 hover:bg-white hover:text-slate-900 transition cursor-pointer"
-                            title="Previous Month"
-                          >
-                            <ChevronLeft className="h-4 w-4" />
-                          </button>
-                          <span className="px-3 font-bold text-xs text-slate-900 font-mono">
-                            {selectedMonth}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => shiftMonth(1)}
-                            className="p-1 rounded text-slate-500 hover:bg-white hover:text-slate-900 transition cursor-pointer"
-                            title="Next Month"
-                          >
-                            <ChevronRight className="h-4 w-4" />
-                          </button>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const cur = todayIST.slice(0, 7);
-                            setSelectedMonth(cur);
-                            void loadMonthlyCalendar(cur);
-                          }}
-                          className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition cursor-pointer"
-                        >
-                          Current Month
-                        </button>
-                      </div>
-
-                      <div className="text-xs text-slate-500 flex items-center gap-2">
-                        {loadingCalendar && <InlineLoader />}
-                        <span>Showing complete attendance & teaching drilldown for every day of the month.</span>
-                      </div>
-                    </div>
-
-                    {/* Monthly Summary Statistics Strip */}
-                    {monthlyCalendar?.summary && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-center text-xs">
-                        <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
-                          <span className="text-[10px] text-slate-400 block">Working Days</span>
-                          <span className="font-bold text-slate-900">{monthlyCalendar.summary.workingDays} Days</span>
-                        </div>
-                        <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-100 text-emerald-900">
-                          <span className="text-[10px] text-emerald-600 block">Present</span>
-                          <span className="font-bold">{monthlyCalendar.summary.presentDays} Days</span>
-                        </div>
-                        <div className="p-2 rounded-lg bg-amber-50/70 border border-amber-100 text-amber-900">
-                          <span className="text-[10px] text-amber-600 block">Late</span>
-                          <span className="font-bold">{monthlyCalendar.summary.lateDays} Days</span>
-                        </div>
-                        <div className="p-2 rounded-lg bg-rose-50/70 border border-rose-100 text-rose-900">
-                          <span className="text-[10px] text-rose-600 block">Absent</span>
-                          <span className="font-bold">{monthlyCalendar.summary.absentDays} Days</span>
-                        </div>
-                        <div className="p-2 rounded-lg bg-purple-50/70 border border-purple-100 text-purple-900">
-                          <span className="text-[10px] text-purple-600 block">Leave / OD</span>
-                          <span className="font-bold">{monthlyCalendar.summary.leaveDays + monthlyCalendar.summary.odDays} Days</span>
-                        </div>
-                        <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-100 text-blue-900">
-                          <span className="text-[10px] text-blue-600 block">Attendance Rate</span>
-                          <span className="font-bold">{monthlyCalendar.summary.attendancePercent}%</span>
-                        </div>
-                        <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
-                          <span className="text-[10px] text-slate-400 block">Slots Allocated</span>
-                          <span className="font-bold text-slate-900">{monthlyCalendar.summary.totalSlotsAllocated} Slots</span>
-                        </div>
-                        <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-100 text-emerald-900">
-                          <span className="text-[10px] text-emerald-600 block">Slots Posted</span>
-                          <span className="font-bold">{monthlyCalendar.summary.totalSlotsPosted} ({monthlyCalendar.summary.postingComplianceRate}%)</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* ─── 7-Day Calendar Grid ─── */}
-                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-2">
-                    {/* Weekday Headers */}
-                    <div className="grid grid-cols-7 gap-2 text-center text-xs font-bold text-slate-500 uppercase tracking-wider py-1 border-b border-slate-100">
-                      <span className="text-rose-600">Sun</span>
-                      <span>Mon</span>
-                      <span>Tue</span>
-                      <span>Wed</span>
-                      <span>Thu</span>
-                      <span>Fri</span>
-                      <span>Sat</span>
-                    </div>
-
-                    {/* Month Days Grid */}
-                    <div className="grid grid-cols-7 gap-2">
-                      {/* Empty padding slots before 1st of month */}
-                      {Array.from({ length: firstDayDowIndex }).map((_, idx) => (
-                        <div key={`empty-${idx}`} className="h-24 rounded-lg bg-slate-50/40 border border-dashed border-slate-100" />
-                      ))}
-
-                      {calendarDays.map((day) => {
-                        const isSelected = selectedCalDay?.date === day.date;
-                        const isToday = day.date === todayIST;
-
-                        const statusBg: Record<string, string> = {
-                          present: "bg-emerald-50 text-emerald-800 border-emerald-200",
-                          late: "bg-amber-50 text-amber-800 border-amber-200",
-                          absent: "bg-rose-50 text-rose-800 border-rose-200",
-                          leave: "bg-purple-50 text-purple-800 border-purple-200",
-                          od: "bg-blue-50 text-blue-800 border-blue-200",
-                          weekend: "bg-slate-50 text-slate-400 border-slate-100",
-                          scheduled: "bg-slate-50 text-slate-600 border-slate-200",
-                        };
-
-                        return (
-                          <div
-                            key={day.date}
-                            onClick={() => {
-                              setSelectedCalDay(day);
-                              setDateDetailModalDay(day);
-                            }}
-                            className={cn(
-                              "min-h-[105px] p-2 rounded-lg border text-xs flex flex-col justify-between transition cursor-pointer hover:shadow-xs",
-                              isSelected
-                                ? "ring-2 ring-brand-600 bg-brand-50/20 border-brand-300"
-                                : isToday
-                                  ? "border-blue-400 bg-blue-50/10"
-                                  : "bg-white border-slate-200 hover:border-slate-300",
-                            )}
-                          >
-                            {/* Day Header: Date number & Today ring */}
-                            <div className="flex items-center justify-between">
-                              <span
-                                className={cn(
-                                  "font-bold text-xs h-5 w-5 rounded-full flex items-center justify-center",
-                                  isToday ? "bg-brand-600 text-white" : "text-slate-800",
-                                )}
-                              >
-                                {day.dayNumber}
-                              </span>
-
-                              {/* Attendance Badge */}
-                              <span
-                                className={cn(
-                                  "px-1.5 py-0.2 rounded-full text-[9px] font-bold border truncate max-w-[70px]",
-                                  statusBg[day.attendance.status] || "bg-slate-50 text-slate-600",
-                                )}
-                              >
-                                {day.attendance.displayStatus}
-                              </span>
-                            </div>
-
-                            {/* Attendance Timings */}
-                            <div className="py-1">
-                              {day.attendance.checkInTime ? (
-                                <div className="font-mono text-[9px] text-slate-600 truncate">
-                                  {day.attendance.checkInTime}
-                                  {day.attendance.checkOutTime ? ` - ${day.attendance.checkOutTime}` : ""}
-                                </div>
-                              ) : (
-                                <div className="text-[9px] text-slate-300 italic">—</div>
-                              )}
-                            </div>
-
-                            {/* Teaching Slots Allocation & Posting Pill */}
-                            <div className="pt-1 border-t border-slate-100">
-                              {day.isWeekend ? (
-                                <span className="text-[9px] text-slate-400">Weekly Off</span>
-                              ) : day.teaching.allocatedCount === 0 ? (
-                                <span className="text-[9px] text-slate-400">0 Slots (Free)</span>
-                              ) : (
-                                <div
-                                  className={cn(
-                                    "px-1.5 py-0.5 rounded text-[9px] font-semibold flex items-center justify-between border",
-                                    day.teaching.postedCount === day.teaching.allocatedCount && day.teaching.allocatedCount > 0
-                                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                      : day.teaching.postedCount > 0
-                                        ? "bg-blue-50 text-blue-800 border-blue-200"
-                                        : "bg-amber-50 text-amber-800 border-amber-200",
-                                  )}
-                                >
-                                  <span>{day.teaching.allocatedCount} Slots</span>
-                                  <span className="font-mono">
-                                    {day.teaching.postedCount}/{day.teaching.allocatedCount}p
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* ─── Selected Day Complete Drilldown Card ─── */}
-                  {selectedCalDay && (
-                    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-4 animate-in fade-in duration-150">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                        <div className="flex items-center gap-3">
-                          <div className="h-10 w-10 rounded-xl bg-brand-50 border border-brand-200 text-brand-700 flex flex-col items-center justify-center font-bold">
-                            <span className="text-xs uppercase">{selectedCalDay.dayOfWeek}</span>
-                            <span className="text-sm leading-none">{selectedCalDay.dayNumber}</span>
-                          </div>
-                          <div>
-                            <h3 className="font-bold text-sm text-slate-900">
-                              Day Drilldown: {selectedCalDay.date} ({selectedCalDay.dayOfWeek})
+                {activeTab === "overview" && (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                    {/* Left Column (7 cols): Today Schedule & Assigned Subjects */}
+                    <div className="lg:col-span-7 space-y-4">
+                      {/* Today Schedule Timeline */}
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                          <div className="flex items-center gap-2">
+                            <CalendarDays className="h-4 w-4 text-brand-600" />
+                            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                              Teaching Slots on {selectedDate}
                             </h3>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              Status: <strong className="text-slate-800">{selectedCalDay.attendance.displayStatus}</strong>
-                              {selectedCalDay.attendance.checkInTime ? ` • Check-in: ${selectedCalDay.attendance.checkInTime}` : ""}
-                              {selectedCalDay.attendance.checkOutTime ? ` • Check-out: ${selectedCalDay.attendance.checkOutTime}` : ""}
-                              {selectedCalDay.attendance.punchCount > 0 ? ` • ${selectedCalDay.attendance.punchCount} Punches` : ""}
-                            </p>
                           </div>
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            {data.todaySlots.length} Slots Scheduled
+                          </span>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
-                            {selectedCalDay.teaching.allocatedCount} Slots Allocated
-                          </span>
-                          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            {selectedCalDay.teaching.postedCount} Posted
-                          </span>
-                          {selectedCalDay.teaching.pendingCount > 0 && (
-                            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
-                              {selectedCalDay.teaching.pendingCount} Pending
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Day's Slot-by-Slot Table */}
-                      <div className="space-y-2">
-                        <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                          Slot-wise Class Allocation & Posting Breakdown
-                        </h4>
-
-                        {selectedCalDay.teaching.slots.length === 0 ? (
-                          <div className="p-6 text-center text-xs text-slate-400 bg-slate-50 rounded-lg">
-                            {selectedCalDay.isWeekend ? "Sunday — No teaching slots scheduled." : "No slots allotted for this faculty on this day (Free Day)."}
+                        {data.todaySlots.length === 0 ? (
+                          <div className="py-8 text-center text-xs text-slate-400">
+                            No teaching slots scheduled for this faculty on {selectedDate}.
                           </div>
                         ) : (
-                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                            {selectedCalDay.teaching.slots.map((slot, idx) => (
+                          <div className="space-y-2">
+                            {data.todaySlots.map((s: StaffSlotDetail, idx: number) => (
                               <div
                                 key={idx}
                                 className={cn(
-                                  "p-3 rounded-lg border text-xs space-y-1.5 transition",
-                                  slot.isPosted
-                                    ? "bg-emerald-50/50 border-emerald-200"
-                                    : "bg-slate-50/70 border-slate-200",
+                                  "flex items-center justify-between p-3 rounded-lg border text-xs transition",
+                                  s.isPosted
+                                    ? "bg-emerald-50/40 border-emerald-200 text-slate-800"
+                                    : "bg-white border-slate-200 text-slate-800",
                                 )}
                               >
-                                <div className="flex items-center justify-between">
-                                  <span className="font-mono font-bold text-xs bg-white text-slate-800 px-2 py-0.5 rounded border border-slate-200">
-                                    {slot.slotLabel}
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <span className="font-mono font-bold text-xs bg-slate-100 text-slate-800 px-2 py-1 rounded shrink-0">
+                                    {s.slotLabel}
                                   </span>
-                                  <span className="text-slate-500 font-mono text-[11px]">
-                                    {slot.startTime || "—"} - {slot.endTime || "—"}
-                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-slate-900 truncate">
+                                      {s.subjectName}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
+                                      <span>Sec: {s.sectionName || "A"}</span>
+                                      <span>&bull;</span>
+                                      <span className="font-mono">{s.startTime || "—"} - {s.endTime || "—"}</span>
+                                      <span>&bull;</span>
+                                      <span className="capitalize text-slate-600">{s.status}</span>
+                                    </div>
+                                  </div>
                                 </div>
 
-                                <div className="font-bold text-slate-900 truncate" title={slot.subjectName}>
-                                  {slot.subjectName}
-                                </div>
-
-                                <div className="flex items-center justify-between text-[11px] text-slate-500">
-                                  <span className="font-mono text-brand-700 font-semibold">{slot.subjectCode || "—"}</span>
-                                  <span>Sec: {slot.sectionName || "A"}</span>
-                                </div>
-
-                                <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                                  {slot.substitutionType === "taken_by_substitute" ? (
-                                    <span className="inline-flex items-center gap-1 font-semibold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
-                                      <ArrowRightLeft className="h-3 w-3 text-purple-600" />
-                                      <span>Substituted &bull; {slot.postedByName ? `Taken by ${slot.postedByName}` : "Taken by Substitute"}</span>
-                                    </span>
-                                  ) : slot.substitutionType === "covered_as_substitute" ? (
-                                    <span className="inline-flex items-center gap-1 font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
-                                      <Users className="h-3 w-3 text-blue-600" />
-                                      <span>Substituted &bull; {slot.allottedFacultyName ? `Covered for ${slot.allottedFacultyName}` : "Covered as Substitute"}</span>
-                                    </span>
-                                  ) : slot.substitutionType === "assigned_substitute" ? (
-                                    <span className="inline-flex items-center gap-1 font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                                      <ArrowRightLeft className="h-3 w-3 text-amber-600" />
-                                      <span>Substitute Assigned: {slot.postedByName}</span>
-                                    </span>
-                                  ) : slot.isPosted ? (
-                                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 text-[11px]">
-                                      <CheckCircle className="h-3 w-3" /> Posted (Self)
+                                <div className="shrink-0">
+                                  {s.isPosted ? (
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                      <CheckCircle className="h-3 w-3" />
+                                      <span>Posted</span>
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center gap-1 font-semibold text-amber-700 text-[11px]">
-                                      <Clock className="h-3 w-3" /> Pending Posting
-                                    </span>
-                                  )}
-                                  {slot.postedAt && (
-                                    <span className="text-[10px] text-slate-400 font-mono">
-                                      {slot.postedAt.split(" ")[1] || ""}
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                      <Clock className="h-3 w-3" />
+                                      <span>Pending Posting</span>
                                     </span>
                                   )}
                                 </div>
@@ -1734,1088 +1271,1553 @@ export function StaffProfileModal({
                         )}
                       </div>
 
-                      {/* Day's In & Out Thumb Only */}
-                      {(selectedCalDay.attendance.checkInTime || (selectedCalDay.attendance.punches && selectedCalDay.attendance.punches.length > 0)) && (
-                        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-3 text-xs">
-                          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                            Biometric:
+                      {/* Assigned Subjects in Current Term */}
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                          <div className="flex items-center gap-2">
+                            <BookOpen className="h-4 w-4 text-purple-600" />
+                            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                              Assigned Teaching Curriculum
+                            </h3>
+                          </div>
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            {data.teachingSubjects.length} Courses
                           </span>
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 font-mono font-semibold">
-                            <Fingerprint className="h-3.5 w-3.5 text-emerald-600" />
-                            <span>In: {selectedCalDay.attendance.checkInTime || selectedCalDay.attendance.punches?.[0]?.time || "—"}</span>
-                            {selectedCalDay.attendance.punches?.[0]?.device && (
-                              <span className="text-[10px] text-slate-500 font-sans font-normal">({selectedCalDay.attendance.punches[0].device})</span>
-                            )}
+                        </div>
+
+                        {data.teachingSubjects.length === 0 ? (
+                          <div className="py-6 text-center text-xs text-slate-400">
+                            No active teaching subjects allocated.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {data.teachingSubjects.map((sub, idx) => (
+                              <div key={idx} className="p-3 rounded-lg border border-slate-200 bg-slate-50/50 space-y-1">
+                                <div className="font-bold text-xs text-slate-900 truncate" title={sub.subjectName}>
+                                  {sub.subjectName}
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                                  <span className="font-mono text-brand-700 font-semibold">{sub.subjectCode}</span>
+                                  <span className="capitalize px-1.5 py-0.2 bg-white rounded border border-slate-200 text-slate-700">
+                                    {sub.entryType || "Theory"}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-slate-400 pt-0.5">
+                                  Sec {sub.sectionName || "A"} {sub.periodsPerWeek ? `&bull; ${sub.periodsPerWeek} Periods/Wk` : ""}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Right Column (5 cols): Biometric Attendance & Workload Distribution */}
+                    <div className="lg:col-span-5 space-y-4">
+                      {/* Live Biometric Thumb Logs */}
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                          <div className="flex items-center gap-2">
+                            <Fingerprint className="h-4 w-4 text-emerald-600" />
+                            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                              Biometric Logs ({selectedDate})
+                            </h3>
+                          </div>
+                          <span className="text-[11px] font-mono font-bold text-emerald-700">
+                            {attendance?.punches?.length || 0} Punches
                           </span>
-                          {selectedCalDay.attendance.checkOutTime && (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 border border-blue-200 font-mono font-semibold">
-                              <Fingerprint className="h-3.5 w-3.5 text-blue-600" />
-                              <span>Out: {selectedCalDay.attendance.checkOutTime}</span>
-                              {selectedCalDay.attendance.punches && selectedCalDay.attendance.punches.length > 1 && selectedCalDay.attendance.punches[selectedCalDay.attendance.punches.length - 1]?.device && (
-                                <span className="text-[10px] text-slate-500 font-sans font-normal">({selectedCalDay.attendance.punches[selectedCalDay.attendance.punches.length - 1].device})</span>
-                              )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2 text-center">
+                          <div className="p-3 rounded-lg bg-emerald-50/50 border border-emerald-100">
+                            <span className="text-[11px] font-semibold text-emerald-800 block">Check-in</span>
+                            <span className="font-mono font-bold text-sm text-emerald-950 mt-0.5 block">
+                              {attendance?.checkInTime || "—"}
                             </span>
-                          )}
+                          </div>
+                          <div className="p-3 rounded-lg bg-blue-50/50 border border-blue-100">
+                            <span className="text-[11px] font-semibold text-blue-800 block">Check-out</span>
+                            <span className="font-mono font-bold text-sm text-blue-950 mt-0.5 block">
+                              {attendance?.checkOutTime || "—"}
+                            </span>
+                          </div>
                         </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
 
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 4: HRMS EMPLOYMENT & IDENTITY (LIVE HRMS DATA)
-                  ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "personal" && (
-                <div className="space-y-4">
-                  {/* Live HRMS Notice Banner */}
-                  <div className="flex items-center justify-between p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-emerald-900 text-xs">
-                    <div className="flex items-center gap-2.5">
-                      <Sparkles className="h-4 w-4 text-emerald-600 shrink-0" />
-                      <div>
-                        <span className="font-bold">Live Synchronized Record from Campo HRMS Master</span>
-                        <p className="text-[11px] text-emerald-700 mt-0.5">
-                          Personal, demographic, and appointment records are dynamically read from the centralized HRMS database. No duplicate data entry required.
-                        </p>
-                      </div>
-                    </div>
-                    <span className="font-mono text-[11px] font-bold bg-white text-emerald-800 px-2 py-1 rounded border border-emerald-200 shrink-0">
-                      ID: {staff.code}
-                    </span>
-                  </div>
-
-                  {/* 4 Distinct Faculty Information Cards */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* Card 1: Institutional & Appointment Profile */}
-                    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-3">
-                      <div className="flex items-center gap-2 pb-2 border-b border-slate-100 text-brand-700">
-                        <Building2 className="h-4 w-4" />
-                        <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                          Institutional Appointment
-                        </h3>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-y-3 text-xs">
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Employee ID</span>
-                          <span className="font-mono font-bold text-slate-900">{staff.code}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Official Designation</span>
-                          <span className="font-semibold text-slate-800">{staff.designation}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Academic Department</span>
-                          <span className="font-semibold text-slate-800">{staff.department || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Institution / Campus</span>
-                          <span className="font-semibold text-slate-800">{staff.college || staff.division}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Date of Joining</span>
-                          <span className="font-semibold text-slate-900">{personal?.dateOfJoining || staff.dateOfJoining || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Employment Status</span>
-                          <span className="font-semibold text-emerald-700">{personal?.employmentStatus || "Active"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Employee Group</span>
-                          <span className="font-semibold text-brand-700">{staff.employeeGroup || "Teaching Faculty"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Reporting Authority</span>
-                          <span className="font-semibold text-slate-800">{personal?.reportingOfficer || "Principal / HOD"}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Card 2: Personal & Demographics */}
-                    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-3">
-                      <div className="flex items-center gap-2 pb-2 border-b border-slate-100 text-purple-700">
-                        <User className="h-4 w-4" />
-                        <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                          Personal & Demographics
-                        </h3>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-y-3 text-xs">
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Full Name</span>
-                          <span className="font-semibold text-slate-900">{staff.name}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Gender</span>
-                          <span className="font-semibold text-slate-800">{personal?.gender || staff.gender || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Date of Birth</span>
-                          <span className="font-semibold text-slate-900">{personal?.dob || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Blood Group</span>
-                          <span className="font-semibold text-rose-700">{personal?.bloodGroup || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Marital Status</span>
-                          <span className="font-semibold text-slate-800">{personal?.maritalStatus || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Nationality</span>
-                          <span className="font-semibold text-slate-800">{personal?.nationality || "Indian"}</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Card 3: Contact & Communication */}
-                    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-3">
-                      <div className="flex items-center gap-2 pb-2 border-b border-slate-100 text-blue-700">
-                        <Mail className="h-4 w-4" />
-                        <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                          Contact & Communication
-                        </h3>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 text-xs">
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Official / Primary Email</span>
-                          <span className="font-medium text-slate-900 truncate block">{personal?.officialEmail || staff.email || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Personal Email</span>
-                          <span className="font-medium text-slate-900 truncate block">{personal?.personalEmail || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Mobile Number</span>
-                          <span className="font-mono font-medium text-slate-900">{personal?.mobileNumber || staff.phone || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Emergency Contact</span>
-                          <span className="font-medium text-slate-900">
-                            {personal?.emergencyContactName ? `${personal.emergencyContactName} (${personal.emergencyContactPhone || ""})` : "—"}
-                          </span>
-                        </div>
-                        <div className="sm:col-span-2">
-                          <span className="text-slate-400 block text-[11px]">Residential Address</span>
-                          <span className="font-medium text-slate-800">
-                            {personal?.currentAddress || "—"}, {personal?.district || ""}, {personal?.state || ""} {personal?.pincode ? `- ${personal.pincode}` : ""}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Card 4: Academic Background & Statutory Identity */}
-                    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-3">
-                      <div className="flex items-center gap-2 pb-2 border-b border-slate-100 text-amber-700">
-                        <GraduationCap className="h-4 w-4" />
-                        <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                          Qualifications & Statutory IDs
-                        </h3>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-y-3 text-xs">
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Highest Degree</span>
-                          <span className="font-bold text-slate-900">{personal?.highestQualification || staff.qualification || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Specialization</span>
-                          <span className="font-medium text-slate-800">{personal?.specialization || "Engineering"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Total Experience</span>
-                          <span className="font-medium text-slate-900">{personal?.totalExperienceYears ? `${personal.totalExperienceYears} Years` : "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">PAN Card</span>
-                          <span className="font-mono font-semibold text-slate-800">{personal?.panNumber || "—"}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">Aadhaar Number</span>
-                          <span className="font-mono font-semibold text-slate-800">
-                            {personal?.aadhaarNumber ? `•••• •••• ${personal.aadhaarNumber.slice(-4)}` : "—"}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400 block text-[11px]">UAN / PF Number</span>
-                          <span className="font-mono text-slate-800">{personal?.uanNumber || personal?.pfNumber || "—"}</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 5: CERTIFICATIONS, RESEARCH & ACHIEVEMENTS
-                  ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "achievements" && (
-                <div className="space-y-4">
-                  {/* Achievements Section Header */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2.5 rounded-xl bg-sky-50 text-brand-700 border border-sky-200/70 shrink-0">
-                        <Award className="h-5 w-5" />
-                      </div>
-                      <div>
-                        <h3 className="text-sm sm:text-base font-bold text-slate-900">Achievements</h3>
-                        <p className="text-xs text-slate-500">
-                          Record your awards, certificates, trainings and other accomplishments.
-                        </p>
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      onClick={() => setIsAddAchievementOpen(true)}
-                      className="gap-1.5 text-xs rounded-xl px-3.5 py-2 shadow-xs self-start sm:self-auto"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Submit New Achievement</span>
-                    </Button>
-                  </div>
-
-                  {/* Top Filter Strip */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                        <Filter className="h-3 w-3" /> Filter:
-                      </span>
-                      <select
-                        value={achievementCatFilter}
-                        onChange={(e) => setAchievementCatFilter(e.target.value)}
-                        className="py-1.5 px-3 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-800 outline-none focus:border-brand-600"
-                      >
-                        <option value="all">All Categories ({achievements.length})</option>
-                        {ACHIEVEMENT_CATEGORIES.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
-
-                      <select
-                        value={achievementStatusFilter}
-                        onChange={(e) => setAchievementStatusFilter(e.target.value)}
-                        className="py-1.5 px-3 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-800 outline-none focus:border-brand-600"
-                      >
-                        <option value="all">All Statuses</option>
-                        <option value="approved">Approved / Verified</option>
-                        <option value="pending_hod">Pending HOD Review</option>
-                        <option value="pending_principal">Pending Principal Approval</option>
-                        <option value="submitted">Submitted</option>
-                        <option value="rejected">Rejected</option>
-                      </select>
-                    </div>
-
-                    <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setAchievementViewMode("list")}
-                        className={cn(
-                          "p-1.5 rounded-lg transition cursor-pointer",
-                          achievementViewMode === "list"
-                            ? "bg-brand-700 text-white shadow-2xs"
-                            : "text-slate-500 hover:text-slate-800",
+                        {attendance?.punches && attendance.punches.length > 0 ? (
+                          <div className="space-y-1.5 pt-1">
+                            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                              Terminal Punch Trail
+                            </span>
+                            {attendance.punches.map((p, idx) => (
+                              <div key={idx} className="flex items-center justify-between p-2 rounded bg-slate-50 border border-slate-100 text-xs font-mono">
+                                <span className="font-bold text-slate-800">{p.time}</span>
+                                <span className="text-[11px] text-slate-500 font-sans">{p.device || "Biometric ADMS"}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-xs text-slate-400 text-center py-2">
+                            No biometric device logs recorded for this date.
+                          </p>
                         )}
-                        title="List view"
-                      >
-                        <List className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAchievementViewMode("grid")}
-                        className={cn(
-                          "p-1.5 rounded-lg transition cursor-pointer",
-                          achievementViewMode === "grid"
-                            ? "bg-brand-700 text-white shadow-2xs"
-                            : "text-slate-500 hover:text-slate-800",
-                        )}
-                        title="Grid view"
-                      >
-                        <Grid className="h-3.5 w-3.5" />
-                      </button>
+                      </div>
+
+                      {/* Weekly Workload Distribution */}
+                      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                          <div className="flex items-center gap-2">
+                            <Clock className="h-4 w-4 text-blue-600" />
+                            <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                              Weekly Workload Allocation
+                            </h3>
+                          </div>
+                          <span className="text-[11px] font-bold text-slate-800">
+                            {workloadSummary.totalWeeklyPeriods} Total / Wk
+                          </span>
+                        </div>
+
+                        <div className="space-y-2 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="text-slate-600">Theory Periods</span>
+                            <span className="font-bold text-slate-900">{workloadSummary.theoryPeriods} Periods</span>
+                          </div>
+                          <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                            <div
+                              className="bg-blue-600 h-full rounded-full"
+                              style={{ width: `${workloadSummary.totalWeeklyPeriods > 0 ? (workloadSummary.theoryPeriods / workloadSummary.totalWeeklyPeriods) * 100 : 0}%` }}
+                            />
+                          </div>
+
+                          <div className="flex items-center justify-between pt-1">
+                            <span className="text-slate-600">Practical / Lab Periods</span>
+                            <span className="font-bold text-slate-900">{workloadSummary.labPeriods} Periods</span>
+                          </div>
+                          <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                            <div
+                              className="bg-purple-600 h-full rounded-full"
+                              style={{ width: `${workloadSummary.totalWeeklyPeriods > 0 ? (workloadSummary.labPeriods / workloadSummary.totalWeeklyPeriods) * 100 : 0}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
+                )}
 
-                  {filteredAchievements.length === 0 ? (
-                    <div className="p-12 text-center bg-white rounded-2xl border border-slate-200 space-y-3">
-                      <Award className="h-10 w-10 text-slate-300 mx-auto" />
-                      <h4 className="font-bold text-slate-800 text-sm">No Achievements Found</h4>
-                      <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                        Record professional publications, certifications, patents, books, and FDP participations for verification by HOD and Principal.
-                      </p>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => setIsAddAchievementOpen(true)}
-                      >
-                        + Submit Achievement
-                      </Button>
-                    </div>
-                  ) : (
-                    <div
-                      className={cn(
-                        achievementViewMode === "grid"
-                          ? "grid grid-cols-1 md:grid-cols-2 gap-3"
-                          : "space-y-3",
-                      )}
-                    >
-                      {filteredAchievements.map((ach) => {
-                        const statusColors: Record<string, string> = {
-                          approved: "bg-emerald-50 text-emerald-800 border-emerald-200",
-                          pending_hod: "bg-amber-50 text-amber-800 border-amber-200",
-                          pending_principal: "bg-blue-50 text-blue-800 border-blue-200",
-                          submitted: "bg-slate-100 text-slate-700 border-slate-200",
-                          rejected: "bg-rose-50 text-rose-800 border-rose-200",
-                        };
-
-                        const accentBorderColors: Record<string, string> = {
-                          approved: "border-l-emerald-500",
-                          pending_hod: "border-l-amber-500",
-                          pending_principal: "border-l-blue-500",
-                          submitted: "border-l-slate-400",
-                          rejected: "border-l-rose-500",
-                        };
-
-                        const statusLabels: Record<string, string> = {
-                          approved: "Verified & Approved",
-                          pending_hod: "Pending HOD Review",
-                          pending_principal: "Pending Principal Approval",
-                          submitted: "Submitted",
-                          rejected: "Rejected",
-                        };
-
-                        return (
-                          <div
-                            key={ach.id}
-                            className={cn(
-                              "bg-white rounded-2xl border border-slate-200 border-l-4 p-4 shadow-2xs hover:border-slate-300 transition space-y-3",
-                              accentBorderColors[ach.status] || "border-l-brand-600",
-                            )}
-                          >
-                            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                              <div className="space-y-1 min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200/50">
-                                    {ach.category}
-                                  </span>
-                                  <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border", statusColors[ach.status] || "bg-slate-100 text-slate-700")}>
-                                    {statusLabels[ach.status] || ach.status}
-                                  </span>
-                                  {ach.academicYear && (
-                                    <span className="text-[10px] text-slate-400 font-mono">
-                                      AY: {ach.academicYear} (Sem {ach.semester || 1})
-                                    </span>
-                                  )}
-                                </div>
-
-                                <h4 className="font-bold text-slate-900 text-sm">
-                                  {ach.title}
-                                </h4>
-
-                                {(ach.publicationName || ach.issuingOrganization) && (
-                                  <p className="text-xs text-slate-600 font-medium">
-                                    {ach.publicationName} {ach.issuingOrganization ? `&bull; ${ach.issuingOrganization}` : ""}
-                                  </p>
-                                )}
-                              </div>
-
-                              <div className="shrink-0 flex items-center gap-1.5 pt-1 sm:pt-0">
-                                <button
-                                  type="button"
-                                  onClick={() => setReviewAchievementTarget(ach)}
-                                  className="text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 px-2.5 py-1 rounded-md transition cursor-pointer"
-                                >
-                                  Review
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteAchievement(ach.id)}
-                                  className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                  title="Delete record"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </div>
-
-                            {ach.description && (
-                              <p className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-100">
-                                {ach.description}
-                              </p>
-                            )}
-
-                            {/* Metadata line: DOI, Publication Date, Supporting docs */}
-                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 text-xs text-slate-500">
-                              <div className="flex flex-wrap items-center gap-3">
-                                {ach.publicationDate && (
-                                  <span>Date: <strong className="text-slate-700">{ach.publicationDate}</strong></span>
-                                )}
-                                {ach.certificateNumberOrDoi && (
-                                  <span>DOI / Ref: <strong className="font-mono text-slate-700">{ach.certificateNumberOrDoi}</strong></span>
-                                )}
-                              </div>
-
-                              {ach.documents && ach.documents.length > 0 && (
-                                <div className="flex items-center gap-1.5">
-                                  {ach.documents.map((d) => (
-                                    <button
-                                      key={d.id}
-                                      type="button"
-                                      onClick={() => setDocumentPreviewTarget({ title: d.fileName, url: d.fileUrl, type: d.fileType })}
-                                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 bg-brand-50/70 border border-brand-200 px-2 py-0.5 rounded hover:bg-brand-100 transition cursor-pointer"
-                                    >
-                                      <FileText className="h-3 w-3" />
-                                      <span className="truncate max-w-[130px]">{d.fileName}</span>
-                                      <Eye className="h-2.5 w-2.5 opacity-60" />
-                                    </button>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Remarks if rejected or reviewed */}
-                            {(ach.hodRemarks || ach.principalRemarks || ach.rejectionRemarks) && (
-                              <div className="text-[11px] p-2 rounded bg-slate-50 border border-slate-200 text-slate-700 space-y-1">
-                                {ach.hodRemarks && <div><strong>HOD Remarks:</strong> {ach.hodRemarks}</div>}
-                                {ach.principalRemarks && <div><strong>Principal Remarks:</strong> {ach.principalRemarks}</div>}
-                                {ach.rejectionRemarks && <div className="text-rose-700"><strong>Rejection Reason:</strong> {ach.rejectionRemarks}</div>}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 6: SEMESTER TEACHING HISTORY & SYLLABUS
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 2: WEEKLY TIMETABLE MATRIX (MATCHING STAFF WORKLOAD TIMETABLE UI)
                   ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "semester_history" && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200">
-                    <div>
-                      <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
-                        Semester-wise Subject Handling & Teaching Progress
-                      </h3>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Historical syllabus progression, classes allotted vs scheduled vs taken from published timetables.
-                      </p>
-                    </div>
-                    <span className="font-mono text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded">
-                      {semesterAcademicHistory.length} Terms Handled
-                    </span>
+                {activeTab === "timetable" && (
+                  <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-2xs">
+                    {effectiveTimetable ? (
+                      <WorkloadTimetableGrid timetable={effectiveTimetable} embedded />
+                    ) : (
+                      <div className="py-16 text-center text-xs text-slate-400">
+                        No published timetable schedule found for this faculty.
+                      </div>
+                    )}
                   </div>
+                )}
 
-                  {semesterAcademicHistory.length === 0 ? (
-                    <div className="p-10 text-center bg-white rounded-xl border border-slate-200 text-slate-400 text-xs">
-                      No historical semester teaching logs found for this faculty member.
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {semesterAcademicHistory.map((item, idx) => (
-                        <div key={idx} className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3.5">
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono font-bold text-xs bg-brand-50 text-brand-700 px-2 py-0.5 rounded border border-brand-200/50">
-                                  {item.academicYear} &bull; Sem {item.semester}
-                                </span>
-                                <span className="text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
-                                  Sec: {item.sectionName}
-                                </span>
-                                {item.semDuration && (
-                                  <span className="text-[11px] font-mono text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">
-                                    🗓️ {item.semDuration}
-                                  </span>
-                                )}
-                              </div>
-                              <h4 className="font-bold text-slate-900 text-sm mt-1.5">
-                                {item.subjectName} <span className="font-mono font-medium text-slate-500 text-xs">({item.subjectCode})</span>
-                              </h4>
-                            </div>
-
-                            <div className="sm:text-right flex sm:flex-col items-center sm:items-end justify-between gap-1">
-                              <div className="flex items-baseline gap-1.5">
-                                <span className="font-black text-base text-slate-900">{item.completionPercent}%</span>
-                                <span className="text-[11px] font-semibold text-slate-500">Syllabus Progress</span>
-                              </div>
-                              <div className="flex items-center gap-2 text-[10px]">
-                                <span className="font-mono text-slate-500">
-                                  {item.classesTaken} / {item.totalSemesterSlots || item.periodsAllotted * 16} Target Periods
-                                </span>
-                                <span
-                                  className={cn(
-                                    "px-1.5 py-0.2 rounded font-bold",
-                                    item.compliancePercent === 100
-                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                      : "bg-amber-50 text-amber-700 border border-amber-200",
-                                  )}
-                                >
-                                  {item.compliancePercent}% On Pace
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Progress Bar with Target Milestone */}
-                          <div className="space-y-1">
-                            <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-                              <div
-                                className={cn(
-                                  "h-full rounded-full transition-all",
-                                  item.completionPercent >= 75
-                                    ? "bg-emerald-500"
-                                    : item.completionPercent >= 40
-                                      ? "bg-blue-600"
-                                      : "bg-brand-600",
-                                )}
-                                style={{ width: `${Math.min(100, item.completionPercent)}%` }}
-                              />
-                            </div>
-                          </div>
-
-                          {/* Detailed Metric Columns with Variances & Differences */}
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-center text-xs pt-1 border-t border-slate-100">
-                            {/* 1. Allotted Target (Clickable for Day Breakdown) */}
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 3: ATTENDANCE & TEACHING CALENDAR (COMPLETE MONTHLY DRILLDOWN)
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "calendar" && (
+                  <div className="space-y-4">
+                    {/* Month Switcher Toolbar & Monthly Compliance KPI Bar */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-lg border border-slate-200">
                             <button
                               type="button"
+                              onClick={() => shiftMonth(-1)}
+                              className="p-1 rounded text-slate-500 hover:bg-white hover:text-slate-900 transition cursor-pointer"
+                              title="Previous Month"
+                            >
+                              <ChevronLeft className="h-4 w-4" />
+                            </button>
+                            <span className="px-3 font-bold text-xs text-slate-900 font-mono">
+                              {selectedMonth}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => shiftMonth(1)}
+                              className="p-1 rounded text-slate-500 hover:bg-white hover:text-slate-900 transition cursor-pointer"
+                              title="Next Month"
+                            >
+                              <ChevronRight className="h-4 w-4" />
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cur = todayIST.slice(0, 7);
+                              setSelectedMonth(cur);
+                              void loadMonthlyCalendar(cur);
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition cursor-pointer"
+                          >
+                            Current Month
+                          </button>
+                        </div>
+
+                        <div className="text-xs text-slate-500 flex items-center gap-2">
+                          {loadingCalendar && <InlineLoader />}
+                          <span>Showing complete attendance & teaching drilldown for every day of the month.</span>
+                        </div>
+                      </div>
+
+                      {/* Monthly Summary Statistics Strip */}
+                      {monthlyCalendar?.summary && (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-center text-xs">
+                          <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                            <span className="text-[10px] text-slate-400 block">Working Days</span>
+                            <span className="font-bold text-slate-900">{monthlyCalendar.summary.workingDays} Days</span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-100 text-emerald-900">
+                            <span className="text-[10px] text-emerald-600 block">Present</span>
+                            <span className="font-bold">{monthlyCalendar.summary.presentDays} Days</span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-amber-50/70 border border-amber-100 text-amber-900">
+                            <span className="text-[10px] text-amber-600 block">Late</span>
+                            <span className="font-bold">{monthlyCalendar.summary.lateDays} Days</span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-rose-50/70 border border-rose-100 text-rose-900">
+                            <span className="text-[10px] text-rose-600 block">Absent</span>
+                            <span className="font-bold">{monthlyCalendar.summary.absentDays} Days</span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-purple-50/70 border border-purple-100 text-purple-900">
+                            <span className="text-[10px] text-purple-600 block">Leave / OD</span>
+                            <span className="font-bold">{monthlyCalendar.summary.leaveDays + monthlyCalendar.summary.odDays} Days</span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-100 text-blue-900">
+                            <span className="text-[10px] text-blue-600 block">Attendance Rate</span>
+                            <span className="font-bold">{monthlyCalendar.summary.attendancePercent}%</span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-slate-50 border border-slate-100">
+                            <span className="text-[10px] text-slate-400 block">Slots Allocated</span>
+                            <span className="font-bold text-slate-900">{monthlyCalendar.summary.totalSlotsAllocated} Slots</span>
+                          </div>
+                          <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-100 text-emerald-900">
+                            <span className="text-[10px] text-emerald-600 block">Slots Posted</span>
+                            <span className="font-bold">{monthlyCalendar.summary.totalSlotsPosted} ({monthlyCalendar.summary.postingComplianceRate}%)</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* ─── 7-Day Calendar Grid ─── */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-2">
+                      {/* Weekday Headers */}
+                      <div className="grid grid-cols-7 gap-2 text-center text-xs font-bold text-slate-500 uppercase tracking-wider py-1 border-b border-slate-100">
+                        <span className="text-rose-600">Sun</span>
+                        <span>Mon</span>
+                        <span>Tue</span>
+                        <span>Wed</span>
+                        <span>Thu</span>
+                        <span>Fri</span>
+                        <span>Sat</span>
+                      </div>
+
+                      {/* Month Days Grid */}
+                      <div className="grid grid-cols-7 gap-2">
+                        {/* Empty padding slots before 1st of month */}
+                        {Array.from({ length: firstDayDowIndex }).map((_, idx) => (
+                          <div key={`empty-${idx}`} className="h-24 rounded-lg bg-slate-50/40 border border-dashed border-slate-100" />
+                        ))}
+
+                        {calendarDays.map((day) => {
+                          const isSelected = selectedCalDay?.date === day.date;
+                          const isToday = day.date === todayIST;
+
+                          const statusBg: Record<string, string> = {
+                            present: "bg-emerald-50 text-emerald-800 border-emerald-200",
+                            late: "bg-amber-50 text-amber-800 border-amber-200",
+                            absent: "bg-rose-50 text-rose-800 border-rose-200",
+                            leave: "bg-purple-50 text-purple-800 border-purple-200",
+                            od: "bg-blue-50 text-blue-800 border-blue-200",
+                            weekend: "bg-slate-50 text-slate-400 border-slate-100",
+                            scheduled: "bg-slate-50 text-slate-600 border-slate-200",
+                          };
+
+                          return (
+                            <div
+                              key={day.date}
                               onClick={() => {
-                                setExpandedTargetHistoryIdx(expandedTargetHistoryIdx === idx ? null : idx);
+                                setSelectedCalDay(day);
+                                setDateDetailModalDay(day);
                               }}
                               className={cn(
-                                "p-2 rounded-lg border text-center transition-colors cursor-pointer",
-                                expandedTargetHistoryIdx === idx
-                                  ? "bg-brand-50 border-brand-400 ring-1 ring-brand-300"
-                                  : "bg-slate-50 border-slate-200/80 hover:border-brand-300 hover:bg-brand-50/40",
-                              )}
-                              title="Click to view day-wise semester target breakdown"
-                            >
-                              <span className="text-[10px] text-slate-500 block font-medium">Semester Target</span>
-                              <span className="font-bold text-slate-900 text-sm">
-                                {item.totalSemesterSlots || item.periodsAllotted * 16}
-                              </span>
-                              <span className="text-[9px] text-brand-700 font-semibold block mt-0.5">
-                                {item.periodsAllotted}/wk &bull; {item.semesterWeeks || 16}w · View days
-                              </span>
-                            </button>
-
-                            {/* 2. Scheduled to Date */}
-                            <div className="p-2 rounded-lg bg-blue-50/50 border border-blue-100 text-blue-900">
-                              <span className="text-[10px] text-blue-600 block font-medium">Scheduled</span>
-                              <span className="font-bold text-sm">{item.classesScheduled}</span>
-                              <span className="text-[9px] text-blue-400 block mt-0.5">Calendar Slots</span>
-                            </div>
-
-                            {/* 3. Faculty Present on Class Dates */}
-                            <div className="p-2 rounded-lg bg-emerald-50/50 border border-emerald-100 text-emerald-900">
-                              <span className="text-[10px] text-emerald-600 block font-medium">Faculty Present</span>
-                              <span className="font-bold text-sm">{item.classesPresent}</span>
-                              <span className="text-[9px] text-emerald-500 block mt-0.5">
-                                {item.classesScheduled > 0 ? `${Math.round((item.classesPresent / item.classesScheduled) * 100)}%` : "100%"} Attendance
-                              </span>
-                            </div>
-
-                            {/* 4. Classes Taught / Taken */}
-                            <div className="p-2 rounded-lg bg-purple-50/50 border border-purple-100 text-purple-900">
-                              <span className="text-[10px] text-purple-600 block font-medium">Classes Taught</span>
-                              <span className="font-bold text-sm">{item.classesTaken}</span>
-                              <span className="text-[9px] text-purple-500 block mt-0.5">Attendance Posted</span>
-                            </div>
-
-                            {/* 5. Pending Backlog (Scheduled - Taken) */}
-                            <div
-                              className={cn(
-                                "p-2 rounded-lg border",
-                                item.classesPending > 0
-                                  ? "bg-amber-50 text-amber-900 border-amber-200"
-                                  : "bg-slate-50 text-slate-600 border-slate-100",
+                                "min-h-[105px] p-2 rounded-lg border text-xs flex flex-col justify-between transition cursor-pointer hover:shadow-xs",
+                                isSelected
+                                  ? "ring-2 ring-brand-600 bg-brand-50/20 border-brand-300"
+                                  : isToday
+                                    ? "border-blue-400 bg-blue-50/10"
+                                    : "bg-white border-slate-200 hover:border-slate-300",
                               )}
                             >
-                              <span className="text-[10px] block font-medium">Pending to Post</span>
-                              <span className="font-bold text-sm">{item.classesPending}</span>
-                              <span className="text-[9px] block mt-0.5 text-slate-400">
-                                {item.classesPending > 0 ? "⚠️ Backlog" : "✓ No Backlog"}
-                              </span>
-                            </div>
+                              {/* Day Header: Date number & Today ring */}
+                              <div className="flex items-center justify-between">
+                                <span
+                                  className={cn(
+                                    "font-bold text-xs h-5 w-5 rounded-full flex items-center justify-center",
+                                    isToday ? "bg-brand-600 text-white" : "text-slate-800",
+                                  )}
+                                >
+                                  {day.dayNumber}
+                                </span>
 
-                            {/* 6. Remaining Target Difference (Total Semester Slots - Taken) */}
-                            <div className="p-2 rounded-lg bg-indigo-50/50 border border-indigo-100 text-indigo-900">
-                              <span className="text-[10px] text-indigo-600 block font-medium">Remaining Diff</span>
-                              <span className="font-bold text-sm">
-                                {item.remainingSlots != null
-                                  ? item.remainingSlots
-                                  : Math.max(0, (item.totalSemesterSlots || item.periodsAllotted * 16) - item.classesTaken)}
-                              </span>
-                              <span className="text-[9px] text-indigo-400 block mt-0.5">To Complete Sem</span>
-                            </div>
-                          </div>
-
-                          {/* Expandable Semester Target Calendar */}
-                          {expandedTargetHistoryIdx === idx && (
-                            <SemesterTargetCalendar
-                              item={item}
-                              onClose={() => setExpandedTargetHistoryIdx(null)}
-                            />
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 7: STUDENT FEEDBACK & RATINGS
-                  ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "feedback" && (
-                <div className="space-y-4">
-                  {/* Overall Feedback Summary Card */}
-                  <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-center gap-4">
-                      <div className="h-16 w-16 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col items-center justify-center text-amber-700 shrink-0">
-                        <span className="text-xl font-black">4.8</span>
-                        <div className="flex items-center text-[10px] text-amber-500">★★★★★</div>
-                      </div>
-                      <div>
-                        <h3 className="font-bold text-slate-900 text-sm">Overall Teaching Feedback Score</h3>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          Aggregated rating from anonymous student course evaluation surveys.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                      <div className="text-center sm:text-right">
-                        <span className="font-bold text-slate-900 text-sm block">94%</span>
-                        <span className="text-[11px] text-slate-400">Student Satisfaction</span>
-                      </div>
-                      <div className="text-center sm:text-right border-l pl-3 border-slate-100">
-                        <span className="font-bold text-slate-900 text-sm block">{studentFeedbackHistory.length}</span>
-                        <span className="text-[11px] text-slate-400">Evaluations</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {studentFeedbackHistory.length === 0 ? (
-                    <div className="p-8 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-400 space-y-1">
-                      <p className="font-semibold text-slate-600">Student Feedback in Progress for Current Term</p>
-                      <p>Feedback scores will reflect once end-of-semester student evaluations are published.</p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {studentFeedbackHistory.map((fb, idx) => (
-                        <div key={idx} className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-2">
-                          <div className="flex items-start justify-between">
-                            <div>
-                              <span className="font-mono text-[10px] text-brand-700 font-bold bg-brand-50 px-1.5 py-0.2 rounded border border-brand-200/50">
-                                {fb.academicYear} &bull; Sem {fb.semester}
-                              </span>
-                              <h4 className="font-bold text-slate-900 text-xs mt-1">{fb.subjectName}</h4>
-                              <p className="text-[11px] text-slate-500">Sec: {fb.sectionName} &bull; {fb.branchName}</p>
-                            </div>
-                            <div className="text-right">
-                              <span className="font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded text-xs border border-amber-200 flex items-center gap-1">
-                                ★ {fb.avgRating}
-                              </span>
-                              <span className="text-[10px] text-slate-400 mt-0.5 block">{fb.feedbackCount} Students</span>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 8: SEMESTER-WISE ROLES & RESPONSIBILITIES
-                  ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "roles" && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
-                          Semester & Institutional Responsibilities
-                        </h3>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-700 border border-brand-200">
-                          {semesterRoles.length} Active {semesterRoles.length === 1 ? "Role" : "Roles"}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Institutional leadership, academic section in-charge, student mentoring, and departmental committee responsibilities.
-                      </p>
-                    </div>
-                  </div>
-
-                  {semesterRoles.length === 0 ? (
-                    <div className="p-10 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-400 space-y-1">
-                      <Briefcase className="h-8 w-8 mx-auto text-slate-300 mb-2" />
-                      <p className="font-semibold text-slate-600">No institutional semester roles assigned yet.</p>
-                      <p className="text-[11px] text-slate-400">Class teacher, HOD, principal, mentor, and committee roles will appear here once assigned.</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3.5">
-                      {semesterRoles.map((role) => {
-                        const isExpanded = Boolean(expandedStudentRoleIds[String(role.id)]);
-                        const studentFilter = (studentSearchByRoleId[String(role.id)] || "").toLowerCase().trim();
-                        const filteredStudents = (role.students || []).filter((s) =>
-                          !studentFilter ||
-                          (s.studentName && s.studentName.toLowerCase().includes(studentFilter)) ||
-                          (s.pinNo && s.pinNo.toLowerCase().includes(studentFilter)) ||
-                          (s.admissionNumber && s.admissionNumber.toLowerCase().includes(studentFilter))
-                        );
-
-                        // Icon selection
-                        const RoleIcon =
-                          role.roleType === "class_teacher" ? UserCheck :
-                          role.roleType === "mentor" ? Users :
-                          role.roleType === "hod" ? Award :
-                          role.roleType === "principal" || role.roleType === "vice_principal" ? Crown :
-                          Briefcase;
-
-                        const iconBg =
-                          role.roleType === "class_teacher" ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
-                          role.roleType === "mentor" ? "bg-indigo-50 text-indigo-700 border-indigo-200" :
-                          role.roleType === "hod" ? "bg-purple-50 text-purple-700 border-purple-200" :
-                          role.roleType === "principal" || role.roleType === "vice_principal" ? "bg-amber-50 text-amber-700 border-amber-200" :
-                          "bg-blue-50 text-blue-700 border-blue-200";
-
-                        return (
-                          <div key={role.id} className="bg-white rounded-xl border border-slate-200 p-4.5 shadow-2xs space-y-3 transition-all hover:border-slate-300">
-                            {/* Card Header */}
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="flex items-start gap-3">
-                                <div className={cn("p-2 rounded-lg border shrink-0 mt-0.5", iconBg)}>
-                                  <RoleIcon className="h-5 w-5" />
-                                </div>
-                                <div className="space-y-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <h4 className="font-bold text-slate-900 text-sm">{role.roleName}</h4>
-                                    {role.category && (
-                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                                        {role.category}
-                                      </span>
-                                    )}
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 capitalize">
-                                      {role.status}
-                                    </span>
-                                    {role.source && (
-                                      <span className="px-2 py-0.5 rounded-full text-[9px] font-medium bg-blue-50 text-blue-700 border border-blue-100">
-                                        {role.source}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                                    {role.college && <span className="font-semibold text-slate-700">{role.college}</span>}
-                                    {role.college && role.department && <span>&bull;</span>}
-                                    {role.department && <span className="font-semibold text-slate-700">{role.department}</span>}
-                                    <span>&bull;</span>
-                                    <span>AY: <strong className="text-slate-700">{role.academicYear}</strong></span>
-                                    {role.semester && (
-                                      <>
-                                        <span>&bull;</span>
-                                        <span>Sem: <strong className="text-slate-700">{role.semester}</strong></span>
-                                      </>
-                                    )}
-                                    {role.section && (
-                                      <>
-                                        <span>&bull;</span>
-                                        <span>Sec: <strong className="text-brand-700">{role.section}</strong></span>
-                                      </>
-                                    )}
-                                  </div>
-                                </div>
+                                {/* Attendance Badge */}
+                                <span
+                                  className={cn(
+                                    "px-1.5 py-0.2 rounded-full text-[9px] font-bold border truncate max-w-[70px]",
+                                    statusBg[day.attendance.status] || "bg-slate-50 text-slate-600",
+                                  )}
+                                >
+                                  {day.attendance.displayStatus}
+                                </span>
                               </div>
 
-                              {role.canDelete !== false && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteRole(role.id)}
-                                  className="text-slate-400 hover:text-rose-600 transition cursor-pointer p-1 rounded hover:bg-rose-50"
-                                  title="Remove role assignment"
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
-                              )}
-                            </div>
-
-                            {/* Student Scope & Cohort Callout */}
-                            {role.studentScope && (
-                              <div className="bg-slate-50/80 rounded-lg p-3 border border-slate-200/80 space-y-2">
-                                <div className="flex items-center justify-between gap-2 flex-wrap">
-                                  <div className="flex items-center gap-2">
-                                    <GraduationCap className="h-4 w-4 text-brand-600 shrink-0" />
-                                    <div>
-                                      <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                                        Student Oversight &amp; Target Cohort
-                                      </span>
-                                      <p className="text-xs font-semibold text-slate-800">
-                                        {role.studentScope}
-                                      </p>
-                                    </div>
+                              {/* Attendance Timings */}
+                              <div className="py-1">
+                                {day.attendance.checkInTime ? (
+                                  <div className="font-mono text-[9px] text-slate-600 truncate">
+                                    {day.attendance.checkInTime}
+                                    {day.attendance.checkOutTime ? ` - ${day.attendance.checkOutTime}` : ""}
                                   </div>
+                                ) : (
+                                  <div className="text-[9px] text-slate-300 italic">—</div>
+                                )}
+                              </div>
 
-                                  {role.students && role.students.length > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setExpandedStudentRoleIds((prev) => ({
-                                          ...prev,
-                                          [String(role.id)]: !prev[String(role.id)],
-                                        }))
-                                      }
-                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 hover:border-slate-400 transition cursor-pointer shadow-2xs"
-                                    >
-                                      <Users className="h-3.5 w-3.5 text-brand-600" />
-                                      <span>
-                                        {isExpanded ? "Hide Student Roster" : `View ${role.students.length} Students Roster`}
-                                      </span>
-                                      {isExpanded ? (
-                                        <ChevronUp className="h-3.5 w-3.5 text-slate-500" />
-                                      ) : (
-                                        <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
-                                      )}
-                                    </button>
-                                  )}
-                                </div>
-
-                                {/* Expanded Student Roster Table */}
-                                {isExpanded && role.students && role.students.length > 0 && (
-                                  <div className="pt-2 border-t border-slate-200 space-y-2">
-                                    <div className="flex items-center justify-between gap-2">
-                                      <span className="text-[11px] font-semibold text-slate-600">
-                                        Assigned Student List ({filteredStudents.length} of {role.students.length})
-                                      </span>
-                                      <div className="relative w-48">
-                                        <Search className="h-3 w-3 absolute left-2 top-2 text-slate-400" />
-                                        <input
-                                          type="text"
-                                          placeholder="Filter by name / PIN..."
-                                          value={studentSearchByRoleId[String(role.id)] || ""}
-                                          onChange={(e) =>
-                                            setStudentSearchByRoleId((prev) => ({
-                                              ...prev,
-                                              [String(role.id)]: e.target.value,
-                                            }))
-                                          }
-                                          className="w-full text-[11px] pl-6 pr-2 py-1 rounded border border-slate-200 bg-white focus:outline-brand-500"
-                                        />
-                                      </div>
-                                    </div>
-
-                                    <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white">
-                                      <table className="w-full text-left text-[11px] border-collapse">
-                                        <thead className="bg-slate-100/80 sticky top-0 border-b border-slate-200 text-slate-600 font-semibold">
-                                          <tr>
-                                            <th className="py-1.5 px-3 w-10">#</th>
-                                            <th className="py-1.5 px-3">PIN Number</th>
-                                            <th className="py-1.5 px-3">Student Name</th>
-                                            <th className="py-1.5 px-3">Roll / Admission</th>
-                                            <th className="py-1.5 px-3">Class / Section</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-100">
-                                          {filteredStudents.map((st, idx) => (
-                                            <tr key={st.id || idx} className="hover:bg-slate-50/60">
-                                              <td className="py-1.5 px-3 text-slate-400">{idx + 1}</td>
-                                              <td className="py-1.5 px-3 font-mono font-bold text-slate-900">
-                                                {st.pinNo || "—"}
-                                              </td>
-                                              <td className="py-1.5 px-3 font-medium text-slate-800">
-                                                {st.studentName || "—"}
-                                              </td>
-                                              <td className="py-1.5 px-3 text-slate-500 font-mono text-[10px]">
-                                                {st.admissionNumber || "—"}
-                                              </td>
-                                              <td className="py-1.5 px-3">
-                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
-                                                  {st.branch || role.department || "DECE"}{st.currentYear ? ` Yr ${st.currentYear}` : ""}{st.section ? ` - Sec ${st.section}` : ""}
-                                                </span>
-                                              </td>
-                                            </tr>
-                                          ))}
-                                          {filteredStudents.length === 0 && (
-                                            <tr>
-                                              <td colSpan={5} className="py-4 text-center text-slate-400 text-xs">
-                                                No students matched the filter.
-                                              </td>
-                                            </tr>
-                                          )}
-                                        </tbody>
-                                      </table>
-                                    </div>
+                              {/* Teaching Slots Allocation & Posting Pill */}
+                              <div className="pt-1 border-t border-slate-100">
+                                {day.isWeekend ? (
+                                  <span className="text-[9px] text-slate-400">Weekly Off</span>
+                                ) : day.teaching.allocatedCount === 0 ? (
+                                  <span className="text-[9px] text-slate-400">0 Slots (Free)</span>
+                                ) : (
+                                  <div
+                                    className={cn(
+                                      "px-1.5 py-0.5 rounded text-[9px] font-semibold flex items-center justify-between border",
+                                      day.teaching.postedCount === day.teaching.allocatedCount && day.teaching.allocatedCount > 0
+                                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                        : day.teaching.postedCount > 0
+                                          ? "bg-blue-50 text-blue-800 border-blue-200"
+                                          : "bg-amber-50 text-amber-800 border-amber-200",
+                                    )}
+                                  >
+                                    <span>{day.teaching.allocatedCount} Slots</span>
+                                    <span className="font-mono">
+                                      {day.teaching.postedCount}/{day.teaching.allocatedCount}p
+                                    </span>
                                   </div>
                                 )}
                               </div>
-                            )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
 
-                            {/* Duties & Responsibilities */}
-                            {role.responsibilities && (
-                              <p className="text-xs text-slate-600 bg-slate-50/60 p-2.5 rounded-lg border border-slate-100 leading-relaxed">
-                                {role.responsibilities}
+                    {/* ─── Selected Day Complete Drilldown Card ─── */}
+                    {selectedCalDay && (
+                      <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-4 animate-in fade-in duration-150">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                          <div className="flex items-center gap-3">
+                            <div className="h-10 w-10 rounded-xl bg-brand-50 border border-brand-200 text-brand-700 flex flex-col items-center justify-center font-bold">
+                              <span className="text-xs uppercase">{selectedCalDay.dayOfWeek}</span>
+                              <span className="text-sm leading-none">{selectedCalDay.dayNumber}</span>
+                            </div>
+                            <div>
+                              <h3 className="font-bold text-sm text-slate-900">
+                                Day Drilldown: {selectedCalDay.date} ({selectedCalDay.dayOfWeek})
+                              </h3>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                Status: <strong className="text-slate-800">{selectedCalDay.attendance.displayStatus}</strong>
+                                {selectedCalDay.attendance.checkInTime ? ` • Check-in: ${selectedCalDay.attendance.checkInTime}` : ""}
+                                {selectedCalDay.attendance.checkOutTime ? ` • Check-out: ${selectedCalDay.attendance.checkOutTime}` : ""}
+                                {selectedCalDay.attendance.punchCount > 0 ? ` • ${selectedCalDay.attendance.punchCount} Punches` : ""}
                               </p>
-                            )}
-
-                            {/* Footer / Meta */}
-                            <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-3 pt-1 border-t border-slate-100">
-                              <span>Assigned By: <strong className="text-slate-600">{role.assignedBy || "Principal / Management"}</strong></span>
-                              {role.startDate && (
-                                <>
-                                  <span>&bull;</span>
-                                  <span>Tenure: <strong className="text-slate-600">{role.startDate}</strong> to <strong className="text-slate-600">{role.endDate || "Present"}</strong></span>
-                                </>
-                              )}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
 
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 9: SERVICE DOCUMENTS
-                  ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "documents" && (
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200">
-                    <div>
-                      <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
-                        Official Faculty Service Documents
-                      </h3>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Appointment letters, joining records, qualification degrees, certificates.
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      onClick={() => setIsUploadDocOpen(true)}
-                      className="gap-1.5 text-xs rounded-lg cursor-pointer"
-                    >
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>Upload Document</span>
-                    </Button>
-                  </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
+                              {selectedCalDay.teaching.allocatedCount} Slots Allocated
+                            </span>
+                            <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                              {selectedCalDay.teaching.postedCount} Posted
+                            </span>
+                            {selectedCalDay.teaching.pendingCount > 0 && (
+                              <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                                {selectedCalDay.teaching.pendingCount} Pending
+                              </span>
+                            )}
+                          </div>
+                        </div>
 
-                  {documents.length === 0 ? (
-                    <div className="p-10 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-400">
-                      No service documents uploaded for this faculty member.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                      {documents.map((doc) => (
-                        <div key={doc.id} className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <FileText className="h-5 w-5 text-brand-600 shrink-0" />
-                              <div className="min-w-0">
-                                <h4 className="font-bold text-xs text-slate-900 truncate" title={doc.title}>
-                                  {doc.title}
-                                </h4>
-                                <span className="text-[10px] text-slate-400 capitalize">{doc.documentType.replace(/_/g, " ")}</span>
-                              </div>
+                        {/* Day's Slot-by-Slot Table */}
+                        <div className="space-y-2">
+                          <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                            Slot-wise Class Allocation & Posting Breakdown
+                          </h4>
+
+                          {selectedCalDay.teaching.slots.length === 0 ? (
+                            <div className="p-6 text-center text-xs text-slate-400 bg-slate-50 rounded-lg">
+                              {selectedCalDay.isWeekend ? "Sunday — No teaching slots scheduled." : "No slots allotted for this faculty on this day (Free Day)."}
                             </div>
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
-                              Verified
+                          ) : (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                              {selectedCalDay.teaching.slots.map((slot, idx) => (
+                                <div
+                                  key={idx}
+                                  className={cn(
+                                    "p-3 rounded-lg border text-xs space-y-1.5 transition",
+                                    slot.isPosted
+                                      ? "bg-emerald-50/50 border-emerald-200"
+                                      : "bg-slate-50/70 border-slate-200",
+                                  )}
+                                >
+                                  <div className="flex items-center justify-between">
+                                    <span className="font-mono font-bold text-xs bg-white text-slate-800 px-2 py-0.5 rounded border border-slate-200">
+                                      {slot.slotLabel}
+                                    </span>
+                                    <span className="text-slate-500 font-mono text-[11px]">
+                                      {slot.startTime || "—"} - {slot.endTime || "—"}
+                                    </span>
+                                  </div>
+
+                                  <div className="font-bold text-slate-900 truncate" title={slot.subjectName}>
+                                    {slot.subjectName}
+                                  </div>
+
+                                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                                    <span className="font-mono text-brand-700 font-semibold">{slot.subjectCode || "—"}</span>
+                                    <span>Sec: {slot.sectionName || "A"}</span>
+                                  </div>
+
+                                  <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                                    {slot.substitutionType === "taken_by_substitute" ? (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-purple-700 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-200">
+                                        <ArrowRightLeft className="h-3 w-3 text-purple-600" />
+                                        <span>Substituted &bull; {slot.postedByName ? `Taken by ${slot.postedByName}` : "Taken by Substitute"}</span>
+                                      </span>
+                                    ) : slot.substitutionType === "covered_as_substitute" ? (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                                        <Users className="h-3 w-3 text-blue-600" />
+                                        <span>Substituted &bull; {slot.allottedFacultyName ? `Covered for ${slot.allottedFacultyName}` : "Covered as Substitute"}</span>
+                                      </span>
+                                    ) : slot.substitutionType === "assigned_substitute" ? (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                                        <ArrowRightLeft className="h-3 w-3 text-amber-600" />
+                                        <span>Substitute Assigned: {slot.postedByName}</span>
+                                      </span>
+                                    ) : slot.isPosted ? (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 text-[11px]">
+                                        <CheckCircle className="h-3 w-3" /> Posted (Self)
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 font-semibold text-amber-700 text-[11px]">
+                                        <Clock className="h-3 w-3" /> Pending Posting
+                                      </span>
+                                    )}
+                                    {slot.postedAt && (
+                                      <span className="text-[10px] text-slate-400 font-mono">
+                                        {slot.postedAt.split(" ")[1] || ""}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Day's In & Out Thumb Only */}
+                        {(selectedCalDay.attendance.checkInTime || (selectedCalDay.attendance.punches && selectedCalDay.attendance.punches.length > 0)) && (
+                          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-3 text-xs">
+                            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                              Biometric:
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 font-mono font-semibold">
+                              <Fingerprint className="h-3.5 w-3.5 text-emerald-600" />
+                              <span>In: {selectedCalDay.attendance.checkInTime || selectedCalDay.attendance.punches?.[0]?.time || "—"}</span>
+                              {selectedCalDay.attendance.punches?.[0]?.device && (
+                                <span className="text-[10px] text-slate-500 font-sans font-normal">({selectedCalDay.attendance.punches[0].device})</span>
+                              )}
+                            </span>
+                            {selectedCalDay.attendance.checkOutTime && (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 border border-blue-200 font-mono font-semibold">
+                                <Fingerprint className="h-3.5 w-3.5 text-blue-600" />
+                                <span>Out: {selectedCalDay.attendance.checkOutTime}</span>
+                                {selectedCalDay.attendance.punches && selectedCalDay.attendance.punches.length > 1 && selectedCalDay.attendance.punches[selectedCalDay.attendance.punches.length - 1]?.device && (
+                                  <span className="text-[10px] text-slate-500 font-sans font-normal">({selectedCalDay.attendance.punches[selectedCalDay.attendance.punches.length - 1].device})</span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 4: HRMS EMPLOYMENT & IDENTITY (LIVE HRMS DATA)
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "personal" && (
+                  <div className="space-y-4">
+                    {/* Live HRMS Notice Banner */}
+                    <div className="flex items-center justify-between p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/70 text-emerald-900 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <Sparkles className="h-4 w-4 text-emerald-600 shrink-0" />
+                        <div>
+                          <span className="font-bold">Live Synchronized Record from Campo HRMS Master</span>
+                          <p className="text-[11px] text-emerald-700 mt-0.5">
+                            Personal, demographic, and appointment records are dynamically read from the centralized HRMS database. No duplicate data entry required.
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-mono text-[11px] font-bold bg-white text-emerald-800 px-2 py-1 rounded border border-emerald-200 shrink-0">
+                        ID: {staff.code}
+                      </span>
+                    </div>
+
+                    {/* 4 Distinct Faculty Information Cards */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {/* Card 1: Institutional & Appointment Profile */}
+                      <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                        <div className="flex items-center gap-2 pb-2 border-b border-slate-100 text-brand-700">
+                          <Building2 className="h-4 w-4" />
+                          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                            Institutional Appointment
+                          </h3>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-y-3 text-xs">
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Employee ID</span>
+                            <span className="font-mono font-bold text-slate-900">{staff.code}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Official Designation</span>
+                            <span className="font-semibold text-slate-800">{staff.designation}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Academic Department</span>
+                            <span className="font-semibold text-slate-800">{staff.department || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Institution / Campus</span>
+                            <span className="font-semibold text-slate-800">{staff.college || staff.division}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Date of Joining</span>
+                            <span className="font-semibold text-slate-900">{personal?.dateOfJoining || staff.dateOfJoining || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Employment Status</span>
+                            <span className="font-semibold text-emerald-700">{personal?.employmentStatus || "Active"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Employee Group</span>
+                            <span className="font-semibold text-brand-700">{staff.employeeGroup || "Teaching Faculty"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Reporting Authority</span>
+                            <span className="font-semibold text-slate-800">{personal?.reportingOfficer || "Principal / HOD"}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Card 2: Personal & Demographics */}
+                      <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                        <div className="flex items-center gap-2 pb-2 border-b border-slate-100 text-purple-700">
+                          <User className="h-4 w-4" />
+                          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                            Personal & Demographics
+                          </h3>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-y-3 text-xs">
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Full Name</span>
+                            <span className="font-semibold text-slate-900">{staff.name}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Gender</span>
+                            <span className="font-semibold text-slate-800">{personal?.gender || staff.gender || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Date of Birth</span>
+                            <span className="font-semibold text-slate-900">{personal?.dob || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Blood Group</span>
+                            <span className="font-semibold text-rose-700">{personal?.bloodGroup || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Marital Status</span>
+                            <span className="font-semibold text-slate-800">{personal?.maritalStatus || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Nationality</span>
+                            <span className="font-semibold text-slate-800">{personal?.nationality || "Indian"}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Card 3: Contact & Communication */}
+                      <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                        <div className="flex items-center gap-2 pb-2 border-b border-slate-100 text-blue-700">
+                          <Mail className="h-4 w-4" />
+                          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                            Contact & Communication
+                          </h3>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 text-xs">
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Official / Primary Email</span>
+                            <span className="font-medium text-slate-900 truncate block">{personal?.officialEmail || staff.email || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Personal Email</span>
+                            <span className="font-medium text-slate-900 truncate block">{personal?.personalEmail || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Mobile Number</span>
+                            <span className="font-mono font-medium text-slate-900">{personal?.mobileNumber || staff.phone || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Emergency Contact</span>
+                            <span className="font-medium text-slate-900">
+                              {personal?.emergencyContactName ? `${personal.emergencyContactName} (${personal.emergencyContactPhone || ""})` : "—"}
                             </span>
                           </div>
-
-                          <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-xs">
-                            <span className="text-[11px] text-slate-400 truncate max-w-[120px]">{doc.fileName}</span>
-                            <button
-                              type="button"
-                              onClick={() => setDocumentPreviewTarget({ title: doc.title, url: doc.fileUrl, type: doc.fileType })}
-                              className="text-[11px] font-semibold text-brand-600 hover:underline flex items-center gap-1 cursor-pointer"
-                            >
-                              <Eye className="h-3 w-3" /> View
-                            </button>
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-400 block text-[11px]">Residential Address</span>
+                            <span className="font-medium text-slate-800">
+                              {personal?.currentAddress || "—"}, {personal?.district || ""}, {personal?.state || ""} {personal?.pincode ? `- ${personal.pincode}` : ""}
+                            </span>
                           </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* ══════════════════════════════════════════════════════════════════════
-                  TAB 10: CAREER JOURNEY & APPROVAL AUDIT
-                  ══════════════════════════════════════════════════════════════════════ */}
-              {activeTab === "approvals" && (
-                <div className="space-y-4">
-                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
-                    <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider mb-2">
-                      Academic Career Milestone Timeline
-                    </h3>
-                    <div className="relative pl-6 space-y-4 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200 text-xs">
-                      <div className="relative">
-                        <span className="absolute -left-6 top-1 h-3 w-3 rounded-full bg-brand-600 ring-4 ring-white" />
-                        <div className="font-bold text-slate-900">Current Tenure & Responsibilities</div>
-                        <p className="text-slate-500 text-[11px]">Active {staff.designation} in {staff.department} ({staff.college})</p>
                       </div>
 
-                      {careerHistory.map((item, idx) => (
-                        <div key={idx} className="relative">
-                          <span className="absolute -left-6 top-1 h-3 w-3 rounded-full bg-slate-400 ring-4 ring-white" />
-                          <div className="font-semibold text-slate-800 capitalize">{item.eventType.replace(/_/g, " ")}: {item.designation}</div>
-                          <p className="text-slate-500 text-[11px]">{item.eventDate}: {item.department} ({item.college}) {item.remarks ? `&bull; ${item.remarks}` : ""}</p>
+                      {/* Card 4: Academic Background & Statutory Identity */}
+                      <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs space-y-3">
+                        <div className="flex items-center gap-2 pb-2 border-b border-slate-100 text-amber-700">
+                          <GraduationCap className="h-4 w-4" />
+                          <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                            Qualifications & Statutory IDs
+                          </h3>
                         </div>
-                      ))}
 
-                      <div className="relative">
-                        <span className="absolute -left-6 top-1 h-3 w-3 rounded-full bg-emerald-600 ring-4 ring-white" />
-                        <div className="font-bold text-slate-900">Date of Joining Campo Educational Group</div>
-                        <p className="text-slate-500 text-[11px]">{personal?.dateOfJoining || staff.dateOfJoining || "Initial Appointment"}</p>
+                        <div className="grid grid-cols-2 gap-y-3 text-xs">
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Highest Degree</span>
+                            <span className="font-bold text-slate-900">{personal?.highestQualification || staff.qualification || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Specialization</span>
+                            <span className="font-medium text-slate-800">{personal?.specialization || "Engineering"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Total Experience</span>
+                            <span className="font-medium text-slate-900">{personal?.totalExperienceYears ? `${personal.totalExperienceYears} Years` : "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">PAN Card</span>
+                            <span className="font-mono font-semibold text-slate-800">{personal?.panNumber || "—"}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">Aadhaar Number</span>
+                            <span className="font-mono font-semibold text-slate-800">
+                              {personal?.aadhaarNumber ? `•••• •••• ${personal.aadhaarNumber.slice(-4)}` : "—"}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block text-[11px]">UAN / PF Number</span>
+                            <span className="font-mono text-slate-800">{personal?.uanNumber || personal?.pfNumber || "—"}</span>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
+                )}
 
-                  {/* Audit History of Achievement Reviews */}
-                  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
-                    <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
-                      Achievement Approval Audit Trail
-                    </h3>
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 5: CERTIFICATIONS, RESEARCH & ACHIEVEMENTS
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "achievements" && (
+                  <div className="space-y-4">
+                    {/* Achievements Section Header */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2.5 rounded-xl bg-sky-50 text-brand-700 border border-sky-200/70 shrink-0">
+                          <Award className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm sm:text-base font-bold text-slate-900">Achievements</h3>
+                          <p className="text-xs text-slate-500">
+                            Record your awards, certificates, trainings and other accomplishments.
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setIsAddAchievementOpen(true)}
+                        className="gap-1.5 text-xs rounded-xl px-4 py-2 bg-[#08356e] hover:bg-[#062a57] text-white shadow-sm self-start sm:self-auto"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Submit New Achievement</span>
+                      </Button>
+                    </div>
 
-                    {approvalHistory.length === 0 ? (
-                      <p className="text-xs text-slate-400 text-center py-4">No approval events logged yet.</p>
+                    {/* Top Filter Strip */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                          <Filter className="h-3 w-3" /> Filter:
+                        </span>
+                        <select
+                          value={achievementCatFilter}
+                          onChange={(e) => setAchievementCatFilter(e.target.value)}
+                          className="py-1.5 px-3 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-800 outline-none focus:border-brand-600"
+                        >
+                          <option value="all">All Categories ({achievements.length})</option>
+                          {ACHIEVEMENT_CATEGORIES.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+
+                        <select
+                          value={achievementStatusFilter}
+                          onChange={(e) => setAchievementStatusFilter(e.target.value)}
+                          className="py-1.5 px-3 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-800 outline-none focus:border-brand-600"
+                        >
+                          <option value="all">All Statuses</option>
+                          <option value="approved">Approved / Verified</option>
+                          <option value="pending_hod">Pending HOD Review</option>
+                          <option value="pending_principal">Pending Principal Approval</option>
+                          <option value="submitted">Submitted</option>
+                          <option value="rejected">Rejected</option>
+                        </select>
+                      </div>
+
+                      <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setAchievementViewMode("list")}
+                          className={cn(
+                            "p-1.5 rounded-lg transition cursor-pointer",
+                            achievementViewMode === "list"
+                              ? "bg-[#08356e] text-white shadow-2xs"
+                              : "text-slate-500 hover:text-slate-800",
+                          )}
+                          title="List view"
+                        >
+                          <List className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAchievementViewMode("grid")}
+                          className={cn(
+                            "p-1.5 rounded-lg transition cursor-pointer",
+                            achievementViewMode === "grid"
+                              ? "bg-[#08356e] text-white shadow-2xs"
+                              : "text-slate-500 hover:text-slate-800",
+                          )}
+                          title="Grid view"
+                        >
+                          <Grid className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {filteredAchievements.length === 0 ? (
+                      <div className="p-12 text-center bg-white rounded-2xl border border-slate-200 space-y-3">
+                        <Award className="h-10 w-10 text-slate-300 mx-auto" />
+                        <h4 className="font-bold text-slate-800 text-sm">No Achievements Found</h4>
+                        <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                          Record professional publications, certifications, patents, books, and FDP participations for verification by HOD and Principal.
+                        </p>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setIsAddAchievementOpen(true)}
+                        >
+                          + Submit Achievement
+                        </Button>
+                      </div>
                     ) : (
-                      <div className="space-y-2 text-xs">
-                        {approvalHistory.map((hist) => (
-                          <div key={hist.id} className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/50 flex items-center justify-between">
-                            <div>
-                              <span className="font-bold text-slate-900 capitalize">{hist.action.replace(/_/g, " ")}</span> &bull; <span className="font-semibold text-slate-700">{hist.achievementTitle}</span>
-                              <div className="text-[11px] text-slate-500 mt-0.5">
-                                By {hist.actorName} ({hist.actorRole}) &bull; {hist.createdAt}
+                      <div
+                        className={cn(
+                          achievementViewMode === "grid"
+                            ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+                            : "space-y-3",
+                        )}
+                      >
+                        {filteredAchievements.map((ach) => {
+                          const statusColors: Record<string, string> = {
+                            approved: "bg-emerald-50 text-emerald-800 border-emerald-200",
+                            pending_hod: "bg-amber-50 text-amber-800 border-amber-200",
+                            pending_principal: "bg-blue-50 text-blue-800 border-blue-200",
+                            submitted: "bg-slate-100 text-slate-700 border-slate-200",
+                            rejected: "bg-rose-50 text-rose-800 border-rose-200",
+                          };
+
+                          const accentBorderColors: Record<string, string> = {
+                            approved: "border-l-emerald-500",
+                            pending_hod: "border-l-amber-500",
+                            pending_principal: "border-l-blue-500",
+                            submitted: "border-l-slate-400",
+                            rejected: "border-l-rose-500",
+                          };
+
+                          const statusLabels: Record<string, string> = {
+                            approved: "Verified & Approved",
+                            pending_hod: "Pending HOD Review",
+                            pending_principal: "Pending Principal Approval",
+                            submitted: "Submitted",
+                            rejected: "Rejected",
+                          };
+
+                          return (
+                            <div
+                              key={ach.id}
+                              className={cn(
+                                "bg-white rounded-2xl border border-slate-200 border-l-4 p-4 shadow-2xs hover:border-slate-300 transition space-y-3",
+                                accentBorderColors[ach.status] || "border-l-brand-600",
+                              )}
+                            >
+                              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200/50">
+                                      {ach.category}
+                                    </span>
+                                    <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-bold border", statusColors[ach.status] || "bg-slate-100 text-slate-700")}>
+                                      {statusLabels[ach.status] || ach.status}
+                                    </span>
+                                    {ach.academicYear && (
+                                      <span className="text-[10px] text-slate-400 font-mono">
+                                        AY: {ach.academicYear} (Sem {ach.semester || 1})
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <h4 className="font-bold text-slate-900 text-sm">
+                                    {ach.title}
+                                  </h4>
+
+                                  {(ach.publicationName || ach.issuingOrganization) && (
+                                    <p className="text-xs text-slate-600 font-medium">
+                                      {ach.publicationName} {ach.issuingOrganization ? `&bull; ${ach.issuingOrganization}` : ""}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="shrink-0 flex items-center gap-1.5 pt-1 sm:pt-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => setReviewAchievementTarget(ach)}
+                                    className="text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 px-2.5 py-1 rounded-md transition cursor-pointer"
+                                  >
+                                    Review
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteAchievement(ach.id)}
+                                    className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                    title="Delete record"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {ach.description && (
+                                <p className="text-xs text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-100">
+                                  {ach.description}
+                                </p>
+                              )}
+
+                              {/* Metadata line: DOI, Publication Date, Supporting docs */}
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 text-xs text-slate-500">
+                                <div className="flex flex-wrap items-center gap-3">
+                                  {ach.publicationDate && (
+                                    <span>Date: <strong className="text-slate-700">{ach.publicationDate}</strong></span>
+                                  )}
+                                  {ach.certificateNumberOrDoi && (
+                                    <span>DOI / Ref: <strong className="font-mono text-slate-700">{ach.certificateNumberOrDoi}</strong></span>
+                                  )}
+                                </div>
+
+                                {ach.documents && ach.documents.length > 0 && (
+                                  <div className="flex items-center gap-1.5">
+                                    {ach.documents.map((d) => (
+                                      <button
+                                        key={d.id}
+                                        type="button"
+                                        onClick={() => setDocumentPreviewTarget({ title: d.fileName, url: d.fileUrl, type: d.fileType })}
+                                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 bg-brand-50/70 border border-brand-200 px-2 py-0.5 rounded hover:bg-brand-100 transition cursor-pointer"
+                                      >
+                                        <FileText className="h-3 w-3" />
+                                        <span className="truncate max-w-[130px]">{d.fileName}</span>
+                                        <Eye className="h-2.5 w-2.5 opacity-60" />
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Remarks if rejected or reviewed */}
+                              {(ach.hodRemarks || ach.principalRemarks || ach.rejectionRemarks) && (
+                                <div className="text-[11px] p-2 rounded bg-slate-50 border border-slate-200 text-slate-700 space-y-1">
+                                  {ach.hodRemarks && <div><strong>HOD Remarks:</strong> {ach.hodRemarks}</div>}
+                                  {ach.principalRemarks && <div><strong>Principal Remarks:</strong> {ach.principalRemarks}</div>}
+                                  {ach.rejectionRemarks && <div className="text-rose-700"><strong>Rejection Reason:</strong> {ach.rejectionRemarks}</div>}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 6: SEMESTER TEACHING HISTORY & SYLLABUS
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "semester_history" && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200">
+                      <div>
+                        <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
+                          Semester-wise Subject Handling & Teaching Progress
+                        </h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Historical syllabus progression, classes allotted vs scheduled vs taken from published timetables.
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded">
+                        {semesterAcademicHistory.length} Terms Handled
+                      </span>
+                    </div>
+
+                    {semesterAcademicHistory.length === 0 ? (
+                      <div className="p-10 text-center bg-white rounded-xl border border-slate-200 text-slate-400 text-xs">
+                        No historical semester teaching logs found for this faculty member.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {semesterAcademicHistory.map((item, idx) => (
+                          <div key={idx} className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3.5">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono font-bold text-xs bg-brand-50 text-brand-700 px-2 py-0.5 rounded border border-brand-200/50">
+                                    {item.academicYear} &bull; Sem {item.semester}
+                                  </span>
+                                  <span className="text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded">
+                                    Sec: {item.sectionName}
+                                  </span>
+                                  {item.semDuration && (
+                                    <span className="text-[11px] font-mono text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded">
+                                      🗓️ {item.semDuration}
+                                    </span>
+                                  )}
+                                </div>
+                                <h4 className="font-bold text-slate-900 text-sm mt-1.5">
+                                  {item.subjectName} <span className="font-mono font-medium text-slate-500 text-xs">({item.subjectCode})</span>
+                                </h4>
+                              </div>
+
+                              <div className="sm:text-right flex sm:flex-col items-center sm:items-end justify-between gap-1">
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="font-black text-base text-slate-900">{item.completionPercent}%</span>
+                                  <span className="text-[11px] font-semibold text-slate-500">Syllabus Progress</span>
+                                </div>
+                                <div className="flex items-center gap-2 text-[10px]">
+                                  <span className="font-mono text-slate-500">
+                                    {item.classesTaken} / {item.totalSemesterSlots || item.periodsAllotted * 16} Target Periods
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      "px-1.5 py-0.2 rounded font-bold",
+                                      item.compliancePercent === 100
+                                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                        : "bg-amber-50 text-amber-700 border border-amber-200",
+                                    )}
+                                  >
+                                    {item.compliancePercent}% On Pace
+                                  </span>
+                                </div>
                               </div>
                             </div>
-                            {hist.remarks && (
-                              <span className="text-[11px] text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
-                                {hist.remarks}
-                              </span>
+
+                            {/* Progress Bar with Target Milestone */}
+                            <div className="space-y-1">
+                              <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
+                                <div
+                                  className={cn(
+                                    "h-full rounded-full transition-all",
+                                    item.completionPercent >= 75
+                                      ? "bg-emerald-500"
+                                      : item.completionPercent >= 40
+                                        ? "bg-blue-600"
+                                        : "bg-brand-600",
+                                  )}
+                                  style={{ width: `${Math.min(100, item.completionPercent)}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Detailed Metric Columns with Variances & Differences */}
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-center text-xs pt-1 border-t border-slate-100">
+                              {/* 1. Allotted Target (Clickable for Day Breakdown) */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExpandedTargetHistoryIdx(expandedTargetHistoryIdx === idx ? null : idx);
+                                }}
+                                className={cn(
+                                  "p-2 rounded-lg border text-center transition-colors cursor-pointer",
+                                  expandedTargetHistoryIdx === idx
+                                    ? "bg-brand-50 border-brand-400 ring-1 ring-brand-300"
+                                    : "bg-slate-50 border-slate-200/80 hover:border-brand-300 hover:bg-brand-50/40",
+                                )}
+                                title="Click to view day-wise semester target breakdown"
+                              >
+                                <span className="text-[10px] text-slate-500 block font-medium">Semester Target</span>
+                                <span className="font-bold text-slate-900 text-sm">
+                                  {item.totalSemesterSlots || item.periodsAllotted * 16}
+                                </span>
+                                <span className="text-[9px] text-brand-700 font-semibold block mt-0.5">
+                                  {item.periodsAllotted}/wk &bull; {item.semesterWeeks || 16}w · View days
+                                </span>
+                              </button>
+
+                              {/* 2. Scheduled to Date */}
+                              <div className="p-2 rounded-lg bg-blue-50/50 border border-blue-100 text-blue-900">
+                                <span className="text-[10px] text-blue-600 block font-medium">Scheduled</span>
+                                <span className="font-bold text-sm">{item.classesScheduled}</span>
+                                <span className="text-[9px] text-blue-400 block mt-0.5">Calendar Slots</span>
+                              </div>
+
+                              {/* 3. Faculty Present on Class Dates */}
+                              <div className="p-2 rounded-lg bg-emerald-50/50 border border-emerald-100 text-emerald-900">
+                                <span className="text-[10px] text-emerald-600 block font-medium">Faculty Present</span>
+                                <span className="font-bold text-sm">{item.classesPresent}</span>
+                                <span className="text-[9px] text-emerald-500 block mt-0.5">
+                                  {item.classesScheduled > 0 ? `${Math.round((item.classesPresent / item.classesScheduled) * 100)}%` : "100%"} Attendance
+                                </span>
+                              </div>
+
+                              {/* 4. Classes Taught / Taken */}
+                              <div className="p-2 rounded-lg bg-purple-50/50 border border-purple-100 text-purple-900">
+                                <span className="text-[10px] text-purple-600 block font-medium">Classes Taught</span>
+                                <span className="font-bold text-sm">{item.classesTaken}</span>
+                                <span className="text-[9px] text-purple-500 block mt-0.5">Attendance Posted</span>
+                              </div>
+
+                              {/* 5. Pending Backlog (Scheduled - Taken) */}
+                              <div
+                                className={cn(
+                                  "p-2 rounded-lg border",
+                                  item.classesPending > 0
+                                    ? "bg-amber-50 text-amber-900 border-amber-200"
+                                    : "bg-slate-50 text-slate-600 border-slate-100",
+                                )}
+                              >
+                                <span className="text-[10px] block font-medium">Pending to Post</span>
+                                <span className="font-bold text-sm">{item.classesPending}</span>
+                                <span className="text-[9px] block mt-0.5 text-slate-400">
+                                  {item.classesPending > 0 ? "⚠️ Backlog" : "✓ No Backlog"}
+                                </span>
+                              </div>
+
+                              {/* 6. Remaining Target Difference (Total Semester Slots - Taken) */}
+                              <div className="p-2 rounded-lg bg-indigo-50/50 border border-indigo-100 text-indigo-900">
+                                <span className="text-[10px] text-indigo-600 block font-medium">Remaining Diff</span>
+                                <span className="font-bold text-sm">
+                                  {item.remainingSlots != null
+                                    ? item.remainingSlots
+                                    : Math.max(0, (item.totalSemesterSlots || item.periodsAllotted * 16) - item.classesTaken)}
+                                </span>
+                                <span className="text-[9px] text-indigo-400 block mt-0.5">To Complete Sem</span>
+                              </div>
+                            </div>
+
+                            {/* Expandable Semester Target Calendar */}
+                            {expandedTargetHistoryIdx === idx && (
+                              <SemesterTargetCalendar
+                                item={item}
+                                onClose={() => setExpandedTargetHistoryIdx(null)}
+                              />
                             )}
                           </div>
                         ))}
                       </div>
                     )}
                   </div>
-                </div>
-              )}
-            </main>
-          </div>
-        </>
-      )}
-    </div>
+                )}
+
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 7: STUDENT FEEDBACK & RATINGS
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "feedback" && (
+                  <div className="space-y-4">
+                    {/* Overall Feedback Summary Card */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-4">
+                        <div className="h-16 w-16 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col items-center justify-center text-amber-700 shrink-0">
+                          <span className="text-xl font-black">4.8</span>
+                          <div className="flex items-center text-[10px] text-amber-500">★★★★★</div>
+                        </div>
+                        <div>
+                          <h3 className="font-bold text-slate-900 text-sm">Overall Teaching Feedback Score</h3>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Aggregated rating from anonymous student course evaluation surveys.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <div className="text-center sm:text-right">
+                          <span className="font-bold text-slate-900 text-sm block">94%</span>
+                          <span className="text-[11px] text-slate-400">Student Satisfaction</span>
+                        </div>
+                        <div className="text-center sm:text-right border-l pl-3 border-slate-100">
+                          <span className="font-bold text-slate-900 text-sm block">{studentFeedbackHistory.length}</span>
+                          <span className="text-[11px] text-slate-400">Evaluations</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {studentFeedbackHistory.length === 0 ? (
+                      <div className="p-8 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-400 space-y-1">
+                        <p className="font-semibold text-slate-600">Student Feedback in Progress for Current Term</p>
+                        <p>Feedback scores will reflect once end-of-semester student evaluations are published.</p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {studentFeedbackHistory.map((fb, idx) => (
+                          <div key={idx} className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-2">
+                            <div className="flex items-start justify-between">
+                              <div>
+                                <span className="font-mono text-[10px] text-brand-700 font-bold bg-brand-50 px-1.5 py-0.2 rounded border border-brand-200/50">
+                                  {fb.academicYear} &bull; Sem {fb.semester}
+                                </span>
+                                <h4 className="font-bold text-slate-900 text-xs mt-1">{fb.subjectName}</h4>
+                                <p className="text-[11px] text-slate-500">Sec: {fb.sectionName} &bull; {fb.branchName}</p>
+                              </div>
+                              <div className="text-right">
+                                <span className="font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded text-xs border border-amber-200 flex items-center gap-1">
+                                  ★ {fb.avgRating}
+                                </span>
+                                <span className="text-[10px] text-slate-400 mt-0.5 block">{fb.feedbackCount} Students</span>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 8: SEMESTER-WISE ROLES & RESPONSIBILITIES
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "roles" && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
+                            Semester & Institutional Responsibilities
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand-50 text-brand-700 border border-brand-200">
+                            {semesterRoles.length} Active {semesterRoles.length === 1 ? "Role" : "Roles"}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Institutional leadership, academic section in-charge, student mentoring, and departmental committee responsibilities.
+                        </p>
+                      </div>
+                    </div>
+
+                    {semesterRoles.length === 0 ? (
+                      <div className="p-10 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-400 space-y-1">
+                        <Briefcase className="h-8 w-8 mx-auto text-slate-300 mb-2" />
+                        <p className="font-semibold text-slate-600">No institutional semester roles assigned yet.</p>
+                        <p className="text-[11px] text-slate-400">Class teacher, HOD, principal, mentor, and committee roles will appear here once assigned.</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-3.5">
+                        {semesterRoles.map((role) => {
+                          const isExpanded = Boolean(expandedStudentRoleIds[String(role.id)]);
+                          const studentFilter = (studentSearchByRoleId[String(role.id)] || "").toLowerCase().trim();
+                          const filteredStudents = (role.students || []).filter((s) =>
+                            !studentFilter ||
+                            (s.studentName && s.studentName.toLowerCase().includes(studentFilter)) ||
+                            (s.pinNo && s.pinNo.toLowerCase().includes(studentFilter)) ||
+                            (s.admissionNumber && s.admissionNumber.toLowerCase().includes(studentFilter))
+                          );
+
+                          // Icon selection
+                          const RoleIcon =
+                            role.roleType === "class_teacher" ? UserCheck :
+                              role.roleType === "mentor" ? Users :
+                                role.roleType === "hod" ? Award :
+                                  role.roleType === "principal" || role.roleType === "vice_principal" ? Crown :
+                                    Briefcase;
+
+                          const iconBg =
+                            role.roleType === "class_teacher" ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
+                              role.roleType === "mentor" ? "bg-indigo-50 text-indigo-700 border-indigo-200" :
+                                role.roleType === "hod" ? "bg-purple-50 text-purple-700 border-purple-200" :
+                                  role.roleType === "principal" || role.roleType === "vice_principal" ? "bg-amber-50 text-amber-700 border-amber-200" :
+                                    "bg-blue-50 text-blue-700 border-blue-200";
+
+                          return (
+                            <div key={role.id} className="bg-white rounded-xl border border-slate-200 p-4.5 shadow-2xs space-y-3 transition-all hover:border-slate-300">
+                              {/* Card Header */}
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="flex items-start gap-3">
+                                  <div className={cn("p-2 rounded-lg border shrink-0 mt-0.5", iconBg)}>
+                                    <RoleIcon className="h-5 w-5" />
+                                  </div>
+                                  <div className="space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <h4 className="font-bold text-slate-900 text-sm">{role.roleName}</h4>
+                                      {role.category && (
+                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                                          {role.category}
+                                        </span>
+                                      )}
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 capitalize">
+                                        {role.status}
+                                      </span>
+                                      {role.source && (
+                                        <span className="px-2 py-0.5 rounded-full text-[9px] font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                                          {role.source}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                                      {role.college && <span className="font-semibold text-slate-700">{role.college}</span>}
+                                      {role.college && role.department && <span>&bull;</span>}
+                                      {role.department && <span className="font-semibold text-slate-700">{role.department}</span>}
+                                      <span>&bull;</span>
+                                      <span>AY: <strong className="text-slate-700">{role.academicYear}</strong></span>
+                                      {role.semester && (
+                                        <>
+                                          <span>&bull;</span>
+                                          <span>Sem: <strong className="text-slate-700">{role.semester}</strong></span>
+                                        </>
+                                      )}
+                                      {role.section && (
+                                        <>
+                                          <span>&bull;</span>
+                                          <span>Sec: <strong className="text-brand-700">{role.section}</strong></span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {role.canDelete !== false && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteRole(role.id)}
+                                    className="text-slate-400 hover:text-rose-600 transition cursor-pointer p-1 rounded hover:bg-rose-50"
+                                    title="Remove role assignment"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Student Scope & Cohort Callout */}
+                              {role.studentScope && (
+                                <div className="bg-slate-50/80 rounded-lg p-3 border border-slate-200/80 space-y-2">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-2">
+                                      <GraduationCap className="h-4 w-4 text-brand-600 shrink-0" />
+                                      <div>
+                                        <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                                          Student Oversight &amp; Target Cohort
+                                        </span>
+                                        <p className="text-xs font-semibold text-slate-800">
+                                          {role.studentScope}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    {role.students && role.students.length > 0 && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedStudentRoleIds((prev) => ({
+                                            ...prev,
+                                            [String(role.id)]: !prev[String(role.id)],
+                                          }))
+                                        }
+                                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 hover:border-slate-400 transition cursor-pointer shadow-2xs"
+                                      >
+                                        <Users className="h-3.5 w-3.5 text-brand-600" />
+                                        <span>
+                                          {isExpanded ? "Hide Student Roster" : `View ${role.students.length} Students Roster`}
+                                        </span>
+                                        {isExpanded ? (
+                                          <ChevronUp className="h-3.5 w-3.5 text-slate-500" />
+                                        ) : (
+                                          <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
+
+                                  {/* Expanded Student Roster Table */}
+                                  {isExpanded && role.students && role.students.length > 0 && (
+                                    <div className="pt-2 border-t border-slate-200 space-y-2">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="text-[11px] font-semibold text-slate-600">
+                                          Assigned Student List ({filteredStudents.length} of {role.students.length})
+                                        </span>
+                                        <div className="relative w-48">
+                                          <Search className="h-3 w-3 absolute left-2 top-2 text-slate-400" />
+                                          <input
+                                            type="text"
+                                            placeholder="Filter by name / PIN..."
+                                            value={studentSearchByRoleId[String(role.id)] || ""}
+                                            onChange={(e) =>
+                                              setStudentSearchByRoleId((prev) => ({
+                                                ...prev,
+                                                [String(role.id)]: e.target.value,
+                                              }))
+                                            }
+                                            className="w-full text-[11px] pl-6 pr-2 py-1 rounded border border-slate-200 bg-white focus:outline-brand-500"
+                                          />
+                                        </div>
+                                      </div>
+
+                                      <div className="max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                                        <table className="w-full text-left text-[11px] border-collapse">
+                                          <thead className="bg-slate-100/80 sticky top-0 border-b border-slate-200 text-slate-600 font-semibold">
+                                            <tr>
+                                              <th className="py-1.5 px-3 w-10">#</th>
+                                              <th className="py-1.5 px-3">PIN Number</th>
+                                              <th className="py-1.5 px-3">Student Name</th>
+                                              <th className="py-1.5 px-3">Roll / Admission</th>
+                                              <th className="py-1.5 px-3">Class / Section</th>
+                                            </tr>
+                                          </thead>
+                                          <tbody className="divide-y divide-slate-100">
+                                            {filteredStudents.map((st, idx) => (
+                                              <tr key={st.id || idx} className="hover:bg-slate-50/60">
+                                                <td className="py-1.5 px-3 text-slate-400">{idx + 1}</td>
+                                                <td className="py-1.5 px-3 font-mono font-bold text-slate-900">
+                                                  {st.pinNo || "—"}
+                                                </td>
+                                                <td className="py-1.5 px-3 font-medium text-slate-800">
+                                                  {st.studentName || "—"}
+                                                </td>
+                                                <td className="py-1.5 px-3 text-slate-500 font-mono text-[10px]">
+                                                  {st.admissionNumber || "—"}
+                                                </td>
+                                                <td className="py-1.5 px-3">
+                                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-700">
+                                                    {st.branch || role.department || "DECE"}{st.currentYear ? ` Yr ${st.currentYear}` : ""}{st.section ? ` - Sec ${st.section}` : ""}
+                                                  </span>
+                                                </td>
+                                              </tr>
+                                            ))}
+                                            {filteredStudents.length === 0 && (
+                                              <tr>
+                                                <td colSpan={5} className="py-4 text-center text-slate-400 text-xs">
+                                                  No students matched the filter.
+                                                </td>
+                                              </tr>
+                                            )}
+                                          </tbody>
+                                        </table>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Duties & Responsibilities */}
+                              {role.responsibilities && (
+                                <p className="text-xs text-slate-600 bg-slate-50/60 p-2.5 rounded-lg border border-slate-100 leading-relaxed">
+                                  {role.responsibilities}
+                                </p>
+                              )}
+
+                              {/* Footer / Meta */}
+                              <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-3 pt-1 border-t border-slate-100">
+                                <span>Assigned By: <strong className="text-slate-600">{role.assignedBy || "Principal / Management"}</strong></span>
+                                {role.startDate && (
+                                  <>
+                                    <span>&bull;</span>
+                                    <span>Tenure: <strong className="text-slate-600">{role.startDate}</strong> to <strong className="text-slate-600">{role.endDate || "Present"}</strong></span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 9: SERVICE DOCUMENTS
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "documents" && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between p-3.5 bg-white rounded-xl border border-slate-200">
+                      <div>
+                        <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
+                          Official Faculty Service Documents
+                        </h3>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Appointment letters, joining records, qualification degrees, certificates.
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => setIsUploadDocOpen(true)}
+                        className="gap-1.5 text-xs rounded-lg cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Upload Document</span>
+                      </Button>
+                    </div>
+
+                    {documents.length === 0 ? (
+                      <div className="p-10 text-center bg-white rounded-xl border border-slate-200 text-xs text-slate-400">
+                        No service documents uploaded for this faculty member.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                        {documents.map((doc) => (
+                          <div key={doc.id} className="p-3.5 bg-white rounded-xl border border-slate-200 shadow-2xs space-y-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <FileText className="h-5 w-5 text-brand-600 shrink-0" />
+                                <div className="min-w-0">
+                                  <h4 className="font-bold text-xs text-slate-900 truncate" title={doc.title}>
+                                    {doc.title}
+                                  </h4>
+                                  <span className="text-[10px] text-slate-400 capitalize">{doc.documentType.replace(/_/g, " ")}</span>
+                                </div>
+                              </div>
+                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200 shrink-0">
+                                Verified
+                              </span>
+                            </div>
+
+                            <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-xs">
+                              <span className="text-[11px] text-slate-400 truncate max-w-[120px]">{doc.fileName}</span>
+                              <button
+                                type="button"
+                                onClick={() => setDocumentPreviewTarget({ title: doc.title, url: doc.fileUrl, type: doc.fileType })}
+                                className="text-[11px] font-semibold text-brand-600 hover:underline flex items-center gap-1 cursor-pointer"
+                              >
+                                <Eye className="h-3 w-3" /> View
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* ══════════════════════════════════════════════════════════════════════
+                  TAB 10: CAREER JOURNEY & APPROVAL AUDIT
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "approvals" && (
+                  <div className="space-y-4">
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
+                      <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider mb-2">
+                        Academic Career Milestone Timeline
+                      </h3>
+                      <div className="relative pl-6 space-y-4 before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200 text-xs">
+                        <div className="relative">
+                          <span className="absolute -left-6 top-1 h-3 w-3 rounded-full bg-brand-600 ring-4 ring-white" />
+                          <div className="font-bold text-slate-900">Current Tenure & Responsibilities</div>
+                          <p className="text-slate-500 text-[11px]">Active {staff.designation} in {staff.department} ({staff.college})</p>
+                        </div>
+
+                        {careerHistory.map((item, idx) => (
+                          <div key={idx} className="relative">
+                            <span className="absolute -left-6 top-1 h-3 w-3 rounded-full bg-slate-400 ring-4 ring-white" />
+                            <div className="font-semibold text-slate-800 capitalize">{item.eventType.replace(/_/g, " ")}: {item.designation}</div>
+                            <p className="text-slate-500 text-[11px]">{item.eventDate}: {item.department} ({item.college}) {item.remarks ? `&bull; ${item.remarks}` : ""}</p>
+                          </div>
+                        ))}
+
+                        <div className="relative">
+                          <span className="absolute -left-6 top-1 h-3 w-3 rounded-full bg-emerald-600 ring-4 ring-white" />
+                          <div className="font-bold text-slate-900">Date of Joining Campo Educational Group</div>
+                          <p className="text-slate-500 text-[11px]">{personal?.dateOfJoining || staff.dateOfJoining || "Initial Appointment"}</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Audit History of Achievement Reviews */}
+                    <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs space-y-3">
+                      <h3 className="font-bold text-xs text-slate-900 uppercase tracking-wider">
+                        Achievement Approval Audit Trail
+                      </h3>
+
+                      {approvalHistory.length === 0 ? (
+                        <p className="text-xs text-slate-400 text-center py-4">No approval events logged yet.</p>
+                      ) : (
+                        <div className="space-y-2 text-xs">
+                          {approvalHistory.map((hist) => (
+                            <div key={hist.id} className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/50 flex items-center justify-between">
+                              <div>
+                                <span className="font-bold text-slate-900 capitalize">{hist.action.replace(/_/g, " ")}</span> &bull; <span className="font-semibold text-slate-700">{hist.achievementTitle}</span>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  By {hist.actorName} ({hist.actorRole}) &bull; {hist.createdAt}
+                                </div>
+                              </div>
+                              {hist.remarks && (
+                                <span className="text-[11px] text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
+                                  {hist.remarks}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </main>
+            </div>
+          </>
+        )}
+      </div>
 
       {/* ─── Sub-Modal: Add Achievement ─── */}
       {isAddAchievementOpen && (
@@ -3535,10 +3537,10 @@ function SemesterTargetCalendar({
       const monthLabel =
         yearNum && monthNum
           ? new Date(Date.UTC(yearNum, monthNum - 1, 1)).toLocaleDateString("en-IN", {
-              month: "short",
-              year: "numeric",
-              timeZone: "UTC",
-            })
+            month: "short",
+            year: "numeric",
+            timeZone: "UTC",
+          })
           : monthIso;
 
       const firstDayOfWeek = yearNum && monthNum ? new Date(Date.UTC(yearNum, monthNum - 1, 1)).getUTCDay() : 0;

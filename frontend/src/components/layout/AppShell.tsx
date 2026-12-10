@@ -180,20 +180,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
         </div>
         <div
-          className={`flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-200 print:block print:min-h-full print:pl-0 print:bg-none ${
+          className={`flex min-h-0 min-w-0 flex-1 flex-col transition-[padding] duration-200 print:block print:min-h-full print:pl-0 ${
             collapsed ? "lg:pl-20" : "lg:pl-64"
           }`}
-          style={
-            isMyProfilePage
-              ? {
-                  backgroundColor: "#f5f9ff",
-                  backgroundImage: "url('/illustrations/portal-main-bg.jpg')",
-                  backgroundSize: "cover",
-                  backgroundPosition: "top right",
-                  backgroundRepeat: "no-repeat",
-                }
-              : undefined
-          }
+          style={isMyProfilePage ? { backgroundColor: "#f4f8ff" } : undefined}
         >
           <div className="print:hidden">
             <TopHeader onMenuClick={() => setMobileOpen(true)} />

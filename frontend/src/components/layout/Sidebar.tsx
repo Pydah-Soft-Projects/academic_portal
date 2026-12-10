@@ -346,8 +346,9 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
                       style={
                         active
                           ? {
-                              backgroundColor: "var(--primary, #123B63)",
-                              color: "var(--sidebar-text, #FFFFFF)",
+                              background: "linear-gradient(90deg, #1d8cf8 0%, #0d62c4 100%)",
+                              boxShadow: "0 4px 14px rgba(29, 140, 248, 0.38)",
+                              color: "#FFFFFF",
                             }
                           : {
                               color: "var(--sidebar-text, #FFFFFF)",

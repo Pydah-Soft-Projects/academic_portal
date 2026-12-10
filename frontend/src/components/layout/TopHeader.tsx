@@ -47,12 +47,7 @@ export function TopHeader({ onMenuClick }: Props) {
   }, [masters?.branches]);
 
   return (
-    <header
-      className={cn(
-        "sticky top-0 z-20 shrink-0 border-b border-navbar-border backdrop-blur-md shadow-2xs",
-        pathname === "/staff/me" ? "bg-navbar/75" : "bg-navbar/95",
-      )}
-    >
+    <header className="sticky top-0 z-20 shrink-0 border-b border-navbar-border bg-navbar/95 backdrop-blur-md shadow-2xs">
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-3 py-2 sm:px-6 sm:py-2.5">
         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
           <button
