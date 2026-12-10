@@ -181,7 +181,12 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
           open ? "translate-x-0 max-lg:z-50" : "-translate-x-full lg:translate-x-0",
         )}
         style={{
-          backgroundColor: "var(--sidebar, #1E3150)",
+          backgroundColor: "var(--sidebar, #072b5f)",
+          backgroundImage:
+            "linear-gradient(to bottom, rgba(7, 43, 95, 0.52) 0%, rgba(7, 43, 95, 0.28) 65%, rgba(7, 43, 95, 0.58) 100%), url('/illustrations/portal-sidebar-bg.jpg')",
+          backgroundSize: "cover",
+          backgroundPosition: "bottom center",
+          backgroundRepeat: "no-repeat",
           color: "var(--sidebar-text, #FFFFFF)",
           borderColor: "var(--border, rgba(255, 255, 255, 0.1))",
           boxShadow: "4px 0 24px -2px rgba(10, 20, 35, 0.45)",

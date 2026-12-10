@@ -53,6 +53,7 @@ import {
   ArrowRightLeft,
   Users,
   Search,
+  List,
   ChevronDown,
   ChevronUp,
   Crown,
@@ -329,6 +330,7 @@ export function StaffProfileModal({
   const [submitting, setSubmitting] = useState(false);
   const [achievementCatFilter, setAchievementCatFilter] = useState("all");
   const [achievementStatusFilter, setAchievementStatusFilter] = useState("all");
+  const [achievementViewMode, setAchievementViewMode] = useState<"list" | "grid">("list");
 
   const todayIST = useMemo(() => {
     const now = new Date();
@@ -682,18 +684,116 @@ export function StaffProfileModal({
       {/* ─── MODAL CONTAINER / INLINE PAGE CONTENT ─── */}
       <div
         className={cn(
-          "flex flex-col bg-slate-50 border border-slate-200 overflow-hidden",
+          "flex flex-col",
           inline
-            ? "w-full rounded-2xl shadow-xs"
-            : "w-[97vw] max-w-[1540px] max-h-[95vh] h-[95vh] rounded-2xl shadow-2xl",
+            ? "w-full gap-4 bg-transparent"
+            : "bg-slate-50 border border-slate-200 overflow-hidden w-[97vw] max-w-[1540px] max-h-[95vh] h-[95vh] rounded-2xl shadow-2xl",
         )}
         onClick={(e) => e.stopPropagation()}
       >
         {loading && !data ? (
-          <div className={cn("flex-1 flex flex-col items-center justify-center p-12", inline && "min-h-[420px]")}>
-            <InlineLoader />
-            <p className="text-xs text-slate-500 mt-2 font-medium">Loading comprehensive faculty dossier...</p>
-          </div>
+          inline ? (
+            <div className="w-full space-y-4 animate-pulse">
+              {/* Hero Card Skeleton */}
+              <div
+                className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white bg-cover bg-right-top p-4 sm:p-5 shadow-xs"
+                style={{ backgroundImage: "url('/illustrations/my-profile-bg.jpg')" }}
+              >
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white/95 via-white/75 to-transparent" />
+                <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+                  <div className="flex items-center gap-4">
+                    <div className="h-16 w-16 sm:h-18 sm:w-18 rounded-2xl bg-slate-200/80 shrink-0" />
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-2">
+                        <div className="h-5 w-40 rounded-md bg-slate-200/80" />
+                        <div className="h-5 w-12 rounded-md bg-slate-800/20" />
+                        <div className="h-5 w-24 rounded-full bg-emerald-100" />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="h-4 w-20 rounded bg-sky-100" />
+                        <div className="h-4 w-32 rounded bg-slate-200/70" />
+                        <div className="h-4 w-24 rounded bg-slate-200/70" />
+                      </div>
+                      <div className="h-3.5 w-44 rounded bg-slate-200/60" />
+                    </div>
+                  </div>
+                  <div className="flex flex-col items-start lg:items-end gap-2.5">
+                    <div className="flex items-center gap-2">
+                      <div className="h-8 w-32 rounded-lg bg-white border border-slate-200/80" />
+                      <div className="h-8 w-20 rounded-lg bg-white border border-slate-200/80" />
+                    </div>
+                    <div className="h-7 w-44 rounded-full bg-emerald-100/70 border border-emerald-200/50" />
+                  </div>
+                </div>
+              </div>
+
+              {/* 4 Pastel KPI Cards Skeleton */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div className="h-16 rounded-2xl bg-gradient-to-br from-sky-50 to-blue-50/70 border border-sky-200/70 p-3 flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-white/90" />
+                  <div className="space-y-1.5 flex-1">
+                    <div className="h-3.5 w-16 rounded bg-sky-200/60" />
+                    <div className="h-2.5 w-24 rounded bg-sky-200/40" />
+                  </div>
+                </div>
+                <div className="h-16 rounded-2xl bg-gradient-to-br from-violet-50 to-purple-50/70 border border-violet-200/70 p-3 flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-white/90" />
+                  <div className="space-y-1.5 flex-1">
+                    <div className="h-3.5 w-16 rounded bg-violet-200/60" />
+                    <div className="h-2.5 w-24 rounded bg-violet-200/40" />
+                  </div>
+                </div>
+                <div className="h-16 rounded-2xl bg-gradient-to-br from-amber-50 to-orange-50/70 border border-amber-200/70 p-3 flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-white/90" />
+                  <div className="space-y-1.5 flex-1">
+                    <div className="h-3.5 w-16 rounded bg-amber-200/60" />
+                    <div className="h-2.5 w-24 rounded bg-amber-200/40" />
+                  </div>
+                </div>
+                <div className="h-16 rounded-2xl bg-gradient-to-br from-emerald-50 to-teal-50/70 border border-emerald-200/70 p-3 flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-xl bg-white/90" />
+                  <div className="space-y-1.5 flex-1">
+                    <div className="h-3.5 w-16 rounded bg-emerald-200/60" />
+                    <div className="h-2.5 w-24 rounded bg-emerald-200/40" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Split Sidebar + Content Skeleton */}
+              <div className="flex flex-col lg:flex-row gap-4 items-start">
+                <div className="w-full lg:w-60 rounded-2xl border border-slate-200/80 bg-white p-3 space-y-2 shadow-xs">
+                  {Array.from({ length: 10 }).map((_, idx) => (
+                    <div
+                      key={idx}
+                      className={cn(
+                        "h-9 rounded-xl",
+                        idx === 0 ? "bg-brand-600/20" : "bg-slate-100/80",
+                      )}
+                    />
+                  ))}
+                </div>
+                <div className="flex-1 w-full rounded-2xl border border-slate-200/80 bg-white p-5 space-y-4 shadow-xs min-h-[380px]">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="h-10 w-10 rounded-xl bg-sky-100/80" />
+                      <div className="space-y-1.5">
+                        <div className="h-4 w-32 rounded bg-slate-200/80" />
+                        <div className="h-3 w-56 rounded bg-slate-200/50" />
+                      </div>
+                    </div>
+                    <div className="h-9 w-36 rounded-xl bg-brand-600/20" />
+                  </div>
+                  <div className="h-12 rounded-2xl bg-slate-100/80" />
+                  <div className="h-36 rounded-2xl border border-slate-200 border-l-4 border-l-emerald-400 bg-slate-50/70" />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center p-12">
+              <InlineLoader />
+              <p className="text-xs text-slate-500 mt-2 font-medium">Loading profile...</p>
+            </div>
+          )
         ) : error || !data || !staff ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 bg-rose-50 border border-rose-200 rounded-xl space-y-3 m-6">
             <AlertCircle className="h-8 w-8 text-rose-600" />
@@ -710,9 +810,18 @@ export function StaffProfileModal({
           </div>
         ) : (
           <>
-            {/* ─── Executive Faculty Dossier Header Banner (Directly at Very Top) ─── */}
-            <div className="shrink-0 border-b border-slate-200/90 bg-white p-4 sm:p-5 transition-all relative">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+            {/* ─── Executive Faculty Dossier Header Banner ─── */}
+            <div
+              className={cn(
+                "shrink-0 bg-white/95 bg-cover bg-right-top p-4 sm:p-5 transition-all relative overflow-hidden",
+                inline
+                  ? "rounded-2xl border border-slate-200/90 shadow-md shadow-slate-900/5"
+                  : "border-b border-slate-200/80",
+              )}
+              style={{ backgroundImage: "url('/illustrations/my-profile-bg.jpg')" }}
+            >
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white/95 via-white/70 to-transparent" />
+              <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                 {/* Left: Avatar & Identity Details */}
                 <div className="flex items-start sm:items-center gap-4 min-w-0">
                   <div className="relative shrink-0">
@@ -753,17 +862,35 @@ export function StaffProfileModal({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200/60">
-                        {staff.designation}
+                      <span className="font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded border border-brand-200/60 capitalize">
+                        {staff.employeeGroup && staff.employeeGroup !== "—"
+                          ? staff.employeeGroup.replace(/_/g, " ")
+                          : "Faculty"}
                       </span>
-                      <span className="text-slate-400">&bull;</span>
-                      <span className="font-semibold text-slate-700">
-                        {staff.department || "General Department"}
-                      </span>
-                      <span className="text-slate-400">&bull;</span>
-                      <span className="text-slate-500 truncate max-w-xs">
-                        {staff.college || staff.division}
-                      </span>
+                      {((staff.division && staff.division !== "—") || (staff.college && staff.college !== "—")) && (
+                        <>
+                          <span className="text-slate-400">&bull;</span>
+                          <span className="font-medium text-slate-600 truncate max-w-xs" title="Division">
+                            {staff.division && staff.division !== "—" ? staff.division : staff.college}
+                          </span>
+                        </>
+                      )}
+                      {staff.department && staff.department !== "—" && (
+                        <>
+                          <span className="text-slate-400">&bull;</span>
+                          <span className="font-semibold text-slate-700" title="Department">
+                            {staff.department}
+                          </span>
+                        </>
+                      )}
+                      {staff.designation && staff.designation !== "—" && (
+                        <>
+                          <span className="text-slate-400">&bull;</span>
+                          <span className="font-medium text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200/80" title="Designation">
+                            {staff.designation}
+                          </span>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 pt-0.5 text-xs text-slate-600">
@@ -860,13 +987,14 @@ export function StaffProfileModal({
                     </span>
 
                     {attendance?.checkInTime && (
-                      <span className="font-mono text-xs bg-slate-100 text-slate-700 px-2 py-1 rounded border border-slate-200">
-                        In: {attendance.checkInTime}
+                      <span className="inline-flex items-center gap-1.5 font-mono text-xs bg-white/90 text-slate-700 px-2.5 py-1 rounded-full border border-slate-200 shadow-2xs">
+                        <Clock className="h-3 w-3 text-slate-400" />
+                        <span>In: {attendance.checkInTime}</span>
                       </span>
                     )}
                     {attendance?.checkOutTime && (
-                      <span className="font-mono text-xs bg-slate-100 text-slate-700 px-2 py-1 rounded border border-slate-200">
-                        Out: {attendance.checkOutTime}
+                      <span className="inline-flex items-center gap-1.5 font-mono text-xs bg-white/90 text-slate-700 px-2.5 py-1 rounded-full border border-slate-200 shadow-2xs">
+                        <span>Out: {attendance.checkOutTime}</span>
                       </span>
                     )}
                   </div>
@@ -877,75 +1005,120 @@ export function StaffProfileModal({
                 </div>
               </div>
 
-              {/* 4 Academic KPI Summary Metrics Strip */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mt-3 pt-3 border-t border-slate-100">
-                <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-100">
-                  <div className="p-1.5 rounded-lg bg-blue-100 text-blue-700 shrink-0">
-                    <Clock className="h-3.5 w-3.5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-slate-900 leading-none">
-                      {workloadSummary.totalWeeklyPeriods} Periods
-                    </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      {workloadSummary.theoryPeriods} Th &bull; {workloadSummary.labPeriods} Labs / Wk
-                    </div>
-                  </div>
-                </div>
+              {!inline && (
+                /* Modal mode keeps KPI strip inside header */
+                <div className="h-0" />
+              )}
+            </div>
 
-                <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-100">
-                  <div className="p-1.5 rounded-lg bg-purple-100 text-purple-700 shrink-0">
-                    <BookOpen className="h-3.5 w-3.5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-slate-900 leading-none">
-                      {workloadSummary.totalSubjects} Subjects
+            {/* ─── 4 Academic KPI Summary Metrics Strip ─── */}
+            <div
+              className={cn(
+                "grid grid-cols-2 md:grid-cols-4 gap-3",
+                !inline && "px-4 sm:px-5 py-3 bg-white border-b border-slate-200/80",
+              )}
+            >
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("timetable")}
+                  className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-sky-200/90 shadow-md shadow-sky-900/5 hover:border-sky-400 hover:shadow-lg transition text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-2.5 rounded-xl bg-sky-50 text-sky-600 shadow-2xs border border-sky-200/80 shrink-0">
+                      <Clock className="h-4 w-4" />
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      Across {workloadSummary.totalSections} Class Sections
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 leading-tight">
+                        {workloadSummary.totalWeeklyPeriods} Periods
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                        {workloadSummary.theoryPeriods} Th &bull; {workloadSummary.labPeriods} Labs / Wk
+                      </div>
                     </div>
                   </div>
-                </div>
+                  <ChevronRight className="h-4 w-4 text-sky-500 shrink-0" />
+                </button>
 
-                <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-100">
-                  <div className="p-1.5 rounded-lg bg-amber-100 text-amber-700 shrink-0">
-                    <CalendarDays className="h-3.5 w-3.5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-slate-900 leading-none">
-                      {data.todaySlotsCount} Slots Today
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("overview")}
+                  className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-violet-200/90 shadow-md shadow-violet-900/5 hover:border-violet-400 hover:shadow-lg transition text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-2.5 rounded-xl bg-violet-50 text-violet-600 shadow-2xs border border-violet-200/80 shrink-0">
+                      <BookOpen className="h-4 w-4" />
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      {data.todayPostedSlotsCount} Posted &bull; {data.todayPendingSlotsCount} Pending
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 leading-tight">
+                        {workloadSummary.totalSubjects} Subjects
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                        Across {workloadSummary.totalSections} Class Sections
+                      </div>
                     </div>
                   </div>
-                </div>
+                  <ChevronRight className="h-4 w-4 text-violet-500 shrink-0" />
+                </button>
 
-                <div className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-100">
-                  <div className="p-1.5 rounded-lg bg-emerald-100 text-emerald-700 shrink-0">
-                    <Award className="h-3.5 w-3.5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-slate-900 leading-none">
-                      {approvedAchievementsCount} Verified
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("calendar")}
+                  className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-amber-200/90 shadow-md shadow-amber-900/5 hover:border-amber-400 hover:shadow-lg transition text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-2.5 rounded-xl bg-amber-50 text-amber-600 shadow-2xs border border-amber-200/80 shrink-0">
+                      <CalendarDays className="h-4 w-4" />
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      {achievements.length} Achievements Recorded
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 leading-tight">
+                        {data.todaySlotsCount} Slots Today
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                        {data.todayPostedSlotsCount} Posted &bull; {data.todayPendingSlotsCount} Pending
+                      </div>
                     </div>
                   </div>
-                </div>
-              </div>
+                  <ChevronRight className="h-4 w-4 text-amber-500 shrink-0" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("achievements")}
+                  className="flex items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-white border border-emerald-200/90 shadow-md shadow-emerald-900/5 hover:border-emerald-400 hover:shadow-lg transition text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 shadow-2xs border border-emerald-200/80 shrink-0">
+                      <Award className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-slate-900 leading-tight">
+                        {approvedAchievementsCount} Verified
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5 truncate">
+                        {achievements.length} Achievements Recorded
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-emerald-500 shrink-0" />
+                </button>
             </div>
 
             {/* ─── Split Layout: Left Content Headers Sidebar & Right Content Pane ─── */}
-            <div className={cn("flex-1 flex bg-slate-100/60", inline ? "flex-col lg:flex-row min-h-[700px]" : "overflow-hidden min-h-0")}>
+            <div
+              className={cn(
+                "flex-1 flex",
+                inline
+                  ? "flex-col lg:flex-row gap-4 items-start bg-transparent"
+                  : "bg-slate-100/60 overflow-hidden min-h-0",
+              )}
+            >
               {/* ─── LEFT SIDEBAR: CONTENT HEADERS ─── */}
               <aside
                 className={cn(
-                  "shrink-0 bg-white border-slate-200/90 flex flex-col justify-between p-3",
+                  "shrink-0 bg-white flex flex-col justify-between p-3",
                   inline
-                    ? "w-full lg:w-56 xl:w-60 border-b lg:border-b-0 lg:border-r"
-                    : "w-56 sm:w-60 border-r overflow-y-auto",
+                    ? "w-full lg:w-60 rounded-2xl border border-slate-200/90 shadow-md shadow-slate-900/5"
+                    : "w-56 sm:w-60 border-r border-slate-200/90 overflow-y-auto",
                 )}
               >
                 <div className="space-y-1">
@@ -974,7 +1147,7 @@ export function StaffProfileModal({
                         className={cn(
                           "w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer text-left",
                           isActive
-                            ? "bg-slate-900 text-white shadow-xs"
+                            ? "bg-gradient-to-r from-brand-700 to-brand-600 text-white shadow-sm"
                             : "text-slate-600 hover:text-slate-900 hover:bg-slate-100",
                         )}
                       >
@@ -996,7 +1169,7 @@ export function StaffProfileModal({
                           <span
                             className={cn(
                               "px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0",
-                              isActive ? "bg-slate-700 text-white" : "bg-slate-100 text-slate-600",
+                              isActive ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600",
                             )}
                           >
                             {tab.count}
@@ -1013,7 +1186,14 @@ export function StaffProfileModal({
               </aside>
 
               {/* ─── RIGHT MAIN CONTENT AREA ─── */}
-              <main className={cn("flex-1 min-w-0 p-4 sm:p-6 bg-slate-50/60 space-y-4", inline ? "" : "overflow-y-auto")}>
+              <main
+                className={cn(
+                  "flex-1 min-w-0 space-y-4",
+                  inline
+                    ? "w-full rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-xs"
+                    : "p-4 sm:p-6 bg-slate-50/60 overflow-y-auto",
+                )}
+              >
 
               {/* ══════════════════════════════════════════════════════════════════════
                   TAB 1: ACADEMIC OVERVIEW
@@ -1772,8 +1952,33 @@ export function StaffProfileModal({
                   ══════════════════════════════════════════════════════════════════════ */}
               {activeTab === "achievements" && (
                 <div className="space-y-4">
+                  {/* Achievements Section Header */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2.5 rounded-xl bg-sky-50 text-brand-700 border border-sky-200/70 shrink-0">
+                        <Award className="h-5 w-5" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900">Achievements</h3>
+                        <p className="text-xs text-slate-500">
+                          Record your awards, certificates, trainings and other accomplishments.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setIsAddAchievementOpen(true)}
+                      className="gap-1.5 text-xs rounded-xl px-3.5 py-2 shadow-xs self-start sm:self-auto"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Submit New Achievement</span>
+                    </Button>
+                  </div>
+
                   {/* Top Filter Strip */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-white rounded-xl border border-slate-200">
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
                         <Filter className="h-3 w-3" /> Filter:
@@ -1781,7 +1986,7 @@ export function StaffProfileModal({
                       <select
                         value={achievementCatFilter}
                         onChange={(e) => setAchievementCatFilter(e.target.value)}
-                        className="py-1 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50 font-medium text-slate-800"
+                        className="py-1.5 px-3 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-800 outline-none focus:border-brand-600"
                       >
                         <option value="all">All Categories ({achievements.length})</option>
                         {ACHIEVEMENT_CATEGORIES.map((cat) => (
@@ -1794,7 +1999,7 @@ export function StaffProfileModal({
                       <select
                         value={achievementStatusFilter}
                         onChange={(e) => setAchievementStatusFilter(e.target.value)}
-                        className="py-1 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50 font-medium text-slate-800"
+                        className="py-1.5 px-3 text-xs rounded-xl border border-slate-200 bg-slate-50 font-medium text-slate-800 outline-none focus:border-brand-600"
                       >
                         <option value="all">All Statuses</option>
                         <option value="approved">Approved / Verified</option>
@@ -1805,20 +2010,38 @@ export function StaffProfileModal({
                       </select>
                     </div>
 
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      onClick={() => setIsAddAchievementOpen(true)}
-                      className="gap-1.5 text-xs rounded-lg shadow-2xs"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Submit New Achievement</span>
-                    </Button>
+                    <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setAchievementViewMode("list")}
+                        className={cn(
+                          "p-1.5 rounded-lg transition cursor-pointer",
+                          achievementViewMode === "list"
+                            ? "bg-brand-700 text-white shadow-2xs"
+                            : "text-slate-500 hover:text-slate-800",
+                        )}
+                        title="List view"
+                      >
+                        <List className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAchievementViewMode("grid")}
+                        className={cn(
+                          "p-1.5 rounded-lg transition cursor-pointer",
+                          achievementViewMode === "grid"
+                            ? "bg-brand-700 text-white shadow-2xs"
+                            : "text-slate-500 hover:text-slate-800",
+                        )}
+                        title="Grid view"
+                      >
+                        <Grid className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
 
                   {filteredAchievements.length === 0 ? (
-                    <div className="p-12 text-center bg-white rounded-xl border border-slate-200 space-y-3">
+                    <div className="p-12 text-center bg-white rounded-2xl border border-slate-200 space-y-3">
                       <Award className="h-10 w-10 text-slate-300 mx-auto" />
                       <h4 className="font-bold text-slate-800 text-sm">No Achievements Found</h4>
                       <p className="text-xs text-slate-500 max-w-sm mx-auto">
@@ -1834,7 +2057,13 @@ export function StaffProfileModal({
                       </Button>
                     </div>
                   ) : (
-                    <div className="space-y-3">
+                    <div
+                      className={cn(
+                        achievementViewMode === "grid"
+                          ? "grid grid-cols-1 md:grid-cols-2 gap-3"
+                          : "space-y-3",
+                      )}
+                    >
                       {filteredAchievements.map((ach) => {
                         const statusColors: Record<string, string> = {
                           approved: "bg-emerald-50 text-emerald-800 border-emerald-200",
@@ -1842,6 +2071,14 @@ export function StaffProfileModal({
                           pending_principal: "bg-blue-50 text-blue-800 border-blue-200",
                           submitted: "bg-slate-100 text-slate-700 border-slate-200",
                           rejected: "bg-rose-50 text-rose-800 border-rose-200",
+                        };
+
+                        const accentBorderColors: Record<string, string> = {
+                          approved: "border-l-emerald-500",
+                          pending_hod: "border-l-amber-500",
+                          pending_principal: "border-l-blue-500",
+                          submitted: "border-l-slate-400",
+                          rejected: "border-l-rose-500",
                         };
 
                         const statusLabels: Record<string, string> = {
@@ -1855,7 +2092,10 @@ export function StaffProfileModal({
                         return (
                           <div
                             key={ach.id}
-                            className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs hover:border-slate-300 transition space-y-3"
+                            className={cn(
+                              "bg-white rounded-2xl border border-slate-200 border-l-4 p-4 shadow-2xs hover:border-slate-300 transition space-y-3",
+                              accentBorderColors[ach.status] || "border-l-brand-600",
+                            )}
                           >
                             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                               <div className="space-y-1 min-w-0">

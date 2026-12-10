@@ -440,6 +440,19 @@ export const PERMISSION_MATRIX_MODULES: MatrixModuleDef[] = [
   },
   {
     group: "Academics",
+    label: "Today Staff Workloads",
+    href: "/today-staff",
+    iconName: "Users",
+    sidebarUnlockPermissions: ["today_timetable.view", "timetable.view", "faculty.view", "workload.view"],
+    accessNote: "View daily staff workloads, exam-free slots, slot adjustments, and assign invigilation.",
+    permissions: [
+      asDef("today_timetable.view"),
+      asDef("today_timetable.edit"),
+      asDef("workload.view"),
+    ],
+  },
+  {
+    group: "Academics",
     label: "Staff Workload",
     href: "/staff-workload",
     iconName: "Briefcase",

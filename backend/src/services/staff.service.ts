@@ -1698,7 +1698,7 @@ export async function getStaffMemberDetail({
         hrmsEmployeeId: String(row.hrms_employee_id || row.employee_code || row.id),
         staffLinkId: Number(row.id),
         name: row.display_name?.trim() || `Staff ${row.id}`,
-        code: row.employee_code || String(row.id),
+        code: row.employee_code || row.hrms_employee_id || String(row.id),
         division: "—",
         department: row.department_name?.trim() || "—",
         designation: "Faculty",
@@ -1712,6 +1712,7 @@ export async function getStaffMemberDetail({
   }
 
   if (!staff) return null;
+  staff = { ...staff };
 
   // College scope check if restricted
   if (collegeNames?.length && staff.college && staff.college !== "—") {
@@ -1732,16 +1733,41 @@ export async function getStaffMemberDetail({
 
   if (hrmsDb) {
     try {
-      const empDoc = await hrmsDb.collection("employees").findOne({
-        $or: [
-          { employeeNumber: staff.hrmsEmployeeId },
-          { emp_no: staff.hrmsEmployeeId },
-          { employeeNumber: staff.code },
-          { emp_no: staff.code },
-        ],
-      });
+      const [empDoc, lookups] = await Promise.all([
+        hrmsDb.collection("employees").findOne({
+          $or: [
+            { employeeNumber: staff.hrmsEmployeeId },
+            { emp_no: staff.hrmsEmployeeId },
+            { employeeNumber: staff.code },
+            { emp_no: staff.code },
+          ],
+        }),
+        loadHrmsOrgLookups(hrmsDb),
+      ]);
 
       if (empDoc) {
+        const extracted = extractHrmsStaffProfile(empDoc as Record<string, unknown>, lookups);
+        if (extracted.name && (!staff.name || staff.name.startsWith("Staff "))) {
+          staff.name = extracted.name;
+        }
+        if (extracted.division && extracted.division !== "—") {
+          staff.division = extracted.division;
+        }
+        if (extracted.department && extracted.department !== "—") {
+          staff.department = extracted.department;
+        }
+        if (extracted.designation && extracted.designation !== "—") {
+          staff.designation = extracted.designation;
+        }
+        if (extracted.college && extracted.college !== "—") {
+          staff.college = extracted.college;
+        }
+        if (extracted.employeeGroup) {
+          staff.employeeGroup = extracted.employeeGroup;
+        }
+        if (extracted.profilePhoto && !staff.profilePhoto) {
+          staff.profilePhoto = extracted.profilePhoto;
+        }
         const dynamic = (empDoc.dynamicFields && typeof empDoc.dynamicFields === "object" ? empDoc.dynamicFields : {}) as Record<string, unknown>;
         let allData: Record<string, unknown> = {};
         if (typeof dynamic.allData === "string") {
