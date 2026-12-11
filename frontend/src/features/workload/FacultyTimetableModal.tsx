@@ -219,7 +219,7 @@ export function FacultyTimetableModal({ faculty, open, onClose }: Props) {
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 items-center justify-between border-t border-border bg-white px-5 py-2.5">
+        <div className="flex shrink-0 items-center justify-between border-t border-border bg-white px-5 py-2.5 print:hidden">
           <p className="text-[11px] text-slate-500">
             Click on periods in the grid to see subject, class branch, year, semester, and timing details.
           </p>

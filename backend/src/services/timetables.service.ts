@@ -1457,7 +1457,7 @@ type FacultyClashItem = {
   message: string;
 };
 
-type PlanDateScope = {
+export type PlanDateScope = {
   id: number;
   college_id: number;
   course_id: number;
@@ -1467,7 +1467,7 @@ type PlanDateScope = {
   semester_number: number | null;
 };
 
-type SemesterDateRange = {
+export type SemesterDateRange = {
   startDate: string | null;
   endDate: string | null;
 };
@@ -1485,7 +1485,7 @@ function getTodayIsoInIst(): string {
  * Resolves semester start/end dates from student_database.semesters for a set of timetable plans.
  * Prefers college-scoped rows over program-wide (college_id IS NULL) rows.
  */
-async function loadSemesterDateRangesForPlans(
+export async function loadSemesterDateRangesForPlans(
   plans: PlanDateScope[],
 ): Promise<Map<number, SemesterDateRange>> {
   const result = new Map<number, SemesterDateRange>();
