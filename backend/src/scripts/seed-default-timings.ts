@@ -13,6 +13,7 @@ import {
   listTimingSlots,
   replaceTimingSlots,
   resolveActiveTimingTemplate,
+  resolveFallbackTimingTemplate,
   setTimingTemplateStatus,
 } from "../services/timing.service.js";
 
@@ -56,6 +57,14 @@ async function main() {
       semester,
     });
 
+    const configuredFallback = !active
+      ? await resolveFallbackTimingTemplate({
+          collegeId: college.id,
+          academicYear,
+          semester,
+        })
+      : null;
+
     let templateId = active?.id ?? null;
 
     if (!templateId) {
@@ -63,7 +72,9 @@ async function main() {
         collegeId: college.id,
         academicYear,
         semester,
-        name: `${college.name.replace(/^Pydah\s+/i, "").trim() || "College"} Regular Schedule`,
+        name:
+          configuredFallback?.name ||
+          `${college.name.replace(/^Pydah\s+/i, "").trim() || "College"} Regular Schedule`,
         status: "active",
       });
       if (!createdTemplate) {
@@ -100,11 +111,31 @@ async function main() {
     }
 
     if (force || existing.length === 0) {
-      await replaceTimingSlots(templateId, buildDefaultWeeklySlots(), {
+      const fallbackSlots = configuredFallback
+        ? await listTimingSlots(configuredFallback.id, false)
+        : [];
+      const seedSlots: SlotSaveInput[] =
+        fallbackSlots.length > 0
+          ? fallbackSlots.map((s) => ({
+              dayOfWeek: s.dayOfWeek,
+              slotOrder: s.slotOrder,
+              label: s.label,
+              startTime: s.startTime.slice(0, 5),
+              endTime: s.endTime.slice(0, 5),
+              slotType: s.slotType,
+            }))
+          : buildDefaultWeeklySlots();
+      await replaceTimingSlots(templateId, seedSlots, {
         confirmDestructive: true,
       });
       filled += 1;
-      console.log(`  ${college.id} ${college.name}: seeded full P1–P7 Mon–Sat`);
+      console.log(
+        `  ${college.id} ${college.name}: ${
+          fallbackSlots.length > 0
+            ? `inherited ${fallbackSlots.length} slots from ${configuredFallback!.name}`
+            : "seeded full P1–P7 Mon–Sat"
+        }`,
+      );
       continue;
     }
 

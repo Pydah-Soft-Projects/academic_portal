@@ -8,6 +8,7 @@ import {
 } from "../authz/require-permission.js";
 import {
   createTimingTemplate,
+  getActiveTimingForContext,
   getOrCreateTimingForContext,
   getTimingSlotUsage,
   getTimingTemplateDetail,
@@ -106,7 +107,24 @@ timingRouter.get(
       });
       const active = list.find((t) => t.status === "active") ?? list[0] ?? null;
       if (!active) {
-        res.json({ timing: null });
+        const fallback = await getActiveTimingForContext({
+          collegeId,
+          academicYear,
+          semester,
+        });
+        if (!fallback) {
+          res.json({ timing: null });
+          return;
+        }
+        res.json({
+          timing: fallback,
+          inheritedFrom: {
+            id: fallback.id,
+            academicYear: fallback.academicYear,
+            semester: fallback.semester,
+            name: fallback.name,
+          },
+        });
         return;
       }
       res.json({ timing: await getTimingTemplateDetail(active.id) });

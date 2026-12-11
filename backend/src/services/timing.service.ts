@@ -220,11 +220,41 @@ async function collegeNameMap() {
   return new Map(colleges.map((c) => [c.id, c.name]));
 }
 
-export async function resolveActiveTimingTemplate(input: {
+export async function resolveFallbackTimingTemplate(input: {
   collegeId: number;
   academicYear: string;
   semester: number;
 }) {
+  const rows = await queryAcademic<TemplateRow[]>(
+    `
+    SELECT t.id, t.college_id, t.academic_year_label, t.semester_number, t.name, t.status, t.notes,
+           t.created_at, t.updated_at
+    FROM ap_timing_templates t
+    WHERE t.college_id = ?
+      AND t.status = 'active'
+      AND EXISTS (
+        SELECT 1 FROM ap_timing_template_slots s
+        WHERE s.template_id = t.id AND s.is_active = 1
+      )
+    ORDER BY (t.academic_year_label = ?) DESC,
+             ABS(t.semester_number - ?) ASC,
+             t.updated_at DESC,
+             t.id DESC
+    LIMIT 1
+    `,
+    [input.collegeId, input.academicYear, input.semester],
+  );
+  return rows[0] ?? null;
+}
+
+export async function resolveActiveTimingTemplate(
+  input: {
+    collegeId: number;
+    academicYear: string;
+    semester: number;
+  },
+  options?: { allowFallback?: boolean },
+) {
   const rows = await queryAcademic<TemplateRow[]>(
     `
     SELECT id, college_id, academic_year_label, semester_number, name, status, notes,
@@ -239,7 +269,11 @@ export async function resolveActiveTimingTemplate(input: {
     `,
     [input.collegeId, input.academicYear, input.semester],
   );
-  return rows[0] ?? null;
+  if (rows[0]) return rows[0];
+  if (options?.allowFallback) {
+    return resolveFallbackTimingTemplate(input);
+  }
+  return null;
 }
 
 export async function getTimingTemplateById(templateId: number) {
@@ -369,7 +403,7 @@ export async function getActiveTimingForContext(input: {
   academicYear: string;
   semester: number;
 }) {
-  const template = await resolveActiveTimingTemplate(input);
+  const template = await resolveActiveTimingTemplate(input, { allowFallback: true });
   if (!template) return null;
   return getTimingTemplateDetail(template.id, { includeInactiveSlots: false });
 }
@@ -725,17 +759,43 @@ export async function replaceTimingSlots(
   return getTimingTemplateDetail(templateId);
 }
 
+async function buildInitialSlotsForContext(input: {
+  collegeId: number;
+  academicYear: string;
+  semester: number;
+}): Promise<{ slots: SlotSaveInput[]; fallbackName?: string }> {
+  const fallback = await resolveFallbackTimingTemplate(input);
+  if (fallback) {
+    const fallbackSlots = await listTimingSlots(fallback.id, false);
+    if (fallbackSlots.length > 0) {
+      return {
+        fallbackName: fallback.name,
+        slots: fallbackSlots.map((s) => ({
+          dayOfWeek: s.dayOfWeek,
+          slotOrder: s.slotOrder,
+          label: s.label,
+          startTime: s.startTime.slice(0, 5),
+          endTime: s.endTime.slice(0, 5),
+          slotType: s.slotType,
+        })),
+      };
+    }
+  }
+  return { slots: buildDefaultWeeklySlots() };
+}
+
 export async function getOrCreateTimingForContext(input: {
   collegeId: number;
   academicYear: string;
   semester: number;
   name?: string;
 }) {
-  const active = await resolveActiveTimingTemplate(input);
+  const active = await resolveActiveTimingTemplate(input, { allowFallback: false });
   if (active) {
     const detail = await getTimingTemplateDetail(active.id);
     if (detail && detail.slots.length === 0) {
-      return replaceTimingSlots(active.id, buildDefaultWeeklySlots(), {
+      const initial = await buildInitialSlotsForContext(input);
+      return replaceTimingSlots(active.id, initial.slots, {
         confirmDestructive: true,
       });
     }
@@ -755,24 +815,29 @@ export async function getOrCreateTimingForContext(input: {
     await setTimingTemplateStatus(any[0].id, "active");
     const detail = await getTimingTemplateDetail(any[0].id);
     if (detail && detail.slots.length === 0) {
-      return replaceTimingSlots(any[0].id, buildDefaultWeeklySlots(), {
+      const initial = await buildInitialSlotsForContext(input);
+      return replaceTimingSlots(any[0].id, initial.slots, {
         confirmDestructive: true,
       });
     }
     return detail;
   }
 
+  const initial = await buildInitialSlotsForContext(input);
   const created = await createTimingTemplate({
     collegeId: input.collegeId,
     academicYear: input.academicYear,
     semester: input.semester,
-    name: input.name?.trim() || `Schedule ${input.academicYear} Sem ${input.semester}`,
+    name:
+      input.name?.trim() ||
+      initial.fallbackName ||
+      `Schedule ${input.academicYear} Sem ${input.semester}`,
     status: "active",
   });
   if (!created) throw new Error("Failed to create timing template");
 
-  // New templates start with Mon–Sat × P1–P7 so colleges only edit times.
-  return replaceTimingSlots(created.id, buildDefaultWeeklySlots(), {
+  // New templates inherit the college's configured schedule if one exists, otherwise default Mon–Sat × P1–P7.
+  return replaceTimingSlots(created.id, initial.slots, {
     confirmDestructive: true,
   });
 }

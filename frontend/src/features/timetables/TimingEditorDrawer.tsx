@@ -132,17 +132,26 @@ export function TimingEditorDrawer({
           cache: "no-store",
         });
         if (!response.ok) throw new Error("Failed to load timings");
-        const payload = (await response.json()) as { timing: TimingDetail | null };
+        const payload = (await response.json()) as {
+          timing: TimingDetail | null;
+          inheritedFrom?: {
+            id: number;
+            academicYear: string;
+            semester: number;
+            name: string;
+          } | null;
+        };
         if (cancelled) return;
         if (payload.timing) {
           setTemplateName(payload.timing.name);
           if (payload.timing.slots.length === 0) {
             setSlots(buildDefaultWeeklySlots());
           } else {
+            const isInherited = Boolean(payload.inheritedFrom);
             setSlots(
               payload.timing.slots.map((slot) => ({
-                key: `db-${slot.id}`,
-                id: slot.id,
+                key: isInherited ? newKey() : `db-${slot.id}`,
+                id: isInherited ? null : slot.id,
                 dayOfWeek: slot.dayOfWeek,
                 slotOrder: slot.slotOrder,
                 label: slot.label,
