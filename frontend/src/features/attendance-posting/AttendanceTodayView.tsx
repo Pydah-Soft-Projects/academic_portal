@@ -21,6 +21,10 @@ import { isTeachingStaffOnly, isSuperAdminUser } from "@/lib/teaching-scope";
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { AcademicFilterBar } from "@/components/layout/AcademicFilterBar";
 import { cn } from "@/lib/cn";
+import {
+  TimetableDateRanges,
+  type TimetableTermDate,
+} from "@/features/workload/WorkloadTimetableGrid";
 
 export type AttendanceSessionCard = {
   id: number;
@@ -46,6 +50,8 @@ export type AttendanceSessionCard = {
   batchLabel?: string | null;
   year?: number | null;
   semester?: number | null;
+  semesterStartDate?: string | null;
+  semesterEndDate?: string | null;
   studentCount?: number | null;
   sessionStatus: string;
   posted: boolean;
@@ -141,6 +147,16 @@ export function AttendanceTodayView() {
 
   // Selected semester tab (e.g. 'all', '1-1', '1-2', etc.)
   const [selectedSemesterTab, setSelectedSemesterTab] = useState<string>("all");
+  const hasInitializedSemesterFilter = useRef(false);
+
+  useEffect(() => {
+    if (hasInitializedSemesterFilter.current) return;
+    hasInitializedSemesterFilter.current = true;
+    setSelectedSemesterTab("all");
+    if (filters.semester !== "all") {
+      setFilters({ semester: "all" });
+    }
+  }, [filters.semester, setFilters]);
 
   // Synchronize AcademicFilterBar (Year & Semester dropdowns) with selectedSemesterTab
   useEffect(() => {
@@ -150,12 +166,8 @@ export function AttendanceTodayView() {
         setSelectedSemesterTab(target);
       }
     } else if (filters.year !== "all" && filters.semester === "all") {
-      // If currently on a tab from a different year, reset to 'all'
       if (selectedSemesterTab !== "all") {
-        const [y] = selectedSemesterTab.split("-");
-        if (Number(y) !== Number(filters.year)) {
-          setSelectedSemesterTab("all");
-        }
+        setSelectedSemesterTab("all");
       }
     } else if (filters.year === "all" && filters.semester === "all") {
       if (selectedSemesterTab !== "all") {
@@ -481,6 +493,57 @@ export function AttendanceTodayView() {
 
   const totalPending = useMemo(() => displayedScopeSessions.filter((s) => !s.posted).length, [displayedScopeSessions]);
   const totalPosted = useMemo(() => displayedScopeSessions.filter((s) => s.posted).length, [displayedScopeSessions]);
+
+  const attendanceTermDates = useMemo<TimetableTermDate[]>(() => {
+    const buckets = new Map<
+      string,
+      {
+        year: number | null;
+        semester: number | null;
+        branches: Set<string>;
+        startDate: string | null;
+        endDate: string | null;
+      }
+    >();
+
+    for (const s of filteredSessions) {
+      const startDate = s.semesterStartDate ?? null;
+      const endDate = s.semesterEndDate ?? null;
+      const key = `${s.year ?? ""}|${s.semester ?? ""}|${startDate ?? ""}|${endDate ?? ""}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          year: s.year ?? null,
+          semester: s.semester ?? null,
+          branches: new Set<string>(),
+          startDate,
+          endDate,
+        };
+        buckets.set(key, bucket);
+      }
+      if (s.branchName?.trim()) {
+        bucket.branches.add(s.branchName.trim());
+      }
+    }
+
+    return [...buckets.values()]
+      .map((b) => ({
+        year: b.year,
+        semester: b.semester,
+        branches: [...b.branches].sort((a, bName) => a.localeCompare(bName)),
+        startDate: b.startDate,
+        endDate: b.endDate,
+      }))
+      .sort((a, b) => {
+        const ay = a.year ?? Number.MAX_SAFE_INTEGER;
+        const by = b.year ?? Number.MAX_SAFE_INTEGER;
+        if (ay !== by) return ay - by;
+        const as = a.semester ?? Number.MAX_SAFE_INTEGER;
+        const bs = b.semester ?? Number.MAX_SAFE_INTEGER;
+        if (as !== bs) return as - bs;
+        return (a.startDate ?? "").localeCompare(b.startDate ?? "");
+      });
+  }, [filteredSessions]);
 
   return (
     <div className="space-y-3 sm:space-y-4">
@@ -959,6 +1022,13 @@ export function AttendanceTodayView() {
               </div>
             </Card>
           ))}
+        </div>
+      ) : null}
+
+      {/* Semester Start & End Dates below periods */}
+      {!loading && filteredSessions.length > 0 && attendanceTermDates.length > 0 ? (
+        <div className="pt-1">
+          <TimetableDateRanges timetable={{ termDates: attendanceTermDates }} />
         </div>
       ) : null}
     </div>

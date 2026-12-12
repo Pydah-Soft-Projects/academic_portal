@@ -5,7 +5,11 @@ import {
   queryStudent,
   withAcademicTransaction,
 } from "../db/pools.js";
-import { ensureStaffLink } from "./timetables.service.js";
+import {
+  ensureStaffLink,
+  loadSemesterDateRangesForPlans,
+  type PlanDateScope,
+} from "./timetables.service.js";
 import { ensureSessionsForDate } from "./class-sessions.service.js";
 import {
   holidayAppliesToScope,
@@ -35,6 +39,7 @@ type SessionListRow = RowDataPacket & {
   course_id: number | null;
   branch_id: number;
   batch: string | null;
+  academic_year_label: string | null;
   year_of_study: number | null;
   semester_number: number | null;
   subject_id: number | null;
@@ -448,6 +453,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
       p.course_id,
       cs.branch_id,
       p.batch,
+      COALESCE(NULLIF(TRIM(p.academic_year_label), ''), cs.academic_year_label) AS academic_year_label,
       p.year_of_study,
       p.semester_number,
       cs.subject_id,
@@ -484,7 +490,24 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
   const courseIds = Array.from(new Set(rows.map((r) => r.course_id).filter(Boolean)));
   const branchIds = Array.from(new Set(rows.map((r) => r.branch_id).filter(Boolean)));
 
-  const [colleges, courses, branches] = await Promise.all([
+  const planScopeMap = new Map<number, PlanDateScope>();
+  for (const r of rows) {
+    const planId = Number(r.plan_id);
+    const collegeId = Number(r.college_id);
+    const courseId = Number(r.course_id);
+    if (!planId || !courseId || planScopeMap.has(planId)) continue;
+    planScopeMap.set(planId, {
+      id: planId,
+      college_id: collegeId || 0,
+      course_id: courseId,
+      academic_year_label: r.academic_year_label ?? "",
+      batch: r.batch ?? null,
+      year_of_study: r.year_of_study ?? null,
+      semester_number: r.semester_number ?? null,
+    });
+  }
+
+  const [colleges, courses, branches, semesterDateRanges] = await Promise.all([
     collegeIds.length
       ? queryStudent<{ id: number; name: string }[]>(
           `SELECT id, name FROM colleges WHERE id IN (${collegeIds.map(() => "?").join(",")})`,
@@ -503,6 +526,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
           branchIds,
         )
       : [],
+    loadSemesterDateRangesForPlans([...planScopeMap.values()]),
   ]);
 
   const collegeMap = new Map(colleges.map((c) => [c.id, c.name]));
@@ -520,11 +544,14 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
         holidayAppliesToScope(item, holidayScopeFromRow(row)),
       );
       const card = mapSessionCard(row, holiday, currentStaffLinkId);
+      const semRange = semesterDateRanges.get(Number(row.plan_id));
       return {
         ...card,
         collegeName: collegeMap.get(Number(row.college_id)) ?? `College #${row.college_id}`,
         courseName: courseMap.get(Number(row.course_id)) ?? `Course #${row.course_id}`,
         branchName: branchMap.get(Number(row.branch_id)) ?? `Branch #${row.branch_id}`,
+        semesterStartDate: semRange?.startDate ?? null,
+        semesterEndDate: semRange?.endDate ?? null,
       };
     })
     .filter((session) => !session.holiday);
