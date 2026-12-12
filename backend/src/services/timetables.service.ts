@@ -1309,7 +1309,7 @@ export async function getTimetablePlanner(filters: TimetablePlannerFilters = {})
     semester,
     section: sectionLabel,
     statuses: filters.statuses,
-    preferPublished: filters.preferPublished ?? true,
+    preferPublished: filters.preferPublished ?? false,
     year,
   });
 

@@ -89,6 +89,12 @@ function filtersFromQuery(req: AuthedRequest) {
     year: num(req.query.year),
     semester: num(req.query.semester),
     academicYear: str(req.query.academicYear),
+    preferPublished:
+      req.query.preferPublished === "true"
+        ? true
+        : req.query.preferPublished === "false"
+          ? false
+          : undefined,
   };
 }
 
