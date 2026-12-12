@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
-import { ChevronDown, Download, Printer } from "lucide-react";
+import { Calendar, ChevronDown, Download, Printer } from "lucide-react";
 import { cn } from "@/lib/cn";
 import {
   isNonClassTimingSlot,
@@ -32,6 +32,14 @@ type GridCell =
   | { kind: "break"; label: string }
   | null;
 
+export type TimetableTermDate = {
+  year: number | null;
+  semester: number | null;
+  branches: string[];
+  startDate: string | null;
+  endDate: string | null;
+};
+
 export type FacultyTimetable = {
   timingTemplateId: number;
   timingTemplateName: string | null;
@@ -40,7 +48,98 @@ export type FacultyTimetable = {
   headerSlots: TimingSlot[];
   slotsByDay: Record<string, TimingSlot[]>;
   grid: Record<string, Record<number, GridCell>>;
+  startDate?: string | null;
+  endDate?: string | null;
+  termDates?: TimetableTermDate[];
 };
+
+export function formatScheduleDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const match = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return String(iso);
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthIdx = Number(match[2]) - 1;
+  return `${match[3]} ${months[monthIdx] ?? match[2]} ${match[1]}`;
+}
+
+export function TimetableDateRanges({
+  timetable,
+}: {
+  timetable: Pick<FacultyTimetable, "startDate" | "endDate" | "termDates"> | null | undefined;
+}) {
+  const rows =
+    timetable?.termDates && timetable.termDates.length > 0
+      ? timetable.termDates.map((term) => ({
+          termLabel:
+            [
+              term.year != null ? `Year ${term.year}` : null,
+              term.semester != null ? `Sem ${term.semester}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "All Years",
+          branches: term.branches.length > 0 ? term.branches.join(", ") : "—",
+          startDate: term.startDate,
+          endDate: term.endDate,
+        }))
+      : [
+          {
+            termLabel: "All Years",
+            branches: "All assigned branches",
+            startDate: timetable?.startDate ?? null,
+            endDate: timetable?.endDate ?? null,
+          },
+        ];
+
+  return (
+    <div className="w-full overflow-hidden rounded-xl border border-border bg-white shadow-2xs print:border-slate-400">
+      <table className="w-full border-collapse text-xs">
+        <thead>
+          <tr className="bg-slate-50 text-left text-xs tracking-wide text-slate-500">
+            <th className="border-b border-r border-border px-3 py-1.5 font-bold text-navy-900">
+              Year / Semester
+            </th>
+            <th className="border-b border-r border-border px-3 py-1.5 font-bold text-navy-900">
+              Branch(es)
+            </th>
+            <th className="border-b border-r border-border px-3 py-1.5 font-bold text-navy-900">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-slate-500" />
+                Start Date
+              </span>
+            </th>
+            <th className="border-b border-border px-3 py-1.5 font-bold text-navy-900">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="h-3.5 w-3.5 text-slate-500" />
+                End Date
+              </span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, idx) => (
+            <tr
+              key={`${row.termLabel}-${row.branches}-${idx}`}
+              className="last:[&>td]:border-b-0"
+            >
+              <td className="border-b border-r border-border px-3 py-1.5 font-semibold text-navy-900">
+                {row.termLabel}
+              </td>
+              <td className="border-b border-r border-border px-3 py-1.5 text-slate-600">
+                {row.branches}
+              </td>
+              <td className="border-b border-r border-border px-3 py-1.5 font-semibold text-navy-900">
+                {formatScheduleDate(row.startDate)}
+              </td>
+              <td className="border-b border-border px-3 py-1.5 font-semibold text-navy-900">
+                {formatScheduleDate(row.endDate)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 function formatClassCell(cell: Extract<GridCell, { kind: "class" }>) {
   const branch = cell.branchName?.trim() || "Branch";
@@ -732,6 +831,11 @@ export function WorkloadTimetableGrid({
             </tr>
           </tbody>
         </table>
+      </div>
+
+      {/* Start Date & End Date table below timetable */}
+      <div className="mt-3 print:mt-2">
+        <TimetableDateRanges timetable={timetable} />
       </div>
     </Card>
   );

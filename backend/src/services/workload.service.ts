@@ -13,6 +13,10 @@ import {
   timingSlotDisplayLabel,
   type DayCode,
 } from "./timing.service.js";
+import {
+  loadSemesterDateRangesForPlans,
+  type PlanDateScope,
+} from "./timetables.service.js";
 
 export type WorkloadFilters = {
   collegeId?: number;
@@ -333,6 +337,35 @@ function resolveDepartment(
   return fromLink && fromLink !== "—" ? fromLink : "—";
 }
 
+function dedupeAssignmentsBySlot<
+  T extends {
+    dayOfWeek?: string;
+    day_of_week?: string;
+    slotLabel?: string | null;
+    slot_label?: string | null;
+    startTime?: string | null;
+    start_time?: string | null;
+    endTime?: string | null;
+    end_time?: string | null;
+  },
+>(items: T[]): T[] {
+  const seen = new Set<string>();
+  const unique: T[] = [];
+  for (const item of items) {
+    const day = item.dayOfWeek ?? item.day_of_week ?? "";
+    const label = item.slotLabel ?? item.slot_label ?? null;
+    const rawStart = item.startTime ?? item.start_time;
+    const rawEnd = item.endTime ?? item.end_time;
+    const start = rawStart ? String(rawStart).slice(0, 5) : "";
+    const end = rawEnd ? String(rawEnd).slice(0, 5) : "";
+    const key = `${day}:${slotSignature(label, start, end)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
+}
+
 function aggregateFaculty(
   rows: AssignmentRow[],
   thresholds: WorkloadThresholds,
@@ -347,17 +380,19 @@ function aggregateFaculty(
 
   return Array.from(byStaff.entries()).map(([staffLinkId, assignments]) => {
     const first = assignments[0];
-    const minutesPerWeek = assignments.reduce(
+    // Simultaneous combined-class entries (same day + slot) count as one teaching period.
+    const uniqueAssignments = dedupeAssignmentsBySlot(assignments);
+    const minutesPerWeek = uniqueAssignments.reduce(
       (sum, row) => sum + slotDurationMinutes(row.start_time, row.end_time),
       0,
     );
-    const periodsPerWeek = assignments.length;
-    const theory = assignments.filter((row) => row.entry_type === "theory").length;
-    const lab = assignments.filter((row) => row.entry_type === "lab").length;
-    const theoryMinutes = assignments
+    const periodsPerWeek = uniqueAssignments.length;
+    const theory = uniqueAssignments.filter((row) => row.entry_type === "theory").length;
+    const lab = uniqueAssignments.filter((row) => row.entry_type === "lab").length;
+    const theoryMinutes = uniqueAssignments
       .filter((row) => row.entry_type === "theory")
       .reduce((sum, row) => sum + slotDurationMinutes(row.start_time, row.end_time), 0);
-    const labMinutes = assignments
+    const labMinutes = uniqueAssignments
       .filter((row) => row.entry_type === "lab")
       .reduce((sum, row) => sum + slotDurationMinutes(row.start_time, row.end_time), 0);
     const subjects = new Set(
@@ -367,7 +402,7 @@ function aggregateFaculty(
       assignments.map((row) => `${row.branch_id}:${row.section_name ?? ""}:${row.batch}`),
     );
     const byDayMinutes = new Map<string, number>();
-    for (const row of assignments) {
+    for (const row of uniqueAssignments) {
       byDayMinutes.set(
         row.day_of_week,
         (byDayMinutes.get(row.day_of_week) ?? 0) +
@@ -375,7 +410,7 @@ function aggregateFaculty(
       );
     }
     const byDay = new Map<string, number>();
-    for (const row of assignments) {
+    for (const row of uniqueAssignments) {
       byDay.set(row.day_of_week, (byDay.get(row.day_of_week) ?? 0) + 1);
     }
     const maxPeriodsInADay = Math.max(0, ...byDay.values());
@@ -509,6 +544,7 @@ export async function buildFacultyTimetable(assignments: MappedAssignment[]) {
 
   const headerSlots = slotsByDay[days[0]] ?? [];
   const grid: Record<string, Record<number, FacultyTimetableCell>> = {};
+  let periodsPerWeek = 0;
 
   for (const day of days) {
     grid[day] = {};
@@ -524,27 +560,123 @@ export async function buildFacultyTimetable(assignments: MappedAssignment[]) {
       const found = assignmentMap.get(
         `${dayCode}:${slotSignature(slot.label, slot.startTime, slot.endTime)}`,
       );
-      grid[day][slot.id] = found
-        ? {
-            kind: "class",
-            branchName: found.branchName,
-            year: found.year,
-            semester: found.semester,
-            subjectName: found.subjectName,
-            entryType: found.entryType,
-          }
-        : null;
+      if (found) {
+        periodsPerWeek += 1;
+        grid[day][slot.id] = {
+          kind: "class",
+          branchName: found.branchName,
+          year: found.year,
+          semester: found.semester,
+          subjectName: found.subjectName,
+          entryType: found.entryType,
+        };
+      } else {
+        grid[day][slot.id] = null;
+      }
     }
   }
+
+  const planMetaMap = new Map<
+    number,
+    {
+      scope: PlanDateScope;
+      year: number | null;
+      semester: number | null;
+      branchName: string | null;
+    }
+  >();
+  for (const item of assignments) {
+    if (!item.planId || planMetaMap.has(item.planId)) continue;
+    planMetaMap.set(item.planId, {
+      scope: {
+        id: item.planId,
+        college_id: item.collegeId,
+        course_id: item.courseId,
+        academic_year_label: item.academicYear,
+        batch: item.batch ?? null,
+        year_of_study: item.year ?? null,
+        semester_number: item.semester ?? null,
+      },
+      year: item.year ?? null,
+      semester: item.semester ?? null,
+      branchName: item.branchName ?? null,
+    });
+  }
+
+  const dateRanges = await loadSemesterDateRangesForPlans(
+    [...planMetaMap.values()].map((entry) => entry.scope),
+  );
+  let startDate: string | null = null;
+  let endDate: string | null = null;
+  const termBuckets = new Map<
+    string,
+    {
+      year: number | null;
+      semester: number | null;
+      branches: Set<string>;
+      startDate: string | null;
+      endDate: string | null;
+    }
+  >();
+
+  for (const [planId, meta] of planMetaMap.entries()) {
+    const range = dateRanges.get(planId);
+    const planStart = range?.startDate ?? null;
+    const planEnd = range?.endDate ?? null;
+
+    if (planStart && (!startDate || planStart < startDate)) {
+      startDate = planStart;
+    }
+    if (planEnd && (!endDate || planEnd > endDate)) {
+      endDate = planEnd;
+    }
+
+    const key = `${meta.year ?? ""}|${meta.semester ?? ""}|${planStart ?? ""}|${planEnd ?? ""}`;
+    let bucket = termBuckets.get(key);
+    if (!bucket) {
+      bucket = {
+        year: meta.year,
+        semester: meta.semester,
+        branches: new Set<string>(),
+        startDate: planStart,
+        endDate: planEnd,
+      };
+      termBuckets.set(key, bucket);
+    }
+    if (meta.branchName?.trim()) {
+      bucket.branches.add(meta.branchName.trim());
+    }
+  }
+
+  const termDates = [...termBuckets.values()]
+    .map((bucket) => ({
+      year: bucket.year,
+      semester: bucket.semester,
+      branches: [...bucket.branches].sort((a, b) => a.localeCompare(b)),
+      startDate: bucket.startDate,
+      endDate: bucket.endDate,
+    }))
+    .sort((a, b) => {
+      const ay = a.year ?? Number.MAX_SAFE_INTEGER;
+      const by = b.year ?? Number.MAX_SAFE_INTEGER;
+      if (ay !== by) return ay - by;
+      const as = a.semester ?? Number.MAX_SAFE_INTEGER;
+      const bs = b.semester ?? Number.MAX_SAFE_INTEGER;
+      if (as !== bs) return as - bs;
+      return (a.startDate ?? "").localeCompare(b.startDate ?? "");
+    });
 
   return {
     timingTemplateId: templateId,
     timingTemplateName: templateName,
-    periodsPerWeek: assignments.length,
+    periodsPerWeek,
     days,
     headerSlots,
     slotsByDay,
     grid,
+    startDate,
+    endDate,
+    termDates,
   };
 }
 
@@ -724,11 +856,12 @@ export async function getFacultyWorkloadDetail(
   const byDay = DAY_ORDER
     .map((day) => {
       const items = assignments.filter((item) => item.dayOfWeek === day);
-      const minutes = items.reduce((sum, item) => sum + item.minutes, 0);
+      const uniqueItems = dedupeAssignmentsBySlot(items);
+      const minutes = uniqueItems.reduce((sum, item) => sum + item.minutes, 0);
       return {
         dayOfWeek: day,
         dayLabel: DAY_CODE_TO_LABEL[day],
-        periods: items.length,
+        periods: uniqueItems.length,
         minutes,
         hours: roundHours(minutes),
         assignments: items,
