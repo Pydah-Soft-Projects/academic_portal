@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+import { isoToDisplay } from "@/features/examinations/exam-types";
 import { Modal } from "@/components/ui/Modal";
 import { LoadingAnimation } from "@/components/ui/LoadingAnimation";
 import { TableSkeleton } from "@/components/ui/TableSkeleton";
@@ -36,11 +37,15 @@ type ExamNotificationAccessItem = {
   examinationEndDate: string | null;
   applicationEndDate: string | null;
   publishedAt: string | null;
+  isAutoWindowOpen?: boolean;
+  components?: Array<{ id: string; name: string; code: string; maxMarks: number }>;
+  componentWindows?: Record<string, { startDate: string | null; endDate: string | null }>;
   accessSummary: {
     hasCollegeAccess: boolean;
     activeCourseCount: number;
     activeBranchCount: number;
     activeIndividualCount: number;
+    hasAutoWindowAccess?: boolean;
     isAnyAccessEnabled: boolean;
   };
 };
@@ -72,9 +77,17 @@ type HierarchyItem = {
     accessStatus: "enabled" | "disabled";
     accessLevel: "college" | "course" | "branch" | "individual" | "none";
     ruleId: number | null;
+    sections?: string[];
+    componentWindows?: Record<string, { startDate: string | null; endDate: string | null }>;
+    sectionWindows?: Record<string, Record<string, { startDate: string | null; endDate: string | null }>>;
+    hasFacultyDateOverride?: boolean;
   }>;
   groupAccessStatus: "enabled" | "disabled" | "mixed";
   groupAccessLevel: "college" | "course" | "branch" | "individual" | "none";
+  assignmentComponents?: Array<{ id: string; name: string; code: string; maxMarks: number }>;
+  assignmentComponentWindows?: Record<string, { startDate: string | null; endDate: string | null }>;
+  assignmentSectionWindows?: Record<string, Record<string, { startDate: string | null; endDate: string | null }>>;
+  hasSubjectDateOverride?: boolean;
 };
 
 type AccessRule = {
@@ -117,7 +130,7 @@ export function InternalMarksManagementView() {
   const { hasPermission } = useAuth();
   const canEdit = hasPermission("internal_marks_mgmt.edit");
 
-  const [activeTab, setActiveTab] = useState<"hierarchy" | "rules" | "workflows" | "audit">("hierarchy");
+  const [activeTab, setActiveTab] = useState<"hierarchy" | "assignments" | "rules" | "workflows" | "audit">("hierarchy");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -157,6 +170,34 @@ export function InternalMarksManagementView() {
   const [examNotifications, setExamNotifications] = useState<ExamNotificationAccessItem[]>([]);
   const [examSearch, setExamSearch] = useState("");
   const [examStatusFilter, setExamStatusFilter] = useState<"all" | "published" | "approved" | "draft">("all");
+  const [selectedGroupSection, setSelectedGroupSection] = useState<Record<string, string>>({});
+  const [windowModal, setWindowModal] = useState<{
+    open: boolean;
+    examId: number | null;
+    branchId?: number | null;
+    subjectId?: number | null;
+    facultyStaffLinkId?: number | null;
+    sectionName?: string | null;
+    name: string;
+    startDate: string;
+    endDate: string;
+    components: Array<{ id: string; name: string; code: string; maxMarks: number }>;
+    componentWindows: Record<string, { startDate: string; endDate: string }>;
+    saving: boolean;
+  }>({
+    open: false,
+    examId: null,
+    branchId: null,
+    subjectId: null,
+    facultyStaffLinkId: null,
+    sectionName: null,
+    name: "",
+    startDate: "",
+    endDate: "",
+    components: [],
+    componentWindows: {},
+    saving: false,
+  });
 
   // Data states
   const [hierarchy, setHierarchy] = useState<HierarchyItem[]>([]);
@@ -214,7 +255,7 @@ export function InternalMarksManagementView() {
     }
     setError(null);
     try {
-      if (activeTab === "hierarchy") {
+      if (activeTab === "hierarchy" || activeTab === "assignments") {
         if (hierarchyMode === "exams" && !selectedExam) {
           const res = await apiFetch("/internal-marks/exam-notifications");
           if (!res.ok) throw new Error("Failed to load exam notifications");
@@ -339,6 +380,11 @@ export function InternalMarksManagementView() {
 
   const filteredExamNotifications = useMemo(() => {
     return examNotifications.filter((ex) => {
+      if (activeTab === "assignments") {
+        if (ex.id >= 0) return false;
+      } else if (activeTab === "hierarchy") {
+        if (ex.id < 0) return false;
+      }
       if (filterCollegeId !== "all" && ex.collegeId !== Number(filterCollegeId)) return false;
       if (filterCourseId !== "all" && !ex.courseIds.includes(Number(filterCourseId))) return false;
       if (filterBranchId !== "all" && !ex.branchIds.includes(Number(filterBranchId))) return false;
@@ -358,6 +404,7 @@ export function InternalMarksManagementView() {
     });
   }, [
     examNotifications,
+    activeTab,
     filterCollegeId,
     filterCourseId,
     filterBranchId,
@@ -963,17 +1010,36 @@ export function InternalMarksManagementView() {
       />
 
       {/* Tabs Bar */}
-      <div className="flex border-b border-border">
+      <div className="flex flex-wrap border-b border-border">
         <button
           type="button"
-          onClick={() => setActiveTab("hierarchy")}
+          onClick={() => {
+            setActiveTab("hierarchy");
+            setSelectedExam(null);
+            setHierarchyMode("exams");
+          }}
           className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition ${activeTab === "hierarchy"
               ? "border-brand-600 text-brand-600"
               : "border-transparent text-slate-500 hover:text-slate-700"
             }`}
         >
           <Bell className="h-4 w-4" />
-          Exam Notifications & Access
+          EMS Notifications ({examNotifications.filter((e) => e.id > 0).length})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("assignments");
+            setSelectedExam(null);
+            setHierarchyMode("exams");
+          }}
+          className={`flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium transition ${activeTab === "assignments"
+              ? "border-brand-600 text-brand-600"
+              : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+        >
+          <Calendar className="h-4 w-4" />
+          Assignment Dates ({examNotifications.filter((e) => e.id < 0).length})
         </button>
         <button
           type="button"
@@ -1017,8 +1083,8 @@ export function InternalMarksManagementView() {
         </Link>
       </div>
 
-      {/* Tab Content 1: Exam Notifications & Access (or All Subjects Hierarchy) */}
-      {activeTab === "hierarchy" && hierarchyMode === "exams" && !selectedExam && (
+      {/* Tab Content 1 & 2: EMS Notifications / Assignment Dates (or All Subjects Hierarchy) */}
+      {(activeTab === "hierarchy" || activeTab === "assignments") && hierarchyMode === "exams" && !selectedExam && (
         <div className="space-y-4">
           <Card className="p-3 space-y-2.5">
             <div className="flex flex-wrap items-end justify-between gap-2.5">
@@ -1185,7 +1251,7 @@ export function InternalMarksManagementView() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                {canEdit && (
+                {canEdit && activeTab === "hierarchy" && (
                   <>
                     <select
                       className="h-8 rounded border border-border bg-slate-50 px-2 text-xs font-semibold text-slate-800 outline-none focus:border-brand-600 cursor-pointer"
@@ -1226,18 +1292,20 @@ export function InternalMarksManagementView() {
                   <RefreshCw className="h-3.5 w-3.5 mr-1" />
                   Refresh
                 </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setHierarchyMode("all_subjects");
-                    setSelectedExam(null);
-                  }}
-                  className="h-8 text-xs"
-                >
-                  <Layers className="h-3.5 w-3.5 mr-1" />
-                  All Curriculum Subjects
-                </Button>
+                {activeTab === "hierarchy" && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setHierarchyMode("all_subjects");
+                      setSelectedExam(null);
+                    }}
+                    className="h-8 text-xs"
+                  >
+                    <Layers className="h-3.5 w-3.5 mr-1" />
+                    All Curriculum Subjects
+                  </Button>
+                )}
               </div>
             </div>
           </Card>
@@ -1267,15 +1335,24 @@ export function InternalMarksManagementView() {
                 <tbody className="divide-y divide-border">
                   {filteredExamNotifications.map((exam) => {
                     const summary = exam.accessSummary;
-                    const accessLabel = summary.hasCollegeAccess
-                      ? "College Access Active"
-                      : summary.activeCourseCount > 0
-                      ? "Course Access Active"
-                      : summary.activeBranchCount > 0
-                      ? `${summary.activeBranchCount} Branch(es) Active`
-                      : summary.activeIndividualCount > 0
-                      ? `${summary.activeIndividualCount} Faculty Active`
-                      : "Inactive";
+                    const accessLabel =
+                      exam.id < 0
+                        ? summary.hasAutoWindowAccess
+                          ? "Open (Until End Date)"
+                          : exam.examinationEndDate
+                          ? "Closed"
+                          : "No End Date Set"
+                        : summary.hasCollegeAccess
+                        ? "College Access Active"
+                        : summary.activeCourseCount > 0
+                        ? "Course Access Active"
+                        : summary.activeBranchCount > 0
+                        ? `${summary.activeBranchCount} Branch(es) Active`
+                        : summary.activeIndividualCount > 0
+                        ? `${summary.activeIndividualCount} Faculty Active`
+                        : summary.hasAutoWindowAccess
+                        ? "Auto-Open (Period)"
+                        : "Inactive";
                     return (
                       <tr key={exam.id} className="hover:bg-slate-50/70 transition">
                         <td className="px-4 py-3">
@@ -1322,16 +1399,66 @@ export function InternalMarksManagementView() {
                           </div>
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-600">
-                          <div className="flex items-center gap-1">
-                            <Calendar className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                            <span>
-                              {exam.examinationStartDate || "TBD"} – {exam.examinationEndDate || "TBD"}
-                            </span>
-                          </div>
-                          {exam.applicationEndDate && (
-                            <div className="text-[11px] text-red-600 font-medium mt-0.5">
-                              Deadline: {exam.applicationEndDate}
+                          {exam.id < 0 && exam.components && exam.components.length > 0 ? (
+                            <div className="space-y-1">
+                              {exam.components.map((comp) => {
+                                const cw = exam.componentWindows?.[comp.code];
+                                return (
+                                  <div key={comp.code} className="flex items-center gap-1.5 text-[11px]">
+                                    <span className="font-semibold text-slate-700 min-w-[90px]">{comp.name}:</span>
+                                    <span
+                                      className="text-slate-600"
+                                      title={cw?.endDate ? undefined : "To Be Decided — End date not set yet"}
+                                    >
+                                      {cw?.endDate ? (
+                                        `${cw.startDate ? `${isoToDisplay(cw.startDate)} – ` : "End: "}${isoToDisplay(cw.endDate)}`
+                                      ) : (
+                                        <span className="cursor-help underline decoration-dotted text-slate-400">TBD</span>
+                                      )}
+                                    </span>
+                                  </div>
+                                );
+                              })}
                             </div>
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-1.5">
+                                <Calendar className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                                <div className="space-y-0.5">
+                                  <div>
+                                    <span className="text-slate-400 font-medium">From: </span>
+                                    <span
+                                      className="font-semibold text-slate-800"
+                                      title={exam.examinationStartDate ? undefined : "To Be Decided — Date not configured yet"}
+                                    >
+                                      {exam.examinationStartDate ? (
+                                        isoToDisplay(exam.examinationStartDate)
+                                      ) : (
+                                        <span className="cursor-help underline decoration-dotted text-slate-400">TBD</span>
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="text-slate-400 font-medium">End: </span>
+                                    <span
+                                      className="font-semibold text-slate-800"
+                                      title={exam.examinationEndDate ? undefined : "To Be Decided — End date not set yet"}
+                                    >
+                                      {exam.examinationEndDate ? (
+                                        isoToDisplay(exam.examinationEndDate)
+                                      ) : (
+                                        <span className="cursor-help underline decoration-dotted text-slate-400">TBD</span>
+                                      )}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                              {exam.applicationEndDate && exam.applicationEndDate !== exam.examinationEndDate && (
+                                <div className="text-[11px] text-red-600 font-medium mt-0.5">
+                                  Deadline: {isoToDisplay(exam.applicationEndDate)}
+                                </div>
+                              )}
+                            </>
                           )}
                         </td>
                         <td className="px-4 py-3">
@@ -1347,7 +1474,36 @@ export function InternalMarksManagementView() {
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1.5 justify-end">
-                            {canEdit && (
+                            {canEdit && exam.id < 0 && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => {
+                                  const initCompWin: Record<string, { startDate: string; endDate: string }> = {};
+                                  for (const comp of exam.components || []) {
+                                    const existing = exam.componentWindows?.[comp.code];
+                                    initCompWin[comp.code] = {
+                                      startDate: existing?.startDate || "",
+                                      endDate: existing?.endDate || "",
+                                    };
+                                  }
+                                  setWindowModal({
+                                    open: true,
+                                    examId: exam.id,
+                                    name: exam.name,
+                                    startDate: exam.examinationStartDate || "",
+                                    endDate: exam.examinationEndDate || exam.applicationEndDate || "",
+                                    components: exam.components || [],
+                                    componentWindows: initCompWin,
+                                    saving: false,
+                                  });
+                                }}
+                                className="h-7 px-2.5 text-xs text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                              >
+                                {exam.examinationEndDate ? "Edit Dates" : "Set End Date"}
+                              </Button>
+                            )}
+                            {canEdit && exam.id > 0 && (
                               summary.isAnyAccessEnabled ? (
                                 <Button
                                   size="sm"
@@ -1396,7 +1552,7 @@ export function InternalMarksManagementView() {
       )}
 
       {/* Tab Content 1b: Exam Drilldown or All Curriculum Subjects */}
-      {activeTab === "hierarchy" && (hierarchyMode === "all_subjects" || selectedExam !== null) && (
+      {(activeTab === "hierarchy" || activeTab === "assignments") && (hierarchyMode === "all_subjects" || selectedExam !== null) && (
         <div className="space-y-4">
           {selectedExam && (
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white px-4 py-3 rounded-xl border border-border shadow-2xs">
@@ -1427,7 +1583,7 @@ export function InternalMarksManagementView() {
                   {selectedExam.batch ? ` • Batch ${selectedExam.batch}` : ""}
                 </span>
               </div>
-              {canEdit && (
+              {canEdit && selectedExam.id > 0 && (
                 <div className="flex items-center gap-2 shrink-0">
                   <Button
                     size="sm"
@@ -1641,7 +1797,7 @@ export function InternalMarksManagementView() {
               </div>
 
               {/* Action Controls */}
-              {canEdit && (
+              {canEdit && (!selectedExam || selectedExam.id > 0) && (
                 <div className="flex items-center gap-1.5 shrink-0 pt-1 sm:pt-4 border-t sm:border-t-0 sm:border-l border-border sm:pl-2.5">
                   <select
                     className="h-8 rounded border border-border bg-slate-50 px-2 text-xs font-semibold text-slate-800 outline-none focus:border-brand-600 cursor-pointer"
@@ -1729,25 +1885,332 @@ export function InternalMarksManagementView() {
                 </div>
               )}
 
+              {selectedExam && selectedExam.id < 0 ? (
+                <div className="space-y-4">
+                  {Array.from(
+                    filteredHierarchy.reduce((acc, item) => {
+                      const gKey = `${item.collegeId}:${item.courseId}:${item.branchId}:${item.year ?? ""}:${item.semester ?? ""}`;
+                      if (!acc.has(gKey)) {
+                        acc.set(gKey, {
+                          key: gKey,
+                          collegeName: item.collegeName,
+                          courseName: item.courseName,
+                          branchName: item.branchName,
+                          year: item.year,
+                          semester: item.semester,
+                          regulationCode: item.regulationCode,
+                          items: [] as HierarchyItem[],
+                        });
+                      }
+                      acc.get(gKey)!.items.push(item);
+                      return acc;
+                    }, new Map<string, { key: string; collegeName: string; courseName: string; branchName: string; year: number | null; semester: number | null; regulationCode?: string | null; items: HierarchyItem[] }>()),
+                  ).map(([, group]) => {
+                    const groupSections = Array.from(
+                      new Set(
+                        group.items.flatMap((it) =>
+                          it.assignedFaculty.flatMap((f) => f.sections || []),
+                        ),
+                      ),
+                    ).sort();
+                    const activeSecRaw =
+                      groupSections.length > 0
+                        ? selectedGroupSection[group.key] &&
+                          (selectedGroupSection[group.key] === "ALL" ||
+                            groupSections.includes(selectedGroupSection[group.key]))
+                          ? selectedGroupSection[group.key]
+                          : "ALL"
+                        : "ALL";
+                    const activeSec = activeSecRaw === "ALL" ? "" : activeSecRaw;
+                    const sectionFilteredItems = activeSec
+                      ? group.items.filter((it) => {
+                          const hasAnySec = it.assignedFaculty.some((f) => (f.sections || []).length > 0);
+                          if (!hasAnySec) return true;
+                          return it.assignedFaculty.some((f) => (f.sections || []).includes(activeSec));
+                        })
+                      : group.items;
+
+                    return (
+                    <div
+                      key={group.key}
+                      className="overflow-hidden rounded-xl border border-border bg-white shadow-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-gradient-to-r from-navy-900 to-brand-800 px-4 py-3 text-white">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm sm:text-base font-bold tracking-tight text-white">
+                            {group.courseName} • {group.branchName}
+                          </span>
+                          <span className="text-xs text-slate-200">({group.collegeName})</span>
+                          {group.year != null && (
+                            <span className="inline-flex items-center rounded bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white border border-white/25">
+                              Year {group.year}
+                            </span>
+                          )}
+                          {group.semester != null && (
+                            <span className="inline-flex items-center rounded bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white border border-white/25">
+                              Sem {group.semester}
+                            </span>
+                          )}
+                          {group.regulationCode && (
+                            <span className="inline-flex items-center rounded bg-amber-400/20 px-2 py-0.5 text-[11px] font-bold text-amber-100 border border-amber-300/40">
+                              {group.regulationCode}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {groupSections.length > 0 && (
+                            <div className="flex items-center gap-1 rounded-lg bg-white/10 p-0.5 border border-white/20">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedGroupSection((prev) => ({ ...prev, [group.key]: "ALL" }))
+                                }
+                                className={`px-2.5 py-1 rounded-md text-xs font-bold transition ${
+                                  activeSecRaw === "ALL"
+                                    ? "bg-white text-navy-900 shadow-xs"
+                                    : "text-white/80 hover:text-white hover:bg-white/10"
+                                }`}
+                              >
+                                All Sections
+                              </button>
+                              {groupSections.map((sec) => {
+                                const isActiveSec = activeSecRaw === sec;
+                                return (
+                                  <button
+                                    key={sec}
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedGroupSection((prev) => ({ ...prev, [group.key]: sec }))
+                                    }
+                                    className={`px-2.5 py-1 rounded-md text-xs font-bold transition ${
+                                      isActiveSec
+                                        ? "bg-white text-navy-900 shadow-xs"
+                                        : "text-white/80 hover:text-white hover:bg-white/10"
+                                    }`}
+                                  >
+                                    Sec {sec}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-semibold text-white border border-white/20">
+                            {sectionFilteredItems.length} Subject{sectionFilteredItems.length === 1 ? "" : "s"}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm text-slate-700">
+                          <thead className="bg-slate-50/60 text-xs font-semibold uppercase text-slate-500 border-b border-border">
+                            <tr>
+                              <th className="px-4 py-2.5 min-w-[240px]">Subject & Code</th>
+                              <th className="px-4 py-2.5 min-w-[260px]">
+                                Assigned Faculty {activeSec ? `(Sec ${activeSec})` : ""}
+                              </th>
+                              <th className="px-4 py-2.5 min-w-[220px]">
+                                Component End Dates {activeSec ? `(Sec ${activeSec})` : ""}
+                              </th>
+                              <th className="px-4 py-2.5 text-right w-36">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {sectionFilteredItems.map((item, idx) => {
+                              const comps = item.assignmentComponents || selectedExam.components || [];
+                              const effectiveItemWindows =
+                                (activeSec && item.assignmentSectionWindows?.[activeSec]) ||
+                                item.assignmentComponentWindows;
+                              const hasSecSubOverride = Boolean(
+                                activeSec && item.assignmentSectionWindows?.[activeSec],
+                              );
+                              const visibleFaculty = activeSec
+                                ? item.assignedFaculty.filter(
+                                    (f) => (f.sections || []).length === 0 || (f.sections || []).includes(activeSec),
+                                  )
+                                : item.assignedFaculty;
+                              return (
+                                <tr key={`${getItemKey(item)}-${idx}`} className="hover:bg-slate-50/70 transition">
+                                  <td className="px-4 py-3 align-top">
+                                    <div className="font-semibold text-navy-900">{item.subjectName}</div>
+                                    <div className="text-xs font-mono text-slate-500 mt-0.5">
+                                      {item.subjectCode} ({item.subjectType || "Theory"})
+                                    </div>
+                                    {(hasSecSubOverride || item.hasSubjectDateOverride) && (
+                                      <span className="inline-block mt-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 border border-indigo-200">
+                                        {hasSecSubOverride ? `Sec ${activeSec} Override` : "Subject Override"}
+                                      </span>
+                                    )}
+                                  </td>
+
+                                  <td className="px-4 py-3 align-top">
+                                    {visibleFaculty.length > 0 ? (
+                                      <div className="space-y-1.5">
+                                        {visibleFaculty.map((f) => {
+                                          const hasSecFacOverride = Boolean(
+                                            activeSec && f.sectionWindows?.[activeSec],
+                                          );
+                                          return (
+                                          <div
+                                            key={f.staffLinkId}
+                                            className="flex items-center justify-between text-xs gap-2 py-1 border-b border-slate-100 last:border-0"
+                                          >
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                              <span className="font-medium text-slate-800">{f.displayName}</span>
+                                              {f.employeeCode && (
+                                                <span className="text-slate-400 font-mono">({f.employeeCode})</span>
+                                              )}
+                                            </div>
+                                            {canEdit ? (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  const initCompWin: Record<string, { startDate: string; endDate: string }> = {};
+                                                  for (const comp of comps) {
+                                                    const ex =
+                                                      (activeSec && f.sectionWindows?.[activeSec]?.[comp.code]) ||
+                                                      f.componentWindows?.[comp.code] ||
+                                                      effectiveItemWindows?.[comp.code];
+                                                    initCompWin[comp.code] = {
+                                                      startDate: "",
+                                                      endDate: ex?.endDate || "",
+                                                    };
+                                                  }
+                                                  setWindowModal({
+                                                    open: true,
+                                                    examId: selectedExam.id,
+                                                    branchId: item.branchId,
+                                                    subjectId: item.subjectId,
+                                                    facultyStaffLinkId: f.staffLinkId,
+                                                    sectionName: activeSec || null,
+                                                    name: `${item.subjectCode}${activeSec ? ` (Sec ${activeSec})` : ""} · ${f.displayName}`,
+                                                    startDate: "",
+                                                    endDate: "",
+                                                    components: comps,
+                                                    componentWindows: initCompWin,
+                                                    saving: false,
+                                                  });
+                                                }}
+                                                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold border transition shrink-0 ${
+                                                  hasSecFacOverride || f.hasFacultyDateOverride
+                                                    ? "bg-indigo-100 text-indigo-800 border-indigo-300 hover:bg-indigo-200"
+                                                    : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
+                                                }`}
+                                              >
+                                                <Calendar className="h-3 w-3" />
+                                                {hasSecFacOverride || f.hasFacultyDateOverride ? "Custom Dates" : "Edit Date"}
+                                              </button>
+                                            ) : (
+                                              <span className="text-[11px] text-slate-500">
+                                                {hasSecFacOverride || f.hasFacultyDateOverride ? "Custom Dates" : "Default"}
+                                              </span>
+                                            )}
+                                          </div>
+                                          );
+                                        })}
+                                      </div>
+                                    ) : (
+                                      <span className="text-xs text-slate-400 italic">No faculty assigned</span>
+                                    )}
+                                  </td>
+
+                                  <td className="px-4 py-3 align-top">
+                                    <div className="divide-y divide-slate-100 rounded-md border border-slate-200/80 bg-slate-50/40">
+                                      {comps.map((comp) => {
+                                        const cw = effectiveItemWindows?.[comp.code];
+                                        return (
+                                          <div
+                                            key={comp.code}
+                                            className="flex items-center justify-between gap-3 px-2.5 py-1 text-[11px]"
+                                          >
+                                            <span className="font-medium text-slate-700">{comp.name}</span>
+                                            <span
+                                              title={cw?.endDate ? undefined : "To Be Decided — Click Set End Date to configure"}
+                                              className={`font-semibold ${
+                                                cw?.endDate
+                                                  ? "text-emerald-700"
+                                                  : "text-slate-400 cursor-help underline decoration-dotted"
+                                              }`}
+                                            >
+                                              {cw?.endDate ? isoToDisplay(cw.endDate) : "TBD"}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </td>
+
+                                  <td className="px-4 py-3 align-top text-right">
+                                    {canEdit ? (
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        onClick={() => {
+                                          const initCompWin: Record<string, { startDate: string; endDate: string }> = {};
+                                          for (const comp of comps) {
+                                            const ex = effectiveItemWindows?.[comp.code];
+                                            initCompWin[comp.code] = {
+                                              startDate: "",
+                                              endDate: ex?.endDate || "",
+                                            };
+                                          }
+                                          setWindowModal({
+                                            open: true,
+                                            examId: selectedExam.id,
+                                            branchId: item.branchId,
+                                            subjectId: item.subjectId,
+                                            facultyStaffLinkId: null,
+                                            sectionName: activeSec || null,
+                                            name: `${item.subjectName} (${item.subjectCode})${activeSec ? ` · Sec ${activeSec}` : ""}`,
+                                            startDate: "",
+                                            endDate: "",
+                                            components: comps,
+                                            componentWindows: initCompWin,
+                                            saving: false,
+                                          });
+                                        }}
+                                        className="h-8 px-3 text-xs font-semibold text-indigo-700 border-indigo-200 hover:bg-indigo-50 whitespace-nowrap"
+                                      >
+                                        <Calendar className="h-3.5 w-3.5 mr-1" />
+                                        {hasSecSubOverride || item.hasSubjectDateOverride ? "Edit End Date" : "Set End Date"}
+                                      </Button>
+                                    ) : (
+                                      <span className="text-xs text-slate-400">View Only</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                    );
+                  })}
+                </div>
+              ) : (
               <div className="overflow-x-auto rounded-xl border border-border bg-white shadow-xs">
                 <table className="w-full text-left text-sm text-slate-700">
                   <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500 border-b border-border">
                     <tr>
-                      <th className="px-3 py-3 w-10 text-center">
-                        <input
-                          type="checkbox"
-                          className="h-4 w-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer"
-                          checked={
-                            filteredHierarchy.length > 0 &&
-                            selectedRowIds.size === filteredHierarchy.length
-                          }
-                          onChange={toggleSelectAll}
-                        />
-                      </th>
+                      {(!selectedExam || selectedExam.id > 0) && (
+                        <th className="px-3 py-3 w-10 text-center">
+                          <input
+                            type="checkbox"
+                            className="h-4 w-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer"
+                            checked={
+                              filteredHierarchy.length > 0 &&
+                              selectedRowIds.size === filteredHierarchy.length
+                            }
+                            onChange={toggleSelectAll}
+                          />
+                        </th>
+                      )}
                       <th className="px-4 py-3">College / Course / Branch</th>
                       <th className="px-4 py-3">Subject & Code</th>
                       <th className="px-4 py-3">Assigned Faculty</th>
-                      <th className="px-4 py-3">Internal Marks Upload Access</th>
+                      <th className="px-4 py-3">
+                        {selectedExam && selectedExam.id < 0 ? "Component End Dates" : "Internal Marks Upload Access"}
+                      </th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1761,14 +2224,16 @@ export function InternalMarksManagementView() {
                           className={`hover:bg-slate-50/80 transition ${isRowSelected ? "bg-brand-50/40" : ""
                             }`}
                         >
-                          <td className="px-3 py-3 align-top text-center">
-                            <input
-                              type="checkbox"
-                              className="h-4 w-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer mt-1"
-                              checked={isRowSelected}
-                              onChange={() => toggleSelectRow(itemKey)}
-                            />
-                          </td>
+                          {(!selectedExam || selectedExam.id > 0) && (
+                            <td className="px-3 py-3 align-top text-center">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer mt-1"
+                                checked={isRowSelected}
+                                onChange={() => toggleSelectRow(itemKey)}
+                              />
+                            </td>
+                          )}
 
                           <td className="px-4 py-3 align-top">
                             <div className="font-semibold text-navy-900">{item.collegeName}</div>
@@ -1822,7 +2287,49 @@ export function InternalMarksManagementView() {
                                         <span className="text-slate-400 font-mono ml-1">({f.employeeCode})</span>
                                       ) : null}
                                     </div>
-                                    {canEdit ? (
+                                    {selectedExam && selectedExam.id < 0 ? (
+                                      canEdit ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const comps = item.assignmentComponents || selectedExam.components || [];
+                                            const initCompWin: Record<string, { startDate: string; endDate: string }> = {};
+                                            for (const comp of comps) {
+                                              const ex = f.componentWindows?.[comp.code] ?? item.assignmentComponentWindows?.[comp.code];
+                                              initCompWin[comp.code] = {
+                                                startDate: "",
+                                                endDate: ex?.endDate || "",
+                                              };
+                                            }
+                                            setWindowModal({
+                                              open: true,
+                                              examId: selectedExam.id,
+                                              branchId: item.branchId,
+                                              subjectId: item.subjectId,
+                                              facultyStaffLinkId: f.staffLinkId,
+                                              name: `${item.subjectCode} · ${f.displayName}`,
+                                              startDate: "",
+                                              endDate: "",
+                                              components: comps,
+                                              componentWindows: initCompWin,
+                                              saving: false,
+                                            });
+                                          }}
+                                          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold border transition ${
+                                            f.hasFacultyDateOverride
+                                              ? "bg-indigo-100 text-indigo-800 border-indigo-300 hover:bg-indigo-200"
+                                              : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
+                                          }`}
+                                        >
+                                          <Calendar className="h-3 w-3" />
+                                          {f.hasFacultyDateOverride ? "Custom Dates" : "Edit Date"}
+                                        </button>
+                                      ) : (
+                                        <span className="text-[11px] text-slate-500">
+                                          {f.hasFacultyDateOverride ? "Custom Dates" : "Default"}
+                                        </span>
+                                      )
+                                    ) : canEdit ? (
                                       f.accessStatus === "enabled" ? (
                                         <button
                                           type="button"
@@ -1861,7 +2368,26 @@ export function InternalMarksManagementView() {
                           </td>
 
                           <td className="px-4 py-3 align-top">
-                            {item.groupAccessStatus === "enabled" ? (
+                            {selectedExam && selectedExam.id < 0 ? (
+                              <div className="space-y-0.5 text-[11px]">
+                                {(item.assignmentComponents || selectedExam.components || []).map((comp) => {
+                                  const cw = item.assignmentComponentWindows?.[comp.code];
+                                  return (
+                                    <div key={comp.code} className="flex items-center gap-1.5">
+                                      <span className="font-semibold text-slate-600 min-w-[85px]">{comp.name}:</span>
+                                      <span className="font-bold text-slate-800">
+                                        {cw?.endDate ? isoToDisplay(cw.endDate) : "TBD"}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                                {item.hasSubjectDateOverride && (
+                                  <span className="inline-block mt-0.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700 border border-indigo-200">
+                                    Subject Override
+                                  </span>
+                                )}
+                              </div>
+                            ) : item.groupAccessStatus === "enabled" ? (
                               <StatusBadge status="Active" />
                             ) : item.groupAccessStatus === "mixed" ? (
                               <StatusBadge status="Pending" />
@@ -1871,7 +2397,44 @@ export function InternalMarksManagementView() {
                           </td>
 
                           <td className="px-4 py-3 align-top text-right">
-                            {canEdit ? (
+                            {selectedExam && selectedExam.id < 0 ? (
+                              canEdit ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    const comps = item.assignmentComponents || selectedExam.components || [];
+                                    const initCompWin: Record<string, { startDate: string; endDate: string }> = {};
+                                    for (const comp of comps) {
+                                      const ex = item.assignmentComponentWindows?.[comp.code];
+                                      initCompWin[comp.code] = {
+                                        startDate: "",
+                                        endDate: ex?.endDate || "",
+                                      };
+                                    }
+                                    setWindowModal({
+                                      open: true,
+                                      examId: selectedExam.id,
+                                      branchId: item.branchId,
+                                      subjectId: item.subjectId,
+                                      facultyStaffLinkId: null,
+                                      name: `${item.subjectName} (${item.subjectCode})`,
+                                      startDate: "",
+                                      endDate: "",
+                                      components: comps,
+                                      componentWindows: initCompWin,
+                                      saving: false,
+                                    });
+                                  }}
+                                  className="h-8 px-3 text-xs font-semibold text-indigo-700 border-indigo-200 hover:bg-indigo-50 whitespace-nowrap"
+                                >
+                                  <Calendar className="h-3.5 w-3.5 mr-1" />
+                                  {item.hasSubjectDateOverride ? "Edit End Date" : "Set End Date"}
+                                </Button>
+                              ) : (
+                                <span className="text-xs text-slate-400">View Only</span>
+                              )
+                            ) : canEdit ? (
                               <div className="flex flex-wrap items-center justify-end gap-1.5">
                                 {item.groupAccessStatus === "enabled" ? (
                                   <Button
@@ -1924,6 +2487,7 @@ export function InternalMarksManagementView() {
                   </tbody>
                 </table>
               </div>
+              )}
             </div>
           )}
         </div>
@@ -2336,6 +2900,127 @@ export function InternalMarksManagementView() {
                 className="text-red-700 border-red-300 hover:bg-red-50"
               >
                 Disable Upload Access
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {windowModal.open && windowModal.examId != null && (
+        <Modal
+          title={`Assignment Period — ${windowModal.name}`}
+          onClose={() => setWindowModal((p) => ({ ...p, open: false }))}
+          maxWidth="max-w-2xl"
+        >
+          <div className="space-y-4">
+            <p className="text-xs text-slate-600">
+              Set the End Date (Deadline) for each assignment/assessment component. Faculty will automatically receive marks-entry access until the configured deadline.
+            </p>
+            {windowModal.components.length > 0 ? (
+              <div className="divide-y divide-border rounded-lg border border-border overflow-hidden">
+                {windowModal.components.map((comp) => {
+                  const cw = windowModal.componentWindows[comp.code] || { startDate: "", endDate: "" };
+                  return (
+                    <div
+                      key={comp.code}
+                      className="grid grid-cols-1 sm:grid-cols-12 items-center gap-2.5 p-3 bg-white"
+                    >
+                      <div className="sm:col-span-7">
+                        <div className="text-xs font-bold text-navy-900">{comp.name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {comp.code} · Max {comp.maxMarks}M
+                        </div>
+                      </div>
+                      <div className="sm:col-span-5">
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          End Date (Deadline)
+                        </label>
+                        <input
+                          type="date"
+                          className="w-full rounded border border-border px-2 py-1 text-xs outline-none focus:border-brand-600"
+                          value={cw.endDate}
+                          onChange={(e) =>
+                            setWindowModal((p) => ({
+                              ...p,
+                              componentWindows: {
+                                ...p.componentWindows,
+                                [comp.code]: { startDate: "", endDate: e.target.value },
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  End Date (Deadline)
+                </label>
+                <input
+                  type="date"
+                  className="w-full rounded-md border border-border px-2.5 py-1.5 text-sm outline-none focus:border-brand-600"
+                  value={windowModal.endDate}
+                  onChange={(e) =>
+                    setWindowModal((p) => ({ ...p, endDate: e.target.value }))
+                  }
+                />
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                variant="secondary"
+                onClick={() => setWindowModal((p) => ({ ...p, open: false }))}
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={windowModal.saving}
+                onClick={async () => {
+                  setWindowModal((p) => ({ ...p, saving: true }));
+                  try {
+                    const isSubjectOverride = windowModal.branchId != null && windowModal.subjectId != null;
+                    const endpoint = isSubjectOverride
+                      ? "/internal-marks/assignment-subject-window"
+                      : "/internal-marks/assignment-window";
+                    const payload = isSubjectOverride
+                      ? {
+                          syntheticExamId: windowModal.examId,
+                          branchId: windowModal.branchId,
+                          subjectId: windowModal.subjectId,
+                          facultyStaffLinkId: windowModal.facultyStaffLinkId ?? null,
+                          sectionName: windowModal.sectionName ?? null,
+                          componentWindows: windowModal.componentWindows,
+                        }
+                      : {
+                          syntheticExamId: windowModal.examId,
+                          startDate: windowModal.startDate || null,
+                          endDate: windowModal.endDate || null,
+                          componentWindows:
+                            windowModal.components.length > 0
+                              ? windowModal.componentWindows
+                              : null,
+                        };
+                    const res = await apiFetch(endpoint, {
+                      method: "PUT",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify(payload),
+                    });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      throw new Error(err.message || "Failed to save assignment dates");
+                    }
+                    setWindowModal((p) => ({ ...p, open: false, saving: false }));
+                    await fetchData(true);
+                  } catch (e) {
+                    alert(e instanceof Error ? e.message : "Failed to save dates");
+                    setWindowModal((p) => ({ ...p, saving: false }));
+                  }
+                }}
+              >
+                {windowModal.saving ? "Saving..." : "Save Dates"}
               </Button>
             </div>
           </div>

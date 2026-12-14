@@ -174,6 +174,15 @@ export async function ensureInternalMarksSchema() {
     /* ignore if column already exists */
   }
 
+  try {
+    await executeAcademic(`
+      ALTER TABLE ap_internal_marks_entries
+      ADD COLUMN component_marks JSON NULL
+    `);
+  } catch {
+    /* ignore if column already exists */
+  }
+
   await executeAcademic(`
     CREATE TABLE IF NOT EXISTS ap_internal_marks_entries (
       id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
@@ -186,6 +195,7 @@ export async function ensureInternalMarksSchema() {
       max_marks DECIMAL(5,2) NOT NULL DEFAULT 30.00,
       remarks VARCHAR(255) NULL,
       attendance_status ENUM('present', 'absent', 'not_eligible') NOT NULL DEFAULT 'present',
+      component_marks JSON NULL,
       created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       UNIQUE KEY uq_im_entry_student (submission_id, student_db_id),
@@ -208,6 +218,90 @@ export async function ensureInternalMarksSchema() {
       CONSTRAINT fk_im_app_sub FOREIGN KEY (submission_id) REFERENCES ap_internal_marks_submissions(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
+
+  await executeAcademic(`
+    CREATE TABLE IF NOT EXISTS ap_assignment_cycle_windows (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      scope_key VARCHAR(180) NULL,
+      synthetic_exam_id INT NULL,
+      ris_id INT NOT NULL,
+      cycle_index INT NOT NULL,
+      college_id INT NULL,
+      course_id INT NULL,
+      batch VARCHAR(50) NULL,
+      year_of_study INT NULL,
+      semester_number INT NULL,
+      start_date DATE NULL,
+      end_date DATE NULL,
+      component_windows JSON NULL,
+      updated_by BIGINT UNSIGNED NULL,
+      created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_ap_assign_win_exam (synthetic_exam_id),
+      UNIQUE KEY uq_ap_assign_win_scope (scope_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  try {
+    await executeAcademic(`
+      ALTER TABLE ap_assignment_cycle_windows
+      MODIFY COLUMN synthetic_exam_id INT NULL
+    `);
+  } catch {
+    /* ignore */
+  }
+
+  try {
+    await executeAcademic(`
+      ALTER TABLE ap_assignment_cycle_windows
+      ADD COLUMN scope_key VARCHAR(180) NULL,
+      ADD COLUMN college_id INT NULL,
+      ADD COLUMN course_id INT NULL,
+      ADD COLUMN batch VARCHAR(50) NULL,
+      ADD COLUMN year_of_study INT NULL,
+      ADD COLUMN semester_number INT NULL,
+      ADD UNIQUE KEY uq_ap_assign_win_scope (scope_key)
+    `);
+  } catch {
+    /* ignore if columns already exist */
+  }
+
+  try {
+    await executeAcademic(`
+      ALTER TABLE ap_assignment_cycle_windows
+      ADD COLUMN component_windows JSON NULL
+    `);
+  } catch {
+    /* ignore if column already exists */
+  }
+
+  await executeAcademic(`
+    CREATE TABLE IF NOT EXISTS ap_assignment_subject_windows (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      synthetic_exam_id INT NOT NULL,
+      branch_id INT NOT NULL,
+      subject_id INT NOT NULL,
+      faculty_staff_link_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+      section_name VARCHAR(32) NOT NULL DEFAULT '',
+      component_windows JSON NULL,
+      end_date DATE NULL,
+      updated_by BIGINT UNSIGNED NULL,
+      created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_ap_assign_sub_win (synthetic_exam_id, branch_id, subject_id, faculty_staff_link_id, section_name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  try {
+    await executeAcademic(`
+      ALTER TABLE ap_assignment_subject_windows
+      ADD COLUMN section_name VARCHAR(32) NOT NULL DEFAULT '',
+      DROP INDEX uq_ap_assign_sub_win,
+      ADD UNIQUE KEY uq_ap_assign_sub_win (synthetic_exam_id, branch_id, subject_id, faculty_staff_link_id, section_name)
+    `);
+  } catch {
+    /* ignore if already migrated */
+  }
 
   await executeAcademic(`
     CREATE TABLE IF NOT EXISTS ap_internal_marks_audit_logs (
@@ -320,19 +414,428 @@ export async function logAudit(data: {
   );
 }
 
+function todayIsoIst(): string {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+function toIsoDateOnly(val: unknown): string | null {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return val.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  }
+  const s = String(val).trim();
+  const match = s.match(/^\d{4}-\d{2}-\d{2}/);
+  return match ? match[0] : null;
+}
+
+function isDateWithinPeriod(
+  today: string,
+  startDate: string | null,
+  endDate: string | null,
+): boolean {
+  if (!endDate) return false;
+  if (today > endDate) return false;
+  if (startDate && today < startDate) return false;
+  return true;
+}
+
+export async function upsertAssignmentCycleWindow(
+  actorUserId: number,
+  input: {
+    syntheticExamId: number;
+    startDate?: string | null;
+    endDate?: string | null;
+    componentWindows?: Record<string, { startDate?: string | null; endDate?: string | null }> | null;
+  },
+) {
+  await ensureInternalMarksSchema();
+  const idNum = Number(input.syntheticExamId);
+  if (!Number.isFinite(idNum) || idNum >= 0) {
+    throw Object.assign(new Error("Invalid assignment cycle ID"), { status: 400 });
+  }
+  const absVal = Math.abs(idNum);
+  const risId = Math.floor(absVal / 100);
+  const cycleIndex = (absVal % 100) - 1;
+
+  let startDate = toIsoDateOnly(input.startDate);
+  let endDate = toIsoDateOnly(input.endDate);
+  let normalizedCompWindows: Record<string, { startDate: string | null; endDate: string | null }> | null = null;
+
+  if (input.componentWindows && typeof input.componentWindows === "object") {
+    normalizedCompWindows = {};
+    const starts: string[] = [];
+    const ends: string[] = [];
+    for (const [code, win] of Object.entries(input.componentWindows)) {
+      const s = toIsoDateOnly(win?.startDate);
+      const e = toIsoDateOnly(win?.endDate);
+      if (s && e && s > e) {
+        throw Object.assign(new Error(`Start date cannot be after end date for ${code}`), { status: 400 });
+      }
+      normalizedCompWindows[code] = { startDate: s, endDate: e };
+      if (s) starts.push(s);
+      if (e) ends.push(e);
+    }
+    if (starts.length > 0) startDate = starts.sort()[0];
+    if (ends.length > 0) endDate = ends.sort()[ends.length - 1];
+  } else if (startDate && endDate && startDate > endDate) {
+    throw Object.assign(new Error("Start date cannot be after end date"), { status: 400 });
+  }
+
+  const compWinJson = normalizedCompWindows ? JSON.stringify(normalizedCompWindows) : null;
+
+  const updated = await executeAcademic(
+    `UPDATE ap_assignment_cycle_windows
+     SET start_date = ?, end_date = ?, component_windows = ?, updated_by = ?, updated_at = NOW()
+     WHERE synthetic_exam_id = ?`,
+    [startDate, endDate, compWinJson, actorUserId, idNum],
+  );
+
+  if (updated.affectedRows === 0) {
+    await executeAcademic(
+      `
+      INSERT INTO ap_assignment_cycle_windows
+        (synthetic_exam_id, ris_id, cycle_index, start_date, end_date, component_windows, updated_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        start_date = VALUES(start_date),
+        end_date = VALUES(end_date),
+        component_windows = VALUES(component_windows),
+        updated_by = VALUES(updated_by),
+        updated_at = NOW()
+      `,
+      [idNum, risId, cycleIndex, startDate, endDate, compWinJson, actorUserId],
+    );
+  }
+
+  return {
+    syntheticExamId: idNum,
+    startDate,
+    endDate,
+    componentWindows: normalizedCompWindows,
+    success: true,
+  };
+}
+
+export async function upsertAssignmentSubjectWindow(
+  actorUserId: number,
+  input: {
+    syntheticExamId: number;
+    branchId: number;
+    subjectId: number;
+    facultyStaffLinkId?: number | null;
+    sectionName?: string | null;
+    componentWindows: Record<string, { startDate?: string | null; endDate?: string | null }>;
+  },
+) {
+  await ensureInternalMarksSchema();
+  const idNum = Number(input.syntheticExamId);
+  if (!Number.isFinite(idNum) || idNum >= 0) {
+    throw Object.assign(new Error("Invalid assignment cycle ID"), { status: 400 });
+  }
+  const branchId = Number(input.branchId);
+  const subjectId = Number(input.subjectId);
+  const facultyId = input.facultyStaffLinkId ? Number(input.facultyStaffLinkId) : 0;
+  const secNorm = normalizeSectionParam(input.sectionName) ?? "";
+
+  const normalized: ComponentWindowMap = {};
+  const ends: string[] = [];
+  for (const [code, win] of Object.entries(input.componentWindows || {})) {
+    const e = toIsoDateOnly(win?.endDate);
+    normalized[code] = { startDate: null, endDate: e };
+    if (e) ends.push(e);
+  }
+  const maxEnd = ends.length > 0 ? ends.sort()[ends.length - 1] : null;
+  const compWinJson = JSON.stringify(normalized);
+
+  await executeAcademic(
+    `
+    INSERT INTO ap_assignment_subject_windows
+      (synthetic_exam_id, branch_id, subject_id, faculty_staff_link_id, section_name, component_windows, end_date, updated_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      component_windows = VALUES(component_windows),
+      end_date = VALUES(end_date),
+      updated_by = VALUES(updated_by),
+      updated_at = NOW()
+    `,
+    [idNum, branchId, subjectId, facultyId, secNorm, compWinJson, maxEnd, actorUserId],
+  );
+
+  return {
+    syntheticExamId: idNum,
+    branchId,
+    subjectId,
+    facultyStaffLinkId: facultyId,
+    sectionName: secNorm,
+    endDate: maxEnd,
+    componentWindows: normalized,
+    success: true,
+  };
+}
+
+type ResolvedAssignmentComponentWindow = {
+  startDate: string | null;
+  endDate: string | null;
+  isOpen: boolean;
+};
+
+async function resolveAssignmentComponentWindows(params: {
+  examId: number;
+  branchId?: number | null;
+  subjectId?: number | null;
+  facultyStaffLinkId?: number | null;
+  section?: string | null;
+  componentCodes?: string[];
+}): Promise<Record<string, ResolvedAssignmentComponentWindow>> {
+  const today = todayIsoIst();
+  const normSec = normalizeSectionParam(params.section) ?? "";
+  const facultyId = params.facultyStaffLinkId ? Number(params.facultyStaffLinkId) : 0;
+
+  const [cycleRows, subWinRows] = await Promise.all([
+    queryAcademic<
+      (RowDataPacket & {
+        start_date: string | null;
+        end_date: string | null;
+        component_windows: string | ComponentWindowMap | null;
+      })[]
+    >(
+      `SELECT DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
+              DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+              component_windows
+       FROM ap_assignment_cycle_windows
+       WHERE synthetic_exam_id = ?
+       LIMIT 1`,
+      [params.examId],
+    ).catch(() => []),
+    params.branchId && params.subjectId
+      ? queryAcademic<
+          (RowDataPacket & {
+            faculty_staff_link_id: number;
+            section_name: string;
+            end_date: string | null;
+            component_windows: string | ComponentWindowMap | null;
+          })[]
+        >(
+          `SELECT faculty_staff_link_id,
+                  COALESCE(section_name, '') AS section_name,
+                  DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+                  component_windows
+           FROM ap_assignment_subject_windows
+           WHERE synthetic_exam_id = ? AND branch_id = ? AND subject_id = ?
+             AND faculty_staff_link_id IN (?, 0)
+             AND COALESCE(section_name, '') IN (?, '')`,
+          [params.examId, params.branchId, params.subjectId, facultyId, normSec],
+        ).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  const cycleRow = cycleRows[0];
+  const cycleCompWin = parseComponentWindowsJson(cycleRow?.component_windows);
+  const cycleFallbackStart = toIsoDateOnly(cycleRow?.start_date);
+  const cycleFallbackEnd = toIsoDateOnly(cycleRow?.end_date);
+
+  // Pick highest-precedence subject override:
+  // 1. (facultyId, normSec)  2. (facultyId, '')  3. (0, normSec)  4. (0, '')
+  const pickRow = (fId: number, sec: string) =>
+    subWinRows.find(
+      (r) =>
+        Number(r.faculty_staff_link_id) === fId &&
+        (normalizeSectionParam(r.section_name) ?? "") === sec,
+    );
+
+  const matchedSubRow =
+    (facultyId > 0 && normSec ? pickRow(facultyId, normSec) : undefined) ||
+    (facultyId > 0 ? pickRow(facultyId, "") : undefined) ||
+    (normSec ? pickRow(0, normSec) : undefined) ||
+    pickRow(0, "");
+
+  const subCompWin = matchedSubRow ? parseComponentWindowsJson(matchedSubRow.component_windows) : {};
+  const subFallbackEnd = matchedSubRow ? toIsoDateOnly(matchedSubRow.end_date) : null;
+
+  const allCodes = new Set<string>([
+    ...(params.componentCodes || []),
+    ...Object.keys(cycleCompWin),
+    ...Object.keys(subCompWin),
+  ]);
+
+  const resolved: Record<string, ResolvedAssignmentComponentWindow> = {};
+  for (const code of allCodes) {
+    const subEntry = subCompWin[code];
+    const cycEntry = cycleCompWin[code];
+    let startDate: string | null = null;
+    let endDate: string | null = null;
+
+    if (matchedSubRow) {
+      if (subEntry) {
+        startDate = subEntry.startDate ?? null;
+        endDate = subEntry.endDate ?? null;
+      } else if (Object.keys(subCompWin).length === 0 && subFallbackEnd) {
+        endDate = subFallbackEnd;
+      } else if (cycEntry) {
+        startDate = cycEntry.startDate ?? null;
+        endDate = cycEntry.endDate ?? null;
+      }
+    } else if (cycEntry) {
+      startDate = cycEntry.startDate ?? null;
+      endDate = cycEntry.endDate ?? null;
+    } else if (Object.keys(cycleCompWin).length === 0 && cycleFallbackEnd) {
+      startDate = cycleFallbackStart;
+      endDate = cycleFallbackEnd;
+    }
+
+    resolved[code] = {
+      startDate,
+      endDate,
+      isOpen: isDateWithinPeriod(today, startDate, endDate),
+    };
+  }
+
+  return resolved;
+}
+
+async function hasActiveAutoWindowAccess(params: {
+  collegeId: number;
+  courseId: number;
+  branchId: number;
+  subjectId?: number;
+  facultyStaffLinkId?: number;
+  section?: string | null;
+  examId?: number | null;
+}): Promise<boolean> {
+  const today = todayIsoIst();
+
+  if (params.examId != null && params.examId < 0) {
+    const resolved = await resolveAssignmentComponentWindows({
+      examId: params.examId,
+      branchId: params.branchId,
+      subjectId: params.subjectId,
+      facultyStaffLinkId: params.facultyStaffLinkId,
+      section: params.section,
+    });
+    return Object.values(resolved).some((w) => w.isOpen);
+  }
+
+  const examWhere =
+    params.examId != null && params.examId > 0
+      ? `id = ? AND status = 'published'`
+      : `(examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%'))) AND status = 'published'`;
+  const examParams = params.examId != null && params.examId > 0 ? [params.examId] : [];
+
+  const examRows = await queryExam<
+    (RowDataPacket & {
+      id: number;
+      college: string | null;
+      course: string | null;
+      branch: string | null;
+      examinationStartDate: string | null;
+      examinationEndDate: string | null;
+      applicationStartDate: string | null;
+      applicationEndDate: string | null;
+      publishedAt: string | null;
+    })[]
+  >(
+    `SELECT id, college, course, branch,
+            DATE_FORMAT(examinationStartDate, '%Y-%m-%d') AS examinationStartDate,
+            DATE_FORMAT(examinationEndDate, '%Y-%m-%d') AS examinationEndDate,
+            DATE_FORMAT(applicationStartDate, '%Y-%m-%d') AS applicationStartDate,
+            DATE_FORMAT(applicationEndDate, '%Y-%m-%d') AS applicationEndDate,
+            DATE_FORMAT(publishedAt, '%Y-%m-%d') AS publishedAt
+     FROM exams
+     WHERE ${examWhere}
+     ORDER BY id DESC
+     LIMIT 30`,
+    examParams,
+  ).catch(() => []);
+
+  const openExams = examRows.filter((e) => {
+    const start = toIsoDateOnly(e.applicationStartDate) || toIsoDateOnly(e.examinationStartDate) || toIsoDateOnly(e.publishedAt);
+    const end = toIsoDateOnly(e.applicationEndDate) || toIsoDateOnly(e.examinationEndDate);
+    return isDateWithinPeriod(today, start, end);
+  });
+
+  if (openExams.length > 0) {
+    if (params.examId != null && params.examId > 0) {
+      return true;
+    }
+    const [colRows, metaRows] = await Promise.all([
+      queryStudent<(RowDataPacket & { name: string })[]>(
+        `SELECT name FROM colleges WHERE id = ? LIMIT 1`,
+        [params.collegeId],
+      ).catch(() => []),
+      queryStudent<(RowDataPacket & { courseName: string; branchName: string })[]>(
+        `SELECT c.name AS courseName, cb.name AS branchName
+         FROM course_branches cb
+         JOIN courses c ON c.id = cb.course_id
+         WHERE cb.id = ? AND c.id = ? LIMIT 1`,
+        [params.branchId, params.courseId],
+      ).catch(() => []),
+    ]);
+    const colName = colRows[0]?.name?.trim().toLowerCase() || "";
+    const courseName = metaRows[0]?.courseName?.trim().toLowerCase() || "";
+    const branchName = metaRows[0]?.branchName?.trim().toLowerCase() || "";
+
+    for (const ex of openExams) {
+      if (ex.college && colName && ex.college.trim().toLowerCase() !== colName) continue;
+      if (ex.course && courseName) {
+        const allowedCourses = ex.course.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+        if (allowedCourses.length > 0 && !allowedCourses.includes(courseName)) continue;
+      }
+      if (ex.branch && branchName) {
+        const allowedBranches = ex.branch.split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "all");
+        if (allowedBranches.length > 0 && !allowedBranches.includes(branchName)) continue;
+      }
+      return true;
+    }
+  }
+
+  if (params.examId == null) {
+    const openAssignWin = await queryAcademic<RowDataPacket[]>(
+      `SELECT 1 FROM ap_assignment_cycle_windows
+       WHERE end_date IS NOT NULL
+         AND end_date >= ?
+         AND (start_date IS NULL OR start_date <= ?)
+       LIMIT 1`,
+      [today, today],
+    ).catch(() => []);
+    if (openAssignWin.length > 0) return true;
+  }
+
+  return false;
+}
+
 /** Precedence resolution logic: Individual > Branch > Course > College */
 export async function resolveFacultySubjectAccess(
   collegeId: number,
   courseId: number,
   branchId: number,
   subjectId: number,
-  facultyStaffLinkId: number
+  facultyStaffLinkId: number,
+  examId?: number | null,
+  section?: string | null,
 ): Promise<{
   isEnabled: boolean;
   accessLevel: AccessLevel | "none";
   ruleId: number | null;
 }> {
   await ensureInternalMarksSchema();
+
+  // Non-mandatory Assignment cycles (examId < 0) are governed solely by their configured End Date window
+  if (examId != null && examId < 0) {
+    const autoOpen = await hasActiveAutoWindowAccess({
+      collegeId,
+      courseId,
+      branchId,
+      subjectId,
+      facultyStaffLinkId,
+      section,
+      examId,
+    });
+    return {
+      isEnabled: autoOpen,
+      accessLevel: autoOpen ? "college" : "none",
+      ruleId: null,
+    };
+  }
 
   const rules = await queryAcademic<
     (RowDataPacket & {
@@ -426,10 +929,313 @@ export async function resolveFacultySubjectAccess(
     };
   }
 
+  const autoOpen = await hasActiveAutoWindowAccess({
+    collegeId,
+    courseId,
+    branchId,
+    examId,
+  });
+  if (autoOpen) {
+    return { isEnabled: true, accessLevel: "college", ruleId: null };
+  }
+
   return { isEnabled: false, accessLevel: "none", ruleId: null };
 }
 
 /** Superadmin & HOD Hierarchy Listing */
+type ComponentWindowMap = Record<string, { startDate: string | null; endDate: string | null }>;
+
+function parseComponentWindowsJson(raw: unknown): ComponentWindowMap {
+  if (!raw) return {};
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw) as ComponentWindowMap;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  if (typeof raw === "object") {
+    return raw as ComponentWindowMap;
+  }
+  return {};
+}
+
+type NonMandatoryAssignmentItem = {
+  id: number;
+  name: string;
+  regulationId: number;
+  regulationCode: string | null;
+  collegeId: number | null;
+  collegeName: string | null;
+  courseId: number | null;
+  courseName: string | null;
+  batch: string | null;
+  yearOfStudy: number | null;
+  semester: number | null;
+  startDate: string | null;
+  endDate: string | null;
+  publishedAt: string | null;
+  subjectType: string;
+  components: RegulationComponentDef[];
+  componentWindows: ComponentWindowMap;
+};
+
+async function listNonMandatoryAssignmentNotifications(): Promise<NonMandatoryAssignmentItem[]> {
+  const risAutoRows = await queryExam<
+    (RowDataPacket & {
+      id: number;
+      regulationId: number | null;
+      regulationCode: string | null;
+      subjectType: string | null;
+      courseId: number | null;
+      courseName: string | null;
+      yearOfStudy: number | null;
+      evaluationComponents: string | Record<string, unknown> | null;
+      updatedAt: string | null;
+    })[]
+  >(
+    `SELECT id, regulationId, regulationCode, subjectType, courseId, courseName, yearOfStudy, evaluationComponents, updatedAt
+     FROM regulation_internal_settings
+     WHERE status = 'ACTIVE' AND regulationId IS NOT NULL AND evaluationComponents IS NOT NULL
+     ORDER BY id DESC`,
+  ).catch(() => []);
+
+  const regIds = Array.from(
+    new Set(risAutoRows.map((r) => Number(r.regulationId)).filter((id) => Number.isFinite(id) && id > 0)),
+  );
+  if (regIds.length === 0) return [];
+
+  const [scopeRows, existingWindows, activeSemesterRows] = await Promise.all([
+    queryExam<
+      (RowDataPacket & {
+        regulationId: number;
+        collegeId: number;
+        collegeName: string | null;
+        courseId: number;
+        courseName: string | null;
+        batch: string | null;
+        yearOfStudy: number | null;
+        semester: number | null;
+      })[]
+    >(
+      `SELECT DISTINCT regulationId, collegeId, collegeName, courseId, courseName, batch, yearOfStudy, semester
+       FROM subject_mapping_entries
+       WHERE regulationId IN (${regIds.map(() => "?").join(",")})
+       ORDER BY collegeId, courseId, batch, yearOfStudy, semester`,
+      regIds,
+    ).catch(() => []),
+    queryAcademic<
+      (RowDataPacket & {
+        id: number;
+        scope_key: string | null;
+        synthetic_exam_id: number | null;
+        start_date: string | null;
+        end_date: string | null;
+        component_windows: string | ComponentWindowMap | null;
+      })[]
+    >(
+      `SELECT id, scope_key, synthetic_exam_id,
+              DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
+              DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+              component_windows
+       FROM ap_assignment_cycle_windows`,
+    ).catch(() => []),
+    queryStudent<
+      (RowDataPacket & {
+        college_id: number | null;
+        course_id: number | null;
+        year_of_study: number | null;
+        semester_number: number | null;
+        start_date: string | null;
+        end_date: string | null;
+      })[]
+    >(
+      `SELECT sem.college_id, sem.course_id, sem.year_of_study, sem.semester_number,
+              DATE_FORMAT(sem.start_date, '%Y-%m-%d') AS start_date,
+              DATE_FORMAT(sem.end_date, '%Y-%m-%d') AS end_date
+       FROM semesters sem
+       WHERE sem.start_date IS NOT NULL AND sem.end_date IS NOT NULL`,
+    ).catch(() => []),
+  ]);
+
+  const todaySemStr = todayIsoIst();
+  const datedCourseKeys = new Set<string>();
+  const activeSemesterKeys = new Set<string>();
+  for (const sem of activeSemesterRows) {
+    if (sem.course_id == null || sem.year_of_study == null || sem.semester_number == null) continue;
+    const ccKey = `${sem.college_id ?? ""}:${sem.course_id}`;
+    datedCourseKeys.add(ccKey);
+    if (sem.start_date && sem.end_date && todaySemStr >= sem.start_date && todaySemStr <= sem.end_date) {
+      activeSemesterKeys.add(`${sem.college_id ?? ""}:${sem.course_id}:${sem.year_of_study}:${sem.semester_number}`);
+      activeSemesterKeys.add(`:${sem.course_id}:${sem.year_of_study}:${sem.semester_number}`);
+    }
+  }
+
+  const winByScope = new Map(
+    existingWindows.filter((w) => w.scope_key).map((w) => [String(w.scope_key), w]),
+  );
+
+  const items: NonMandatoryAssignmentItem[] = [];
+
+  for (const ris of risAutoRows) {
+    let parsed: Record<string, unknown> | null = null;
+    if (typeof ris.evaluationComponents === "string") {
+      try {
+        parsed = JSON.parse(ris.evaluationComponents) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+    } else if (typeof ris.evaluationComponents === "object" && ris.evaluationComponents) {
+      parsed = ris.evaluationComponents;
+    }
+    const cycles = Array.isArray(parsed?.cycles)
+      ? (parsed!.cycles as Array<{
+          name?: string;
+          mandatory?: boolean;
+          assessments?: Array<{ id?: string; name?: string; code?: string; maxMarks?: number }>;
+        }>)
+      : [];
+
+    const matchingScopes = scopeRows.filter((sc) => {
+      if (Number(sc.regulationId) !== Number(ris.regulationId)) return false;
+      if (ris.courseId != null && Number(sc.courseId) !== Number(ris.courseId)) return false;
+      if (ris.yearOfStudy != null && Number(sc.yearOfStudy) !== Number(ris.yearOfStudy)) return false;
+      if (sc.courseId != null && sc.yearOfStudy != null && sc.semester != null) {
+        const ccKey = `${sc.collegeId ?? ""}:${sc.courseId}`;
+        const ccWildcardKey = `:${sc.courseId}`;
+        if (datedCourseKeys.has(ccKey) || datedCourseKeys.has(ccWildcardKey)) {
+          const exactActive = activeSemesterKeys.has(`${sc.collegeId ?? ""}:${sc.courseId}:${sc.yearOfStudy}:${sc.semester}`);
+          const wildActive = activeSemesterKeys.has(`:${sc.courseId}:${sc.yearOfStudy}:${sc.semester}`);
+          if (!exactActive && !wildActive) return false;
+        }
+      }
+      return true;
+    });
+
+    const scopesToUse =
+      matchingScopes.length > 0
+        ? matchingScopes
+        : [
+            {
+              regulationId: Number(ris.regulationId),
+              collegeId: null as unknown as number,
+              collegeName: null,
+              courseId: ris.courseId ?? (null as unknown as number),
+              courseName: ris.courseName ?? null,
+              batch: null,
+              yearOfStudy: ris.yearOfStudy ?? null,
+              semester: null,
+            },
+          ];
+
+    for (let idx = 0; idx < cycles.length; idx++) {
+      const cycle = cycles[idx];
+      if (cycle.mandatory !== false) continue;
+      const hasAssessments =
+        Array.isArray(cycle.assessments) &&
+        cycle.assessments.some((a) => Number(a.maxMarks) > 0);
+      if (!hasAssessments) continue;
+
+      const cycleComponents: RegulationComponentDef[] = Array.isArray(cycle.assessments)
+        ? cycle.assessments
+            .map((a, aIdx) => ({
+              id: String(a.id || `comp-${aIdx + 1}`),
+              name: String(a.name || `Component ${aIdx + 1}`),
+              code: String(a.code || a.id || `C${aIdx + 1}`),
+              maxMarks: Number(a.maxMarks) || 0,
+            }))
+            .filter((a) => a.maxMarks > 0)
+        : [];
+      const cycleName = cycle.name || `Cycle ${idx + 1}`;
+      for (const sc of scopesToUse) {
+        const scopeKey = `${ris.id}:${idx}:${sc.collegeId ?? ""}:${sc.courseId ?? ""}:${sc.batch ?? ""}:${sc.yearOfStudy ?? ""}:${sc.semester ?? ""}`;
+        let win = winByScope.get(scopeKey);
+        let syntheticId = win?.synthetic_exam_id != null ? Number(win.synthetic_exam_id) : null;
+
+        if (!win || syntheticId == null || syntheticId >= 0) {
+          const ins = await executeAcademic(
+            `INSERT INTO ap_assignment_cycle_windows
+               (scope_key, ris_id, cycle_index, college_id, course_id, batch, year_of_study, semester_number)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+            [
+              scopeKey,
+              Number(ris.id),
+              idx,
+              sc.collegeId ?? null,
+              sc.courseId ?? null,
+              sc.batch ?? null,
+              sc.yearOfStudy ?? null,
+              sc.semester ?? null,
+            ],
+          );
+          const rowId = Number(ins.insertId);
+          syntheticId = -(10000 + rowId);
+          await executeAcademic(
+            `UPDATE ap_assignment_cycle_windows
+             SET synthetic_exam_id = IF(synthetic_exam_id IS NULL OR synthetic_exam_id >= 0, ?, synthetic_exam_id)
+             WHERE id = ?`,
+            [syntheticId, rowId],
+          );
+          const refreshed = await queryAcademic<
+            (RowDataPacket & { synthetic_exam_id: number; start_date: string | null; end_date: string | null })[]
+          >(
+            `SELECT synthetic_exam_id,
+                    DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
+                    DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date
+             FROM ap_assignment_cycle_windows WHERE id = ? LIMIT 1`,
+            [rowId],
+          );
+          if (refreshed[0]) {
+            syntheticId = Number(refreshed[0].synthetic_exam_id);
+            win = {
+              id: rowId,
+              scope_key: scopeKey,
+              synthetic_exam_id: syntheticId,
+              start_date: refreshed[0].start_date,
+              end_date: refreshed[0].end_date,
+            } as any;
+            winByScope.set(scopeKey, win!);
+          }
+        }
+
+        const parts = [
+          ris.regulationCode || "REG",
+          sc.courseName || null,
+          sc.yearOfStudy != null || sc.semester != null
+            ? `${sc.yearOfStudy != null ? `Year ${sc.yearOfStudy}` : ""}${sc.yearOfStudy != null && sc.semester != null ? " " : ""}${sc.semester != null ? `Sem ${sc.semester}` : ""}`
+            : null,
+          sc.batch || null,
+          cycleName,
+        ].filter(Boolean);
+
+        items.push({
+          id: syntheticId!,
+          name: parts.join(" - "),
+          regulationId: Number(ris.regulationId),
+          regulationCode: ris.regulationCode ?? null,
+          collegeId: sc.collegeId ?? null,
+          collegeName: sc.collegeName ?? null,
+          courseId: sc.courseId ?? null,
+          courseName: sc.courseName ?? null,
+          batch: sc.batch ?? null,
+          yearOfStudy: sc.yearOfStudy != null ? Number(sc.yearOfStudy) : null,
+          semester: sc.semester != null ? Number(sc.semester) : null,
+          startDate: win?.start_date ?? null,
+          endDate: win?.end_date ?? null,
+          publishedAt: toIsoDateOnly(ris.updatedAt),
+          subjectType: (ris.subjectType || "theory").trim().toLowerCase(),
+          components: cycleComponents,
+          componentWindows: parseComponentWindowsJson(win?.component_windows),
+        });
+      }
+    }
+  }
+
+  return items;
+}
+
 export type ExamNotificationAccessItem = {
   id: number;
   name: string;
@@ -451,11 +1257,15 @@ export type ExamNotificationAccessItem = {
   examinationEndDate: string | null;
   applicationEndDate: string | null;
   publishedAt: string | null;
+  isAutoWindowOpen?: boolean;
+  components?: RegulationComponentDef[];
+  componentWindows?: ComponentWindowMap;
   accessSummary: {
     hasCollegeAccess: boolean;
     activeCourseCount: number;
     activeBranchCount: number;
     activeIndividualCount: number;
+    hasAutoWindowAccess?: boolean;
     isAnyAccessEnabled: boolean;
   };
 };
@@ -482,6 +1292,7 @@ export async function listExamNotificationsForAccess(filters: {
         status: string;
         examinationStartDate: string | null;
         examinationEndDate: string | null;
+        applicationStartDate: string | null;
         applicationEndDate: string | null;
         publishedAt: string | null;
         examCategory: string | null;
@@ -490,8 +1301,13 @@ export async function listExamNotificationsForAccess(filters: {
       `
       SELECT
         id, name, type, regulationId, college, course, branch, batch,
-        yearOfStudy, semester, status, examinationStartDate, examinationEndDate,
-        applicationEndDate, publishedAt, examCategory
+        yearOfStudy, semester, status,
+        DATE_FORMAT(examinationStartDate, '%Y-%m-%d') AS examinationStartDate,
+        DATE_FORMAT(examinationEndDate, '%Y-%m-%d') AS examinationEndDate,
+        DATE_FORMAT(applicationStartDate, '%Y-%m-%d') AS applicationStartDate,
+        DATE_FORMAT(applicationEndDate, '%Y-%m-%d') AS applicationEndDate,
+        DATE_FORMAT(publishedAt, '%Y-%m-%d') AS publishedAt,
+        examCategory
       FROM exams
       WHERE (examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%')))
         AND (status = 'published' OR status = 'approved' OR status = 'draft')
@@ -639,6 +1455,11 @@ export async function listExamNotificationsForAccess(filters: {
     ).size;
     const activeIndividualCount = matchingRules.filter((r) => r.access_level === "individual").length;
 
+    const today = todayIsoIst();
+    const winStart = toIsoDateOnly(e.applicationStartDate) || toIsoDateOnly(e.examinationStartDate) || toIsoDateOnly(e.publishedAt);
+    const winEnd = toIsoDateOnly(e.applicationEndDate) || toIsoDateOnly(e.examinationEndDate);
+    const isAutoWindowOpen = e.status === "published" && isDateWithinPeriod(today, winStart, winEnd);
+
     results.push({
       id: Number(e.id),
       name: e.name,
@@ -656,17 +1477,62 @@ export async function listExamNotificationsForAccess(filters: {
       yearOfStudy: e.yearOfStudy != null ? Number(e.yearOfStudy) : null,
       semester: e.semester != null ? Number(e.semester) : null,
       status: e.status,
-      examinationStartDate: e.examinationStartDate ? String(e.examinationStartDate).split("T")[0] : null,
-      examinationEndDate: e.examinationEndDate ? String(e.examinationEndDate).split("T")[0] : null,
-      applicationEndDate: e.applicationEndDate ? String(e.applicationEndDate).split("T")[0] : null,
-      publishedAt: e.publishedAt ? String(e.publishedAt).split("T")[0] : null,
+      examinationStartDate: toIsoDateOnly(e.examinationStartDate),
+      examinationEndDate: toIsoDateOnly(e.examinationEndDate),
+      applicationEndDate: toIsoDateOnly(e.applicationEndDate),
+      publishedAt: toIsoDateOnly(e.publishedAt),
+      isAutoWindowOpen,
       accessSummary: {
         hasCollegeAccess,
         activeCourseCount,
         activeBranchCount,
         activeIndividualCount,
+        hasAutoWindowAccess: isAutoWindowOpen,
         isAnyAccessEnabled:
-          hasCollegeAccess || activeCourseCount > 0 || activeBranchCount > 0 || activeIndividualCount > 0,
+          isAutoWindowOpen || hasCollegeAccess || activeCourseCount > 0 || activeBranchCount > 0 || activeIndividualCount > 0,
+      },
+    });
+  }
+
+  // Include non-mandatory (Academic Portal Auto-Upload) assignment cycles
+  const assignItems = await listNonMandatoryAssignmentNotifications();
+  const todayStr = todayIsoIst();
+  for (const a of assignItems) {
+    if (allowedCollegeSet.size > 0 && a.collegeId != null && !allowedCollegeSet.has(a.collegeId)) {
+      continue;
+    }
+    const isAutoWindowOpen = isDateWithinPeriod(todayStr, a.startDate, a.endDate);
+    results.push({
+      id: a.id,
+      name: a.name,
+      type: "portal-auto",
+      examCategory: "ASSIGNMENT",
+      regulationId: a.regulationId,
+      regulationCode: a.regulationCode,
+      college: a.collegeName,
+      collegeId: a.collegeId,
+      course: a.courseName,
+      courseIds: a.courseId != null ? [a.courseId] : [],
+      branch: null,
+      branchIds: [],
+      batch: a.batch,
+      yearOfStudy: a.yearOfStudy,
+      semester: a.semester,
+      status: "published",
+      examinationStartDate: a.startDate,
+      examinationEndDate: a.endDate,
+      applicationEndDate: a.endDate,
+      publishedAt: a.publishedAt,
+      isAutoWindowOpen,
+      components: a.components,
+      componentWindows: a.componentWindows,
+      accessSummary: {
+        hasCollegeAccess: false,
+        activeCourseCount: 0,
+        activeBranchCount: 0,
+        activeIndividualCount: 0,
+        hasAutoWindowAccess: isAutoWindowOpen,
+        isAnyAccessEnabled: isAutoWindowOpen,
       },
     });
   }
@@ -769,48 +1635,82 @@ export async function getSubjectFacultyHierarchy(filters: {
   let examYear: number | undefined;
   let examSemester: number | undefined;
   let examRegulationId: number | undefined;
+  let examSubjectType: string | undefined;
 
   if (filters.examId) {
-    const examRows = await queryExam<
-      (RowDataPacket & {
-        regulationId: number | null;
-        college: string | null;
-        course: string | null;
-        branch: string | null;
-        yearOfStudy: number | null;
-        semester: number | null;
-      })[]
-    >(
-      `SELECT regulationId, college, course, branch, yearOfStudy, semester FROM exams WHERE id = ? LIMIT 1`,
-      [filters.examId],
-    );
-    const ex = examRows[0];
-    if (ex) {
-      if (ex.college) {
-        const matchedCol = colleges.find((c) => c.name.trim().toLowerCase() === ex.college!.trim().toLowerCase());
-        if (matchedCol) examCollegeId = Number(matchedCol.id);
-      }
-      if (ex.course) {
-        const cTokens = ex.course.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-        examCourseIds = courses
-          .filter((c) => (!examCollegeId || Number(c.college_id) === examCollegeId) && cTokens.includes(c.name.trim().toLowerCase()))
-          .map((c) => Number(c.id));
-      }
-      if (ex.branch) {
-        const bTokens = ex.branch.split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "all");
-        if (bTokens.length > 0) {
-          examBranchIds = branches
-            .filter(
-              (b) =>
-                (examCourseIds.length === 0 || examCourseIds.includes(Number(b.course_id))) &&
-                bTokens.includes(b.name.trim().toLowerCase()),
-            )
-            .map((b) => Number(b.id));
+    if (filters.examId < 0) {
+      const winRows = await queryAcademic<
+        (RowDataPacket & {
+          ris_id: number;
+          college_id: number | null;
+          course_id: number | null;
+          year_of_study: number | null;
+          semester_number: number | null;
+        })[]
+      >(
+        `SELECT ris_id, college_id, course_id, year_of_study, semester_number
+         FROM ap_assignment_cycle_windows
+         WHERE synthetic_exam_id = ?
+         LIMIT 1`,
+        [filters.examId],
+      ).catch(() => []);
+      const win = winRows[0];
+      if (win) {
+        if (win.college_id != null) examCollegeId = Number(win.college_id);
+        if (win.course_id != null) examCourseIds = [Number(win.course_id)];
+        if (win.year_of_study != null) examYear = Number(win.year_of_study);
+        if (win.semester_number != null) examSemester = Number(win.semester_number);
+        const risRows = await queryExam<(RowDataPacket & { regulationId: number | null; subjectType: string | null })[]>(
+          `SELECT regulationId, subjectType FROM regulation_internal_settings WHERE id = ? LIMIT 1`,
+          [win.ris_id],
+        ).catch(() => []);
+        if (risRows[0]?.regulationId != null) {
+          examRegulationId = Number(risRows[0].regulationId);
         }
+        examSubjectType = (risRows[0]?.subjectType || "theory").trim().toLowerCase();
       }
-      if (ex.yearOfStudy != null) examYear = Number(ex.yearOfStudy);
-      if (ex.semester != null) examSemester = Number(ex.semester);
-      if (ex.regulationId != null) examRegulationId = Number(ex.regulationId);
+    } else {
+      const examRows = await queryExam<
+        (RowDataPacket & {
+          regulationId: number | null;
+          college: string | null;
+          course: string | null;
+          branch: string | null;
+          yearOfStudy: number | null;
+          semester: number | null;
+        })[]
+      >(
+        `SELECT regulationId, college, course, branch, yearOfStudy, semester FROM exams WHERE id = ? LIMIT 1`,
+        [filters.examId],
+      );
+      const ex = examRows[0];
+      if (ex) {
+        if (ex.college) {
+          const matchedCol = colleges.find((c) => c.name.trim().toLowerCase() === ex.college!.trim().toLowerCase());
+          if (matchedCol) examCollegeId = Number(matchedCol.id);
+        }
+        if (ex.course) {
+          const cTokens = ex.course.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+          examCourseIds = courses
+            .filter((c) => (!examCollegeId || Number(c.college_id) === examCollegeId) && cTokens.includes(c.name.trim().toLowerCase()))
+            .map((c) => Number(c.id));
+        }
+        if (ex.branch) {
+          const bTokens = ex.branch.split(",").map((s) => s.trim().toLowerCase()).filter((s) => s && s !== "all");
+          if (bTokens.length > 0) {
+            examBranchIds = branches
+              .filter(
+                (b) =>
+                  (examCourseIds.length === 0 || examCourseIds.includes(Number(b.course_id))) &&
+                  bTokens.includes(b.name.trim().toLowerCase()),
+              )
+              .map((b) => Number(b.id));
+          }
+        }
+        if (ex.yearOfStudy != null) examYear = Number(ex.yearOfStudy);
+        if (ex.semester != null) examSemester = Number(ex.semester);
+        if (ex.regulationId != null) examRegulationId = Number(ex.regulationId);
+      }
     }
   }
 
@@ -842,6 +1742,11 @@ export async function getSubjectFacultyHierarchy(filters: {
   if (filters.subjectId) {
     whereExam.push("s.id = ?");
     paramsExam.push(filters.subjectId);
+  }
+  whereExam.push("(s.internalMarks IS NULL OR s.internalMarks > 0)");
+  if (examSubjectType) {
+    whereExam.push("LOWER(TRIM(s.type)) = ?");
+    paramsExam.push(examSubjectType);
   }
   const effectiveYear = filters.year ?? examYear;
   if (effectiveYear) {
@@ -939,6 +1844,7 @@ export async function getSubjectFacultyHierarchy(filters: {
       employee_code: string | null;
       department_name: string | null;
       hrms_employee_id: string | null;
+      section_name: string | null;
     })[]
   >(
     `
@@ -949,7 +1855,8 @@ export async function getSubjectFacultyHierarchy(filters: {
       sl.display_name,
       sl.employee_code,
       sl.department_name,
-      sl.hrms_employee_id
+      sl.hrms_employee_id,
+      fa.section_name
     FROM ap_faculty_assignments fa
     INNER JOIN ap_staff_link sl ON sl.id = fa.faculty_staff_link_id
     UNION
@@ -960,11 +1867,13 @@ export async function getSubjectFacultyHierarchy(filters: {
       sl.display_name,
       sl.employee_code,
       sl.department_name,
-      sl.hrms_employee_id
+      sl.hrms_employee_id,
+      tp.section_name
     FROM ap_timetable_entries te
     INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
     INNER JOIN ap_staff_link sl ON sl.id = te.faculty_staff_link_id
     WHERE te.subject_id IS NOT NULL AND te.faculty_staff_link_id IS NOT NULL
+      AND tp.status = 'published'
     `
   );
 
@@ -1048,8 +1957,54 @@ export async function getSubjectFacultyHierarchy(filters: {
     return { isEnabled: false, accessLevel: "none" as const, ruleId: null };
   };
 
+  let assignCourseComponents: RegulationComponentDef[] = [];
+  let assignCourseWindows: ComponentWindowMap = {};
+  const assignSubjectWinMap = new Map<string, { endDate: string | null; componentWindows: ComponentWindowMap }>();
+
+  if (filters.examId && filters.examId < 0) {
+    const [regConfig, cycleWinRows, subWinRows] = await Promise.all([
+      resolveRegulationComponentsForExam({ examId: filters.examId }),
+      queryAcademic<(RowDataPacket & { component_windows: string | ComponentWindowMap | null })[]>(
+        `SELECT component_windows FROM ap_assignment_cycle_windows WHERE synthetic_exam_id = ? LIMIT 1`,
+        [filters.examId],
+      ).catch(() => []),
+      queryAcademic<
+        (RowDataPacket & {
+          branch_id: number;
+          subject_id: number;
+          faculty_staff_link_id: number;
+          section_name: string;
+          end_date: string | null;
+          component_windows: string | ComponentWindowMap | null;
+        })[]
+      >(
+        `SELECT branch_id, subject_id, faculty_staff_link_id, COALESCE(section_name, '') AS section_name,
+                DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+                component_windows
+         FROM ap_assignment_subject_windows
+         WHERE synthetic_exam_id = ?`,
+        [filters.examId],
+      ).catch(() => []),
+    ]);
+    assignCourseComponents = regConfig.components;
+    assignCourseWindows = parseComponentWindowsJson(cycleWinRows[0]?.component_windows);
+    for (const sw of subWinRows) {
+      assignSubjectWinMap.set(`${sw.branch_id}:${sw.subject_id}:${sw.faculty_staff_link_id}:${sw.section_name || ""}`, {
+        endDate: sw.end_date,
+        componentWindows: parseComponentWindowsJson(sw.component_windows),
+      });
+    }
+  }
+
   const seenSubjectKeys = new Set<string>();
-  const results: HierarchySubjectItem[] = [];
+  const results: Array<
+    HierarchySubjectItem & {
+      assignmentComponents?: RegulationComponentDef[];
+      assignmentComponentWindows?: ComponentWindowMap;
+      assignmentSectionWindows?: Record<string, ComponentWindowMap>;
+      hasSubjectDateOverride?: boolean;
+    }
+  > = [];
 
   for (const item of examSubjects) {
     const itemKey = `${item.collegeId}-${item.courseId}-${item.branchId}-${item.subjectId}`;
@@ -1077,24 +2032,90 @@ export async function getSubjectFacultyHierarchy(filters: {
       if (assigned.length === 0) continue;
     }
 
-    const assignedMapped = assigned.map((fa) => {
+    const subLevelWin = filters.examId && filters.examId < 0
+      ? assignSubjectWinMap.get(`${item.branchId}:${item.subjectId}:0:`)
+      : undefined;
+    const effectiveSubWindows: ComponentWindowMap =
+      subLevelWin?.componentWindows ?? assignCourseWindows;
+    const todayStrH = todayIsoIst();
+    const isWindowOpen = (w: ComponentWindowMap) =>
+      Object.values(w).some((v) => v?.endDate && todayStrH <= v.endDate);
+
+    const subSectionWinMap: Record<string, ComponentWindowMap> = {};
+    if (filters.examId && filters.examId < 0) {
+      for (const [k, v] of assignSubjectWinMap.entries()) {
+        const prefix = `${item.branchId}:${item.subjectId}:0:`;
+        if (k.startsWith(prefix)) {
+          const secKey = k.slice(prefix.length);
+          subSectionWinMap[secKey] = v.componentWindows;
+        }
+      }
+    }
+
+    const facMap = new Map<
+      number,
+      {
+        fa: (typeof assigned)[number];
+        sections: Set<string>;
+      }
+    >();
+    for (const fa of assigned) {
       const fId = Number(fa.faculty_staff_link_id);
-      const acc = resolveAccessLocal(
-        item.collegeId,
-        item.courseId,
-        item.branchId,
-        item.subjectId,
-        fId
-      );
+      if (!facMap.has(fId)) {
+        facMap.set(fId, { fa, sections: new Set<string>() });
+      }
+      if (fa.section_name) {
+        for (const part of String(fa.section_name).split(",")) {
+          const norm = normalizeSectionParam(part);
+          if (norm) facMap.get(fId)!.sections.add(norm);
+        }
+      }
+    }
+
+    const assignedMapped = Array.from(facMap.values()).map(({ fa, sections: secSet }) => {
+      const fId = Number(fa.faculty_staff_link_id);
+      const facWin =
+        filters.examId && filters.examId < 0
+          ? assignSubjectWinMap.get(`${item.branchId}:${item.subjectId}:${fId}:`)
+          : undefined;
+      const facSectionWinMap: Record<string, ComponentWindowMap> = {};
+      if (filters.examId && filters.examId < 0) {
+        for (const [k, v] of assignSubjectWinMap.entries()) {
+          const prefix = `${item.branchId}:${item.subjectId}:${fId}:`;
+          if (k.startsWith(prefix)) {
+            const secKey = k.slice(prefix.length);
+            facSectionWinMap[secKey] = v.componentWindows;
+          }
+        }
+      }
+      const effFacWin = facWin?.componentWindows ?? effectiveSubWindows;
+      const acc =
+        filters.examId && filters.examId < 0
+          ? {
+              isEnabled: isWindowOpen(effFacWin),
+              accessLevel: (isWindowOpen(effFacWin) ? "college" : "none") as AccessLevel | "none",
+              ruleId: null,
+            }
+          : resolveAccessLocal(
+              item.collegeId,
+              item.courseId,
+              item.branchId,
+              item.subjectId,
+              fId,
+            );
       return {
         staffLinkId: fId,
         displayName: fa.display_name,
         employeeCode: fa.employee_code,
         departmentName: fa.department_name,
         hrmsEmployeeId: fa.hrms_employee_id,
+        sections: Array.from(secSet).sort(),
         accessStatus: acc.isEnabled ? ("enabled" as const) : ("disabled" as const),
         accessLevel: acc.accessLevel,
         ruleId: acc.ruleId,
+        componentWindows: filters.examId && filters.examId < 0 ? effFacWin : undefined,
+        sectionWindows: filters.examId && filters.examId < 0 ? facSectionWinMap : undefined,
+        hasFacultyDateOverride: Boolean(facWin || Object.keys(facSectionWinMap).length > 0),
       };
     });
 
@@ -1149,6 +2170,14 @@ export async function getSubjectFacultyHierarchy(filters: {
       assignedFaculty: assignedMapped,
       groupAccessStatus: groupStatus,
       groupAccessLevel: groupLevel,
+      ...(filters.examId && filters.examId < 0
+        ? {
+            assignmentComponents: assignCourseComponents,
+            assignmentComponentWindows: effectiveSubWindows,
+            assignmentSectionWindows: subSectionWinMap,
+            hasSubjectDateOverride: Boolean(subLevelWin || Object.keys(subSectionWinMap).length > 0),
+          }
+        : {}),
     });
   }
 
@@ -1467,36 +2496,65 @@ export async function getFacultyAssignedSubjects(
   );
 
   if (assignments.length === 0) {
-    return { staffLinkId, subjects: [], notifications: [] };
+    return {
+      staffLinkId,
+      subjects: [],
+      notifications: [],
+      assignmentSubjects: [],
+      assignmentNotifications: [],
+    };
   }
 
-  // Fetch active / published internal exam notifications from exam database
-  const activeExams = await queryExam<
-    (RowDataPacket & {
-      id: number;
-      name: string;
-      type: string;
-      college: string | null;
-      course: string | null;
-      branch: string | null;
-      batch: string | null;
-      yearOfStudy: number | null;
-      semester: number | null;
-      examinationStartDate: string | null;
-      examinationEndDate: string | null;
-      applicationEndDate: string | null;
-      status: string;
-    })[]
-  >(
-    `
-    SELECT id, name, type, college, course, branch, batch, yearOfStudy, semester,
-           examinationStartDate, examinationEndDate, applicationEndDate, status
-    FROM exams
-    WHERE (examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%')))
-      AND status IN ('published', 'approved', 'draft')
-    ORDER BY id DESC
-    `
-  ).catch(() => []);
+  // Fetch active / published internal exam notifications from exam database & non-mandatory assignment cycles
+  const [activeExams, assignmentCycles] = await Promise.all([
+    queryExam<
+      (RowDataPacket & {
+        id: number;
+        name: string;
+        type: string;
+        college: string | null;
+        course: string | null;
+        branch: string | null;
+        batch: string | null;
+        yearOfStudy: number | null;
+        semester: number | null;
+        examinationStartDate: string | null;
+        examinationEndDate: string | null;
+        applicationEndDate: string | null;
+        status: string;
+      })[]
+    >(
+      `
+      SELECT id, name, type, college, course, branch, batch, yearOfStudy, semester,
+             examinationStartDate, examinationEndDate, applicationEndDate, status
+      FROM exams
+      WHERE (examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%')))
+        AND status IN ('published', 'approved', 'draft')
+      ORDER BY id DESC
+      `
+    ).catch(() => []),
+    listNonMandatoryAssignmentNotifications().catch(() => []),
+  ]);
+
+  function getMatchingAssignmentCycles(
+    collegeId: number | null,
+    courseId: number | null,
+    yr: number | null,
+    sem: number | null,
+    subjectType?: string | null,
+    internalMarks?: number | null,
+  ) {
+    const t = String(subjectType || "theory").trim().toLowerCase();
+    if (!t.includes("theory")) return [];
+    if (internalMarks != null && Number(internalMarks) <= 0) return [];
+    return assignmentCycles.filter((a) => {
+      if (a.collegeId != null && collegeId != null && Number(a.collegeId) !== Number(collegeId)) return false;
+      if (a.courseId != null && courseId != null && Number(a.courseId) !== Number(courseId)) return false;
+      if (a.yearOfStudy != null && yr != null && Number(a.yearOfStudy) !== Number(yr)) return false;
+      if (a.semester != null && sem != null && Number(a.semester) !== Number(sem)) return false;
+      return true;
+    });
+  }
 
   function getMatchingExams(
     courseName: string | null,
@@ -1592,6 +2650,7 @@ export async function getFacultyAssignedSubjects(
     FROM subject_mapping_entries sme
     INNER JOIN subjects s ON s.id = sme.subjectId
     WHERE sme.subjectId IN (${placeholders})
+      AND (s.internalMarks IS NULL OR s.internalMarks > 0)
     GROUP BY
       sme.collegeId,
       sme.courseId,
@@ -1989,6 +3048,76 @@ export async function getFacultyAssignedSubjects(
   );
   const scopedExams = (activeExams || []).filter((e) => assignedExamIds.has(Number(e.id)));
 
+  // Build faculty-scoped Assignment Cycle entries (examId < 0)
+  const assignmentResults: Array<Record<string, unknown>> = [];
+  const seenAssignEntryKeys = new Set<string>();
+
+  for (const r of results) {
+    const dedupKey = `${r.branchId}-${r.subjectId}-${r.sectionName || ""}`;
+    if (seenAssignEntryKeys.has(dedupKey)) continue;
+    seenAssignEntryKeys.add(dedupKey);
+
+    const matchedCycles = getMatchingAssignmentCycles(
+      r.collegeId,
+      r.courseId,
+      r.year,
+      r.semester,
+      r.subjectType,
+      null,
+    );
+    for (const cyc of matchedCycles) {
+      const compWins = await resolveAssignmentComponentWindows({
+        examId: cyc.id,
+        branchId: r.branchId,
+        subjectId: r.subjectId,
+        facultyStaffLinkId: staffLinkId,
+        section: r.sectionName || null,
+        componentCodes: cyc.components.map((c) => c.code),
+      });
+      const isAnyOpen = Object.values(compWins).some((w) => w.isOpen);
+      const sub = submissions.find(
+        (s) =>
+          Number(s.subject_id) === Number(r.subjectId) &&
+          Number(s.branch_id) === Number(r.branchId) &&
+          ((!s.section_name && !r.sectionName) || s.section_name === (r.sectionName || null)) &&
+          Number(s.exam_id) === Number(cyc.id),
+      );
+      const cycMaxMarks = cyc.components.reduce((sum, c) => sum + Number(c.maxMarks || 0), 0) || r.maxMarks;
+      const dates =
+        cyc.startDate && cyc.endDate
+          ? `${cyc.startDate} - ${cyc.endDate}`
+          : cyc.endDate || cyc.startDate || "";
+      assignmentResults.push({
+        ...r,
+        maxMarks: sub ? Number(sub.max_marks) : cycMaxMarks,
+        marksEnteredCount: sub ? entryCountMap.get(Number(sub.id)) || 0 : 0,
+        submissionId: sub ? Number(sub.id) : null,
+        submissionStatus: sub ? sub.status : ("draft" as const),
+        currentApprovalLevel: sub ? Number(sub.current_approval_level) : 0,
+        lastUpdated: sub ? String(sub.updated_at) : null,
+        accessStatus: isAnyOpen ? ("enabled" as const) : ("disabled" as const),
+        accessLevel: isAnyOpen ? ("college" as const) : ("none" as const),
+        components: cyc.components,
+        componentWindows: compWins,
+        examNotification: {
+          id: cyc.id,
+          name: cyc.name,
+          type: "portal-auto",
+          examDates: dates,
+          deadline: cyc.endDate,
+          status: "published",
+        },
+      });
+    }
+  }
+
+  const assignedCycleIds = new Set(
+    assignmentResults
+      .map((r) => (r.examNotification as { id?: number } | null)?.id)
+      .filter((id): id is number => id != null),
+  );
+  const scopedAssignCycles = assignmentCycles.filter((c) => assignedCycleIds.has(Number(c.id)));
+
   return {
     staffLinkId,
     subjects: results,
@@ -2008,6 +3137,22 @@ export async function getFacultyAssignedSubjects(
         status: e.status,
       };
     }),
+    assignmentSubjects: assignmentResults,
+    assignmentNotifications: scopedAssignCycles.map((c) => ({
+      id: c.id,
+      name: c.name,
+      type: "portal-auto",
+      course: c.courseName,
+      branch: null,
+      yearOfStudy: c.yearOfStudy,
+      semester: c.semester,
+      batch: c.batch,
+      examDates: c.startDate && c.endDate ? `${c.startDate} - ${c.endDate}` : c.endDate || c.startDate || "",
+      deadline: c.endDate,
+      status: "published",
+      components: c.components,
+      componentWindows: c.componentWindows,
+    })),
   };
 }
 
@@ -2085,6 +3230,259 @@ async function assertFacultyAssignedToSection(
   }
 }
 
+export type RegulationComponentDef = {
+  id: string;
+  name: string;
+  code: string;
+  maxMarks: number;
+};
+
+async function resolveRegulationComponentsForExam(params: {
+  examId?: number | null;
+  courseId?: number;
+  yearOfStudy?: number | null;
+  subjectType?: string | null;
+}): Promise<{
+  components: RegulationComponentDef[];
+  combinationRule: string;
+  cycleName: string | null;
+  syntheticExamName: string | null;
+  resolvedMaxMarks: number | null;
+}> {
+  if (!params.examId) {
+    return { components: [], combinationRule: "SUM", cycleName: null, syntheticExamName: null, resolvedMaxMarks: null };
+  }
+
+  if (params.examId < 0) {
+    const winRows = await queryAcademic<
+      (RowDataPacket & { ris_id: number; cycle_index: number })[]
+    >(
+      `SELECT ris_id, cycle_index FROM ap_assignment_cycle_windows WHERE synthetic_exam_id = ? LIMIT 1`,
+      [params.examId],
+    ).catch(() => []);
+    const absVal = Math.abs(params.examId);
+    const risId = winRows[0] ? Number(winRows[0].ris_id) : Math.floor(absVal / 100);
+    const cycleIdx = winRows[0] ? Number(winRows[0].cycle_index) : (absVal % 100) - 1;
+    const risRows = await queryExam<
+      (RowDataPacket & {
+        regulationCode: string | null;
+        evaluationComponents: string | Record<string, unknown> | null;
+      })[]
+    >(
+      `SELECT regulationCode, evaluationComponents FROM regulation_internal_settings WHERE id = ? LIMIT 1`,
+      [risId],
+    ).catch(() => []);
+
+    const ris = risRows[0];
+    if (ris?.evaluationComponents) {
+      let parsed: Record<string, unknown> | null = null;
+      if (typeof ris.evaluationComponents === "string") {
+        try {
+          parsed = JSON.parse(ris.evaluationComponents) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      } else if (typeof ris.evaluationComponents === "object") {
+        parsed = ris.evaluationComponents;
+      }
+
+      const cycles = Array.isArray(parsed?.cycles)
+        ? (parsed!.cycles as Array<{
+            id?: string;
+            name?: string;
+            code?: string;
+            combinationRule?: string;
+            assessments?: Array<{ id?: string; name?: string; code?: string; maxMarks?: number }>;
+          }>)
+        : [];
+      const targetCycle = cycles[cycleIdx];
+      if (targetCycle) {
+        const assessments = Array.isArray(targetCycle.assessments)
+          ? targetCycle.assessments
+              .map((a, idx) => ({
+                id: String(a.id || `comp-${idx + 1}`),
+                name: String(a.name || `Component ${idx + 1}`),
+                code: String(a.code || a.id || `C${idx + 1}`),
+                maxMarks: Number(a.maxMarks) || 0,
+              }))
+              .filter((a) => a.maxMarks > 0)
+          : [];
+        const combinationRule = String(targetCycle.combinationRule || "SUM").toUpperCase();
+        const totalMaxMarks =
+          assessments.length === 1
+            ? assessments[0].maxMarks
+            : combinationRule === "AVERAGE"
+              ? Math.max(...assessments.map((a) => a.maxMarks), 0)
+              : assessments.reduce((sum, a) => sum + a.maxMarks, 0);
+        const cycleLabel = String(targetCycle.name || `Cycle ${cycleIdx + 1}`);
+        return {
+          components: assessments,
+          combinationRule,
+          cycleName: cycleLabel,
+          syntheticExamName: `${ris.regulationCode || "REG"} - ${cycleLabel}`,
+          resolvedMaxMarks: totalMaxMarks > 0 ? totalMaxMarks : null,
+        };
+      }
+    }
+    return { components: [], combinationRule: "SUM", cycleName: null, syntheticExamName: null, resolvedMaxMarks: null };
+  }
+
+  const examRows = await queryExam<
+    (RowDataPacket & {
+      id: number;
+      name: string;
+      regulationId: number | null;
+      yearOfStudy: number | null;
+    })[]
+  >(`SELECT id, name, regulationId, yearOfStudy FROM exams WHERE id = ? LIMIT 1`, [
+    params.examId,
+  ]).catch(() => []);
+
+  const exam = examRows[0];
+  if (!exam?.regulationId) {
+    return { components: [], combinationRule: "SUM", cycleName: null, syntheticExamName: null, resolvedMaxMarks: null };
+  }
+
+  const targetYear = params.yearOfStudy ?? exam.yearOfStudy ?? null;
+  const normSubType = params.subjectType ? params.subjectType.trim().toLowerCase() : null;
+  const risRows = await queryExam<
+    (RowDataPacket & {
+      maxInternalMarks: number | null;
+      evaluationComponents: string | Record<string, unknown> | null;
+    })[]
+  >(
+    `
+    SELECT maxInternalMarks, includeAssignments, assignmentMarks, evaluationComponents
+    FROM regulation_internal_settings
+    WHERE regulationId = ?
+      AND status = 'ACTIVE'
+      AND (courseId IS NULL OR courseId = ?)
+      AND (yearOfStudy IS NULL OR yearOfStudy = ?)
+      AND (subjectType IS NULL OR (? IS NOT NULL AND LOWER(TRIM(subjectType)) = ?))
+    ORDER BY (subjectType IS NOT NULL) DESC, (courseId IS NOT NULL) DESC, (yearOfStudy IS NOT NULL) DESC, id DESC
+    LIMIT 1
+    `,
+    [exam.regulationId, params.courseId ?? null, targetYear, normSubType, normSubType],
+  ).catch(() => []);
+
+  const ris = risRows[0] as
+    | (RowDataPacket & {
+        maxInternalMarks: number | null;
+        includeAssignments: number | null;
+        assignmentMarks: number | null;
+        evaluationComponents: string | Record<string, unknown> | null;
+      })
+    | undefined;
+  if (!ris) {
+    return { components: [], combinationRule: "SUM", cycleName: null, syntheticExamName: null, resolvedMaxMarks: null };
+  }
+
+  let parsed: Record<string, unknown> | null = null;
+  if (ris.evaluationComponents) {
+    if (typeof ris.evaluationComponents === "string") {
+      try {
+        parsed = JSON.parse(ris.evaluationComponents) as Record<string, unknown>;
+      } catch {
+        parsed = null;
+      }
+    } else if (typeof ris.evaluationComponents === "object") {
+      parsed = ris.evaluationComponents;
+    }
+  }
+
+  const cycles = Array.isArray(parsed?.cycles)
+    ? (parsed!.cycles as Array<{
+        id?: string;
+        name?: string;
+        code?: string;
+        combinationRule?: string;
+        scaledMaxMarks?: number;
+        assessments?: Array<{
+          id?: string;
+          name?: string;
+          code?: string;
+          maxMarks?: number;
+        }>;
+      }>)
+    : [];
+
+  if (parsed?.architecture === "CYCLE_BASED" && cycles.length > 0) {
+    const normExamName = String(exam.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const numMatch = String(exam.name || "").match(/(?:mid|internal|cycle|cie)\s*[-–]?\s*(\d+|i{1,3})\b/i);
+    let requestedIdx = -1;
+    if (numMatch) {
+      const token = numMatch[1].toLowerCase();
+      if (token === "1" || token === "i") requestedIdx = 0;
+      else if (token === "2" || token === "ii") requestedIdx = 1;
+      else if (token === "3" || token === "iii") requestedIdx = 2;
+      else {
+        const n = Number(token);
+        if (Number.isFinite(n) && n >= 1) requestedIdx = n - 1;
+      }
+    }
+
+    const matchedCycle =
+      cycles.find((c) => {
+        const cn = String(c.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const cc = String(c.code || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+        return (cn && normExamName.includes(cn)) || (cc && normExamName.includes(cc));
+      }) ??
+      (requestedIdx >= 0 && cycles[requestedIdx] ? cycles[requestedIdx] : cycles[0]);
+
+    const assessments = Array.isArray(matchedCycle?.assessments)
+      ? matchedCycle.assessments
+          .map((a, idx) => ({
+            id: String(a.id || `comp-${idx + 1}`),
+            name: String(a.name || `Component ${idx + 1}`),
+            code: String(a.code || a.id || `C${idx + 1}`),
+            maxMarks: Number(a.maxMarks) || 0,
+          }))
+          .filter((a) => a.maxMarks > 0)
+      : [];
+
+    const combinationRule = String(matchedCycle?.combinationRule || "SUM").toUpperCase();
+
+    if (assessments.length >= 1) {
+      const totalMaxMarks =
+        assessments.length === 1
+          ? assessments[0].maxMarks
+          : combinationRule === "AVERAGE"
+            ? Math.max(...assessments.map((a) => a.maxMarks))
+            : assessments.reduce((sum, a) => sum + a.maxMarks, 0);
+      return {
+        components: assessments,
+        combinationRule,
+        cycleName: matchedCycle?.name ? String(matchedCycle.name) : null,
+        syntheticExamName: null,
+        resolvedMaxMarks: totalMaxMarks > 0 ? totalMaxMarks : null,
+      };
+    }
+  }
+
+  const maxInternal = ris.maxInternalMarks != null ? Number(ris.maxInternalMarks) : null;
+  const assignMax = ris.assignmentMarks != null ? Number(ris.assignmentMarks) : 0;
+  if (ris.includeAssignments && assignMax > 0 && maxInternal != null && maxInternal > assignMax) {
+    return {
+      components: [
+        { id: "mid", name: "Mid Exam", code: "MID", maxMarks: maxInternal - assignMax },
+        { id: "asgn", name: "Assignment", code: "ASGN", maxMarks: assignMax },
+      ],
+      combinationRule: "SUM",
+      cycleName: null,
+      syntheticExamName: null,
+      resolvedMaxMarks: maxInternal,
+    };
+  }
+
+  return {
+    components: [],
+    combinationRule: "SUM",
+    cycleName: null,
+    syntheticExamName: null,
+    resolvedMaxMarks: maxInternal,
+  };
+}
+
 export async function getStudentsForMarksEntry(params: {
   collegeId: number;
   courseId: number;
@@ -2096,8 +3494,12 @@ export async function getStudentsForMarksEntry(params: {
   batch?: string;
   section?: string;
   examId?: number;
+  bypassFacultyAssignmentCheck?: boolean;
 }) {
   await ensureInternalMarksSchema();
+
+  const normSec = normalizeSectionParam(params.section);
+  const rawSec = params.section ? params.section.trim() : normSec;
 
   // 1. Check access rule
   const acc = await resolveFacultySubjectAccess(
@@ -2105,26 +3507,27 @@ export async function getStudentsForMarksEntry(params: {
     params.courseId,
     params.branchId,
     params.subjectId,
-    params.facultyStaffLinkId
-  );
-
-  const normSec = normalizeSectionParam(params.section);
-  const rawSec = params.section ? params.section.trim() : normSec;
-
-  await assertFacultyAssignedToSection(
-    params.subjectId,
-    params.branchId,
     params.facultyStaffLinkId,
+    params.examId,
     normSec,
   );
 
-  // 2. Fetch subject info from EMS including internalMarks
+  if (!params.bypassFacultyAssignmentCheck) {
+    await assertFacultyAssignedToSection(
+      params.subjectId,
+      params.branchId,
+      params.facultyStaffLinkId,
+      normSec,
+    );
+  }
+
+  // 2. Fetch subject info from EMS including internalMarks and type
   const subRows = await queryExam<
-    (RowDataPacket & { code: string; name: string; internalMarks: number | null })[]
-  >(`SELECT code, name, internalMarks FROM subjects WHERE id = ? LIMIT 1`, [
+    (RowDataPacket & { code: string; name: string; type: string | null; internalMarks: number | null })[]
+  >(`SELECT code, name, type, internalMarks FROM subjects WHERE id = ? LIMIT 1`, [
     params.subjectId,
   ]);
-  const subjectMeta = subRows[0] || { code: "", name: "Subject", internalMarks: null };
+  const subjectMeta = subRows[0] || { code: "", name: "Subject", type: null, internalMarks: null };
 
   const isSecAOrSingle = !normSec || normSec === "A";
 
@@ -2220,19 +3623,46 @@ export async function getStudentsForMarksEntry(params: {
 
   // 4. Fetch existing entries if submission exists (or from legacy submission)
   const subIdForEntries = submissionId || legacySubmissionId;
-  let existingEntries = new Map<number, { marks: number | null; remarks: string | null; attendanceStatus: "present" | "absent" | "not_eligible" }>();
+  let existingEntries = new Map<
+    number,
+    {
+      marks: number | null;
+      remarks: string | null;
+      attendanceStatus: "present" | "absent" | "not_eligible";
+      componentMarks: Record<string, number | null> | null;
+    }
+  >();
   if (subIdForEntries) {
     const entryRows = await queryAcademic<
-      (RowDataPacket & { student_db_id: number; marks_obtained: number | null; remarks: string | null; attendance_status?: "present" | "absent" | "not_eligible" | null })[]
+      (RowDataPacket & {
+        student_db_id: number;
+        marks_obtained: number | null;
+        remarks: string | null;
+        attendance_status?: "present" | "absent" | "not_eligible" | null;
+        component_marks?: string | Record<string, number | null> | null;
+      })[]
     >(
-      `SELECT student_db_id, marks_obtained, remarks, attendance_status FROM ap_internal_marks_entries WHERE submission_id = ?`,
+      `SELECT student_db_id, marks_obtained, remarks, attendance_status, component_marks FROM ap_internal_marks_entries WHERE submission_id = ?`,
       [subIdForEntries]
     );
     for (const er of entryRows) {
+      let parsedCompMarks: Record<string, number | null> | null = null;
+      if (er.component_marks) {
+        if (typeof er.component_marks === "string") {
+          try {
+            parsedCompMarks = JSON.parse(er.component_marks) as Record<string, number | null>;
+          } catch {
+            parsedCompMarks = null;
+          }
+        } else if (typeof er.component_marks === "object") {
+          parsedCompMarks = er.component_marks;
+        }
+      }
       existingEntries.set(Number(er.student_db_id), {
         marks: er.marks_obtained != null ? Number(er.marks_obtained) : null,
         remarks: er.remarks || null,
         attendanceStatus: (er.attendance_status as "present" | "absent" | "not_eligible") || "present",
+        componentMarks: parsedCompMarks,
       });
     }
   }
@@ -2511,6 +3941,7 @@ export async function getStudentsForMarksEntry(params: {
       marksObtained: prev ? prev.marks : null,
       remarks: prev ? prev.remarks : "",
       attendanceStatus: prev?.attendanceStatus || "present",
+      componentMarks: prev?.componentMarks ?? null,
     };
   });
 
@@ -2606,6 +4037,45 @@ export async function getStudentsForMarksEntry(params: {
       }
     : null;
 
+  const resolvedExamId = examId ?? (examNotification ? examNotification.id : null);
+  const regConfig = await resolveRegulationComponentsForExam({
+    examId: resolvedExamId,
+    courseId: params.courseId,
+    yearOfStudy: targetYear ?? null,
+    subjectType: subjectMeta.type,
+  });
+
+  const finalExamNotification =
+    examNotification ??
+    (resolvedExamId != null && resolvedExamId < 0 && regConfig.syntheticExamName
+      ? {
+          id: resolvedExamId,
+          name: regConfig.syntheticExamName,
+          type: "portal-auto",
+          examDates: "",
+          deadline: null,
+          status: "published",
+        }
+      : null);
+
+  if (regConfig.resolvedMaxMarks != null && (!subRowsDb[0] || status === "draft" || status === "returned")) {
+    maxMarks = regConfig.resolvedMaxMarks;
+  }
+
+  let assignmentComponentWindows: Record<string, ResolvedAssignmentComponentWindow> | undefined;
+  let effectiveUploadAccess = acc.isEnabled;
+  if (resolvedExamId != null && resolvedExamId < 0) {
+    assignmentComponentWindows = await resolveAssignmentComponentWindows({
+      examId: resolvedExamId,
+      branchId: params.branchId,
+      subjectId: params.subjectId,
+      facultyStaffLinkId: params.facultyStaffLinkId,
+      section: normSec,
+      componentCodes: regConfig.components.map((c) => c.code),
+    });
+    effectiveUploadAccess = Object.values(assignmentComponentWindows).some((w) => w.isOpen);
+  }
+
   return {
     subjectId: params.subjectId,
     subjectCode: subjectMeta.code,
@@ -2614,13 +4084,17 @@ export async function getStudentsForMarksEntry(params: {
     courseId: params.courseId,
     branchId: params.branchId,
     facultyStaffLinkId: params.facultyStaffLinkId,
-    uploadAccess: acc.isEnabled,
-    accessLevel: acc.accessLevel,
+    uploadAccess: effectiveUploadAccess,
+    accessLevel: effectiveUploadAccess ? acc.accessLevel : ("none" as AccessLevel | "none"),
     submissionId,
-    examId: examId ?? (examNotification ? examNotification.id : null),
-    examNotification,
+    examId: resolvedExamId,
+    examNotification: finalExamNotification,
     status,
     maxMarks,
+    components: regConfig.components,
+    combinationRule: regConfig.combinationRule,
+    cycleName: regConfig.cycleName,
+    componentWindows: assignmentComponentWindows,
     sections: uniqueSections,
     students: studentList,
   };
@@ -2641,12 +4115,14 @@ export async function saveMarksDraft(
     section?: string;
     examId?: number;
     maxMarks: number;
+    bypassFacultyAssignmentCheck?: boolean;
     entries: Array<{
       studentDbId: number;
       admissionNumber: string;
       rollNumber?: string;
       studentName?: string;
       marksObtained: number | null;
+      componentMarks?: Record<string, number | null> | null;
       remarks?: string;
       attendanceStatus?: "present" | "absent" | "not_eligible";
     }>;
@@ -2654,13 +4130,18 @@ export async function saveMarksDraft(
 ) {
   await ensureInternalMarksSchema();
 
+  const normSec = normalizeSectionParam(data.section);
+  const rawSec = data.section ? data.section.trim() : normSec;
+
   // Verify internal marks posting upload access permission
   const access = await resolveFacultySubjectAccess(
     data.collegeId,
     data.courseId,
     data.branchId,
     data.subjectId,
-    data.facultyStaffLinkId
+    data.facultyStaffLinkId,
+    data.examId,
+    normSec,
   );
   if (!access.isEnabled) {
     throw Object.assign(
@@ -2669,15 +4150,14 @@ export async function saveMarksDraft(
     );
   }
 
-  const normSec = normalizeSectionParam(data.section);
-  const rawSec = data.section ? data.section.trim() : normSec;
-
-  await assertFacultyAssignedToSection(
-    data.subjectId,
-    data.branchId,
-    data.facultyStaffLinkId,
-    normSec,
-  );
+  if (!data.bypassFacultyAssignmentCheck) {
+    await assertFacultyAssignedToSection(
+      data.subjectId,
+      data.branchId,
+      data.facultyStaffLinkId,
+      normSec,
+    );
+  }
 
   // Validate that all submitted students belong to the target college/course/branch/section
   const submittedStudentIds = Array.from(
@@ -2801,26 +4281,138 @@ export async function saveMarksDraft(
     submissionId = res.insertId;
   }
 
-  // 2. Upsert entries
+  // 2. For Assignments (examId < 0), enforce date-windowed components, mandatory values, and no absent/not_eligible
+  const isAssignmentMode = data.examId != null && Number(data.examId) < 0;
+  let assignmentOpenCodes = new Set<string>();
+  let assignmentRule = "SUM";
+  let assignmentComponents: RegulationComponentDef[] = [];
+  const existingCompMarksByStudent = new Map<number, Record<string, number | null>>();
+
+  if (isAssignmentMode) {
+    const subMetaRows = await queryStudent<
+      (RowDataPacket & { type: string | null; year: number | null })[]
+    >(`SELECT type, year FROM subjects WHERE id = ? LIMIT 1`, [data.subjectId]).catch(() => []);
+    const regConfig = await resolveRegulationComponentsForExam({
+      examId: Number(data.examId),
+      courseId: data.courseId,
+      yearOfStudy: subMetaRows[0]?.year ?? null,
+      subjectType: subMetaRows[0]?.type ?? null,
+    });
+    assignmentComponents = regConfig.components;
+    assignmentRule = String(regConfig.combinationRule || "SUM").toUpperCase();
+    const compWins = await resolveAssignmentComponentWindows({
+      examId: Number(data.examId),
+      branchId: data.branchId,
+      subjectId: data.subjectId,
+      facultyStaffLinkId: data.facultyStaffLinkId,
+      section: normSec,
+      componentCodes: assignmentComponents.map((c) => c.code),
+    });
+    const openComps = assignmentComponents.filter((c) => compWins[c.code]?.isOpen);
+    if (openComps.length === 0) {
+      throw Object.assign(
+        new Error("Assignment entry is locked because no assignment date window is currently open."),
+        { status: 403 },
+      );
+    }
+    assignmentOpenCodes = new Set(openComps.map((c) => c.code));
+
+    for (const entry of data.entries) {
+      const cm = entry.componentMarks || {};
+      for (const comp of openComps) {
+        const raw = cm[comp.code];
+        const num = raw !== null && raw !== undefined && String(raw).trim() !== "" ? Number(raw) : NaN;
+        if (!Number.isFinite(num) || num < 0 || num > comp.maxMarks) {
+          throw Object.assign(
+            new Error(
+              `Marks are required (0 to ${comp.maxMarks}) for all students in open assignment "${comp.name}".`,
+            ),
+            { status: 400 },
+          );
+        }
+      }
+    }
+
+    if (existingSub[0]) {
+      const existingEntries = await queryAcademic<
+        (RowDataPacket & { student_db_id: number; component_marks: string | Record<string, number | null> | null })[]
+      >(
+        `SELECT student_db_id, component_marks FROM ap_internal_marks_entries WHERE submission_id = ?`,
+        [submissionId],
+      ).catch(() => []);
+      for (const ee of existingEntries) {
+        if (!ee.component_marks) continue;
+        try {
+          const parsed =
+            typeof ee.component_marks === "string"
+              ? JSON.parse(ee.component_marks)
+              : ee.component_marks;
+          if (parsed && typeof parsed === "object") {
+            existingCompMarksByStudent.set(Number(ee.student_db_id), parsed);
+          }
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+    }
+  }
+
+  // 3. Upsert entries
   for (const entry of data.entries) {
-    const attStatus = entry.attendanceStatus === "absent" || entry.attendanceStatus === "not_eligible"
+    const attStatus = isAssignmentMode
+      ? "present"
+      : entry.attendanceStatus === "absent" || entry.attendanceStatus === "not_eligible"
       ? entry.attendanceStatus
       : "present";
 
-    const marks = attStatus === "present" && entry.marksObtained != null && Number.isFinite(Number(entry.marksObtained))
-      ? Math.max(0, Math.min(data.maxMarks, Number(entry.marksObtained)))
-      : null;
+    let finalCompMarks: Record<string, number | null> | null =
+      attStatus === "present" && entry.componentMarks && typeof entry.componentMarks === "object"
+        ? entry.componentMarks
+        : null;
+
+    let marks =
+      attStatus === "present" && entry.marksObtained != null && Number.isFinite(Number(entry.marksObtained))
+        ? Math.max(0, Math.min(data.maxMarks, Number(entry.marksObtained)))
+        : null;
+
+    if (isAssignmentMode) {
+      const prevCm = existingCompMarksByStudent.get(Number(entry.studentDbId)) || {};
+      const mergedCm: Record<string, number | null> = {};
+      const vals: number[] = [];
+      for (const comp of assignmentComponents) {
+        if (assignmentOpenCodes.has(comp.code)) {
+          const v = Number(entry.componentMarks?.[comp.code]);
+          mergedCm[comp.code] = Math.max(0, Math.min(comp.maxMarks, v));
+          vals.push(mergedCm[comp.code]!);
+        } else {
+          const prevVal = prevCm[comp.code];
+          mergedCm[comp.code] = prevVal != null && Number.isFinite(Number(prevVal)) ? Number(prevVal) : null;
+          if (mergedCm[comp.code] != null) vals.push(mergedCm[comp.code]!);
+        }
+      }
+      finalCompMarks = mergedCm;
+      if (vals.length > 0) {
+        const rawSum = vals.reduce((s, v) => s + v, 0);
+        const total = assignmentRule === "AVERAGE" ? rawSum / vals.length : rawSum;
+        marks = Math.round(total * 100) / 100;
+      } else {
+        marks = null;
+      }
+    }
+
+    const compMarksJson = finalCompMarks ? JSON.stringify(finalCompMarks) : null;
 
     await executeAcademic(
       `
       INSERT INTO ap_internal_marks_entries
-        (submission_id, student_db_id, admission_number, roll_number, student_name, marks_obtained, max_marks, remarks, attendance_status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (submission_id, student_db_id, admission_number, roll_number, student_name, marks_obtained, max_marks, remarks, attendance_status, component_marks)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         marks_obtained = VALUES(marks_obtained),
         max_marks = VALUES(max_marks),
         remarks = VALUES(remarks),
         attendance_status = VALUES(attendance_status),
+        component_marks = VALUES(component_marks),
         updated_at = NOW()
       `,
       [
@@ -2833,6 +4425,7 @@ export async function saveMarksDraft(
         data.maxMarks,
         entry.remarks ?? null,
         attStatus,
+        compMarksJson,
       ]
     );
   }
@@ -2859,6 +4452,7 @@ export async function submitMarksForApproval(
   data: {
     submissionId: number;
     comments?: string;
+    bypassFacultyAssignmentCheck?: boolean;
   }
 ) {
   await ensureInternalMarksSchema();
@@ -2872,6 +4466,7 @@ export async function submitMarksForApproval(
       subject_id: number;
       faculty_staff_link_id: number;
       section_name: string | null;
+      exam_id: number | null;
       status: InternalMarksStatus;
     })[]
   >(`SELECT * FROM ap_internal_marks_submissions WHERE id = ? LIMIT 1`, [
@@ -2885,12 +4480,14 @@ export async function submitMarksForApproval(
     throw Object.assign(new Error("Submission is already approved"), { status: 400 });
   }
 
-  await assertFacultyAssignedToSection(
-    sub.subject_id,
-    sub.branch_id,
-    sub.faculty_staff_link_id,
-    normalizeSectionParam(sub.section_name),
-  );
+  if (!data.bypassFacultyAssignmentCheck) {
+    await assertFacultyAssignedToSection(
+      sub.subject_id,
+      sub.branch_id,
+      sub.faculty_staff_link_id,
+      normalizeSectionParam(sub.section_name),
+    );
+  }
 
   // Verify internal marks posting upload access permission
   const access = await resolveFacultySubjectAccess(
@@ -2898,7 +4495,9 @@ export async function submitMarksForApproval(
     sub.course_id,
     sub.branch_id,
     sub.subject_id,
-    sub.faculty_staff_link_id
+    sub.faculty_staff_link_id,
+    sub.exam_id,
+    normalizeSectionParam(sub.section_name),
   );
   if (!access.isEnabled) {
     throw Object.assign(
@@ -3868,7 +5467,7 @@ export async function getInternalMarksPendingReport(filters: {
     `
   );
 
-  const notifications: ExamNotificationItem[] = examRows.map((e) => ({
+  const notifications: Array<ExamNotificationItem & { regulationId?: number | null }> = examRows.map((e) => ({
     id: Number(e.id),
     name: e.name,
     type: e.type,
@@ -3885,7 +5484,36 @@ export async function getInternalMarksPendingReport(filters: {
     applicationStartDate: e.applicationStartDate ? String(e.applicationStartDate).split("T")[0] : null,
     applicationEndDate: e.applicationEndDate ? String(e.applicationEndDate).split("T")[0] : null,
     publishedAt: e.publishedAt ? String(e.publishedAt).split("T")[0] : null,
+    regulationId: e.regulationId != null ? Number(e.regulationId) : null,
   }));
+
+  const assignItems = await listNonMandatoryAssignmentNotifications();
+  for (const a of assignItems) {
+    notifications.push({
+      id: a.id,
+      name: a.name,
+      type: "portal-auto",
+      examCategory: "INTERNAL",
+      college: a.collegeName,
+      course: a.courseName,
+      branch: null,
+      batch: a.batch,
+      yearOfStudy: a.yearOfStudy,
+      semester: a.semester,
+      status: "published",
+      examinationStartDate: a.startDate,
+      examinationEndDate: a.endDate,
+      applicationStartDate: a.startDate,
+      applicationEndDate: a.endDate,
+      publishedAt: a.publishedAt,
+      regulationId: a.regulationId,
+      collegeId: a.collegeId,
+      courseId: a.courseId,
+      subjectType: a.subjectType,
+      components: a.components,
+      componentWindows: a.componentWindows,
+    } as any);
+  }
 
   // Selected exam for targeted filtering
   let targetExam: ExamNotificationItem | undefined;
@@ -3893,8 +5521,8 @@ export async function getInternalMarksPendingReport(filters: {
     targetExam = notifications.find((n) => n.id === filters.examId);
   }
 
-  // 2. Query mapped curriculum subjects
-  const whereExam: string[] = ["1=1"];
+  // 2. Query mapped curriculum subjects (neglecting 0 internalMarks subjects)
+  const whereExam: string[] = ["(s.internalMarks IS NULL OR s.internalMarks > 0)"];
   const paramsExam: unknown[] = [];
 
   if (filters.collegeId) {
@@ -3944,6 +5572,7 @@ export async function getInternalMarksPendingReport(filters: {
       subjectType: string;
       year: number | null;
       semester: number | null;
+      regulationId: number | null;
     })[]
   >(
     `
@@ -3959,7 +5588,8 @@ export async function getInternalMarksPendingReport(filters: {
       MAX(s.name) AS subjectName,
       MAX(s.type) AS subjectType,
       MAX(sme.yearOfStudy) AS year,
-      MAX(sme.semester) AS semester
+      MAX(sme.semester) AS semester,
+      MAX(sme.regulationId) AS regulationId
     FROM subject_mapping_entries sme
     INNER JOIN subjects s ON s.id = sme.subjectId
     WHERE ${whereExam.join(" AND ")}
@@ -3997,7 +5627,7 @@ export async function getInternalMarksPendingReport(filters: {
     FROM ap_timetable_entries te
     INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
     INNER JOIN ap_staff_link sl ON sl.id = te.faculty_staff_link_id
-    WHERE te.subject_id IS NOT NULL
+    WHERE te.subject_id IS NOT NULL AND tp.status = 'published'
     UNION
     SELECT DISTINCT
       fa.subject_id,
@@ -4024,7 +5654,7 @@ export async function getInternalMarksPendingReport(filters: {
     `
     SELECT DISTINCT branch_id, year_of_study, semester_number, section_name
     FROM ap_timetable_plans
-    WHERE section_name IS NOT NULL AND TRIM(section_name) != ''
+    WHERE status = 'published' AND section_name IS NOT NULL AND TRIM(section_name) != ''
     `
   );
 
@@ -4180,6 +5810,9 @@ export async function getInternalMarksPendingReport(filters: {
     const subKey = `${s.collegeId}-${s.courseId}-${s.branchId}-${s.subjectId}`;
     const facKey = `${s.subjectId}-${s.branchId}`;
     const assignedFac = facultyMap.get(facKey) || [];
+    if (assignedFac.length === 0) {
+      continue;
+    }
     const sub = subMap.get(subKey);
 
     const isPosted =
@@ -4190,6 +5823,16 @@ export async function getInternalMarksPendingReport(filters: {
 
     // Find matching exams for this subject (strictly match course, term, and branch)
     const matching = notifications.filter((ex) => {
+      if (ex.id < 0) {
+        if (ex.regulationId != null && s.regulationId != null && Number(ex.regulationId) !== Number(s.regulationId)) {
+          return false;
+        }
+        const targetType = ((ex as any).subjectType || "theory").trim().toLowerCase();
+        if (String(s.subjectType || "").trim().toLowerCase() !== targetType) {
+          return false;
+        }
+      }
+
       // 1. Strict Course Match (e.g. B.Tech must not match M.Tech or Diploma)
       if (ex.course && s.courseName) {
         const normEx = ex.course.trim().toLowerCase().replace(/[^a-z0-9]/g, "");

@@ -11,6 +11,19 @@ import { Check, Save, Send, AlertCircle, Search, Filter, FileText, CheckCircle2,
 
 export type AttendanceStatus = "present" | "absent" | "not_eligible";
 
+type RegulationComponent = {
+  id: string;
+  name: string;
+  code: string;
+  maxMarks: number;
+};
+
+type ComponentWindowInfo = {
+  startDate: string | null;
+  endDate: string | null;
+  isOpen: boolean;
+};
+
 type StudentEntry = {
   studentDbId: number;
   admissionNumber: string;
@@ -19,6 +32,7 @@ type StudentEntry = {
   studentName: string;
   sectionName: string;
   marksObtained: number | null;
+  componentMarks?: Record<string, number | null> | null;
   remarks: string | null;
   attendanceStatus?: AttendanceStatus;
 };
@@ -84,13 +98,30 @@ export function InternalMarksEntryModal({
   const [examMeta, setExamMeta] = useState(examNotification || null);
 
   const [maxMarks, setMaxMarks] = useState<number>(30);
+  const [components, setComponents] = useState<RegulationComponent[]>([]);
+  const [componentWindows, setComponentWindows] = useState<Record<string, ComponentWindowInfo>>({});
+  const [combinationRule, setCombinationRule] = useState<string>("SUM");
   const [submissionId, setSubmissionId] = useState<number | null>(null);
   const [status, setStatus] = useState<string>("draft");
   const [uploadAccess, setUploadAccess] = useState<boolean>(true);
 
+  const isAssignmentMode = Boolean(
+    (examMeta?.id != null && examMeta.id < 0) ||
+      (examNotification?.id != null && examNotification.id < 0) ||
+      examMeta?.type === "portal-auto",
+  );
+
   const [students, setStudents] = useState<StudentEntry[]>([]);
   const [marksState, setMarksState] = useState<
-    Record<number, { marks: string; remarks: string; attendanceStatus: AttendanceStatus }>
+    Record<
+      number,
+      {
+        marks: string;
+        componentMarks: Record<string, string>;
+        remarks: string;
+        attendanceStatus: AttendanceStatus;
+      }
+    >
   >({});
   const [validationErrors, setValidationErrors] = useState<Record<number, string>>({});
 
@@ -239,6 +270,13 @@ export function InternalMarksEntryModal({
         const body = await res.json();
         const data = body.data;
 
+        const loadedComponents: RegulationComponent[] = Array.isArray(data.components)
+          ? data.components
+          : [];
+        const loadedRule = String(data.combinationRule || "SUM").toUpperCase();
+        setComponents(loadedComponents);
+        setComponentWindows(data.componentWindows || {});
+        setCombinationRule(loadedRule);
         setMaxMarks(data.maxMarks || 30);
         setSubmissionId(data.submissionId);
         setStatus(data.status || "draft");
@@ -264,12 +302,28 @@ export function InternalMarksEntryModal({
 
         const initialMarks: Record<
           number,
-          { marks: string; remarks: string; attendanceStatus: AttendanceStatus }
+          {
+            marks: string;
+            componentMarks: Record<string, string>;
+            remarks: string;
+            attendanceStatus: AttendanceStatus;
+          }
         > = {};
+        const isAssign =
+          (data.examId != null && Number(data.examId) < 0) ||
+          (examNotification?.id != null && examNotification.id < 0);
         for (const st of uniqueStudents) {
-          const status = (st.attendanceStatus as AttendanceStatus) || "present";
+          const status: AttendanceStatus = isAssign
+            ? "present"
+            : (st.attendanceStatus as AttendanceStatus) || "present";
+          const compMap: Record<string, string> = {};
+          for (const comp of loadedComponents) {
+            const rawVal = st.componentMarks?.[comp.code] ?? st.componentMarks?.[comp.id];
+            compMap[comp.code] = status === "present" && rawVal != null ? String(rawVal) : "";
+          }
           initialMarks[st.studentDbId] = {
             marks: status === "present" && st.marksObtained != null ? String(st.marksObtained) : "",
+            componentMarks: compMap,
             remarks: st.remarks || "",
             attendanceStatus: status,
           };
@@ -287,13 +341,25 @@ export function InternalMarksEntryModal({
   // Handle Attendance Status Change (Present / Absent / Not Eligible)
   function handleAttendanceStatusChange(studentDbId: number, status: AttendanceStatus) {
     setMarksState((prev) => {
-      const current = prev[studentDbId] || { marks: "", remarks: "", attendanceStatus: "present" };
+      const current = prev[studentDbId] || {
+        marks: "",
+        componentMarks: {},
+        remarks: "",
+        attendanceStatus: "present",
+      };
+      const clearedComponents: Record<string, string> = {};
+      if (status !== "present") {
+        for (const key of Object.keys(current.componentMarks || {})) {
+          clearedComponents[key] = "";
+        }
+      }
       return {
         ...prev,
         [studentDbId]: {
           ...current,
           attendanceStatus: status,
           marks: status === "present" ? current.marks : "",
+          componentMarks: status === "present" ? current.componentMarks : clearedComponents,
         },
       };
     });
@@ -313,13 +379,72 @@ export function InternalMarksEntryModal({
     setMarksState((prev) => {
       const next = { ...prev };
       for (const st of displayedStudents) {
-        const current = next[st.studentDbId] || { marks: "", remarks: "", attendanceStatus: "present" };
+        const current = next[st.studentDbId] || {
+          marks: "",
+          componentMarks: {},
+          remarks: "",
+          attendanceStatus: "present",
+        };
         next[st.studentDbId] = {
           ...current,
           attendanceStatus: "present",
         };
       }
       return next;
+    });
+  }
+
+  function handleComponentMarkChange(studentDbId: number, comp: RegulationComponent, val: string) {
+    setMarksState((prev) => {
+      const current = prev[studentDbId] || {
+        marks: "",
+        componentMarks: {},
+        remarks: "",
+        attendanceStatus: "present" as AttendanceStatus,
+      };
+      const nextCompMarks = { ...current.componentMarks, [comp.code]: val };
+
+      let hasAny = false;
+      const numericVals: number[] = [];
+      let errMsg: string | null = null;
+
+      for (const c of components) {
+        const raw = nextCompMarks[c.code] ?? "";
+        if (raw === "") continue;
+        hasAny = true;
+        const numVal = Number(raw);
+        if (!Number.isFinite(numVal) || numVal < 0 || numVal > c.maxMarks) {
+          errMsg = `${c.name} must be between 0 and ${c.maxMarks}`;
+        } else {
+          numericVals.push(numVal);
+        }
+      }
+
+      setValidationErrors((prevErr) => {
+        const copy = { ...prevErr };
+        if (errMsg) copy[studentDbId] = errMsg;
+        else delete copy[studentDbId];
+        return copy;
+      });
+
+      let computedTotal = "";
+      if (hasAny && !errMsg) {
+        const rawSum = numericVals.reduce((s, v) => s + v, 0);
+        const total =
+          combinationRule === "AVERAGE" && numericVals.length > 0
+            ? rawSum / numericVals.length
+            : rawSum;
+        computedTotal = String(Math.round(total * 100) / 100);
+      }
+
+      return {
+        ...prev,
+        [studentDbId]: {
+          ...current,
+          componentMarks: nextCompMarks,
+          marks: computedTotal,
+        },
+      };
     });
   }
 
@@ -355,11 +480,52 @@ export function InternalMarksEntryModal({
     }
   }
 
+  const isEditable = !readOnly && uploadAccess && (status === "draft" || status === "returned" || status === "rejected");
+
+  const openAssignmentComponents = useMemo(() => {
+    if (!isAssignmentMode) return [];
+    return components.filter((c) => Boolean(componentWindows[c.code]?.isOpen));
+  }, [isAssignmentMode, components, componentWindows]);
+
+  function isComponentEditable(compCode: string): boolean {
+    if (!isEditable) return false;
+    if (!isAssignmentMode) return true;
+    return Boolean(componentWindows[compCode]?.isOpen);
+  }
+
+  function validateAssignmentMandatoryEntries(): boolean {
+    if (!isAssignmentMode || openAssignmentComponents.length === 0) return true;
+    const missingErrors: Record<number, string> = {};
+    for (const st of students) {
+      const entry = marksState[st.studentDbId];
+      for (const comp of openAssignmentComponents) {
+        const val = entry?.componentMarks?.[comp.code];
+        if (val === undefined || val === null || String(val).trim() === "") {
+          missingErrors[st.studentDbId] = `Required: ${comp.name}`;
+          break;
+        }
+      }
+    }
+    if (Object.keys(missingErrors).length > 0) {
+      setValidationErrors((prev) => ({ ...prev, ...missingErrors }));
+      setError(
+        `Please enter marks for all ${students.length} students in open assignment(s): ${openAssignmentComponents
+          .map((c) => c.name)
+          .join(", ")}.`,
+      );
+      return false;
+    }
+    return true;
+  }
+
   // Handle Save Draft
-  async function handleSaveDraft() {
+  async function handleSaveDraft(): Promise<boolean> {
     if (Object.keys(validationErrors).length > 0) {
       alert("Please fix validation errors before saving draft.");
-      return;
+      return false;
+    }
+    if (!validateAssignmentMandatoryEntries()) {
+      return false;
     }
 
     setSaving(true);
@@ -368,15 +534,24 @@ export function InternalMarksEntryModal({
     try {
       const entriesPayload = students.map((st) => {
         const entryState = marksState[st.studentDbId];
-        const attStatus = entryState?.attendanceStatus || "present";
+        const attStatus: AttendanceStatus = isAssignmentMode ? "present" : entryState?.attendanceStatus || "present";
         const val = entryState?.marks;
         const remarks = entryState?.remarks;
+        let componentMarksPayload: Record<string, number | null> | null = null;
+        if (components.length >= 1 && attStatus === "present") {
+          componentMarksPayload = {};
+          for (const comp of components) {
+            const cVal = entryState?.componentMarks?.[comp.code];
+            componentMarksPayload[comp.code] = cVal !== "" && cVal != null ? Number(cVal) : null;
+          }
+        }
         return {
           studentDbId: st.studentDbId,
           admissionNumber: st.admissionNumber,
           rollNumber: st.rollNumber,
           studentName: st.studentName,
           marksObtained: attStatus === "present" && val !== "" && val != null ? Number(val) : null,
+          componentMarks: componentMarksPayload,
           remarks: remarks || "",
           attendanceStatus: attStatus,
         };
@@ -409,8 +584,10 @@ export function InternalMarksEntryModal({
       setSubmissionId(body.submissionId);
       setSuccessMsg("Draft saved successfully.");
       if (onSaved) onSaved();
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save draft");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -420,6 +597,9 @@ export function InternalMarksEntryModal({
   async function handleSubmitForApproval() {
     if (Object.keys(validationErrors).length > 0) {
       alert("Please fix validation errors before submitting.");
+      return;
+    }
+    if (!validateAssignmentMandatoryEntries()) {
       return;
     }
 
@@ -432,7 +612,8 @@ export function InternalMarksEntryModal({
     setSuccessMsg(null);
     try {
       // First save current draft to ensure database is up to date
-      await handleSaveDraft();
+      const savedOk = await handleSaveDraft();
+      if (!savedOk) return;
 
       // Submit
       const res = await apiFetch("/internal-marks/submit", {
@@ -460,8 +641,6 @@ export function InternalMarksEntryModal({
     }
   }
 
-  const isEditable = !readOnly && uploadAccess && (status === "draft" || status === "returned" || status === "rejected");
-
   return (
     <Modal
       title={`${subjectName} (${subjectCode})`}
@@ -472,7 +651,11 @@ export function InternalMarksEntryModal({
         {!uploadAccess && (
           <div className="flex items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 p-2.5 sm:p-3 text-[11px] sm:text-xs text-amber-900 font-medium">
             <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
-            <span>Internal marks posting is currently disabled/locked for this subject by administration. Marks can only be viewed in read-only mode.</span>
+            <span>
+              {isAssignmentMode
+                ? "No assignment component currently has an active date window. Marks entry is blocked until an end date is configured."
+                : "Internal marks posting is currently disabled/locked for this subject by administration. Marks can only be viewed in read-only mode."}
+            </span>
           </div>
         )}
 
@@ -520,14 +703,48 @@ export function InternalMarksEntryModal({
             </span>
           </div>
 
-          <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-1.5 sm:pt-0 border-slate-200">
+          <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-1.5 sm:pt-0 border-slate-200 flex-wrap">
+            {components.length > 1 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {components.map((comp) => {
+                  const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                  const locked = isAssignmentMode && !cw?.isOpen;
+                  return (
+                    <span
+                      key={comp.code}
+                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                        locked
+                          ? "border-slate-200 bg-slate-100 text-slate-500"
+                          : "border-indigo-200 bg-indigo-50 text-indigo-800"
+                      }`}
+                      title={
+                        isAssignmentMode
+                          ? cw?.endDate
+                            ? cw.isOpen
+                              ? `Open until ${cw.endDate}`
+                              : `Closed after ${cw.endDate}`
+                            : "No end date set — entry blocked"
+                          : undefined
+                      }
+                    >
+                      {comp.name}: {comp.maxMarks}M
+                      {isAssignmentMode && (
+                        <span className="ml-1 opacity-80">
+                          ({cw?.endDate ? (cw.isOpen ? `Upto ${cw.endDate}` : `Closed`) : "No Date"})
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             <div className="flex items-center gap-1.5">
               <span className="text-slate-500 font-medium">Max Marks:</span>
               <input
                 type="number"
                 inputMode="decimal"
-                disabled={!isEditable}
-                className="w-12 sm:w-14 rounded border border-border px-1.5 py-0.5 text-center text-xs sm:text-sm font-bold text-slate-800 outline-none focus:border-brand-600 bg-white"
+                disabled={!isEditable || components.length > 1}
+                className="w-12 sm:w-14 rounded border border-border px-1.5 py-0.5 text-center text-xs sm:text-sm font-bold text-slate-800 outline-none focus:border-brand-600 bg-white disabled:bg-slate-100"
                 value={maxMarks}
                 onChange={(e) => setMaxMarks(Number(e.target.value) || 30)}
               />
@@ -603,53 +820,55 @@ export function InternalMarksEntryModal({
                   )}
                 </div>
 
-                {/* Attendance Status Filter Pills */}
-                <div className="flex items-center flex-wrap gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setFilterStatus("all")}
-                    className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
-                      filterStatus === "all"
-                        ? "bg-slate-800 text-white shadow-2xs"
-                        : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-                    }`}
-                  >
-                    All ({students.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFilterStatus("present")}
-                    className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
-                      filterStatus === "present"
-                        ? "bg-emerald-700 text-white shadow-2xs"
-                        : "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
-                    }`}
-                  >
-                    ● Present ({stats.present})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFilterStatus("absent")}
-                    className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
-                      filterStatus === "absent"
-                        ? "bg-rose-700 text-white shadow-2xs"
-                        : "bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100"
-                    }`}
-                  >
-                    ● Absent ({stats.absent})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFilterStatus("not_eligible")}
-                    className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
-                      filterStatus === "not_eligible"
-                        ? "bg-amber-700 text-white shadow-2xs"
-                        : "bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
-                    }`}
-                  >
-                    ● Not Eligible ({stats.notEligible})
-                  </button>
-                </div>
+                {/* Attendance Status Filter Pills (hidden in Assignment mode) */}
+                {!isAssignmentMode && (
+                  <div className="flex items-center flex-wrap gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setFilterStatus("all")}
+                      className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
+                        filterStatus === "all"
+                          ? "bg-slate-800 text-white shadow-2xs"
+                          : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      All ({students.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterStatus("present")}
+                      className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
+                        filterStatus === "present"
+                          ? "bg-emerald-700 text-white shadow-2xs"
+                          : "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
+                      }`}
+                    >
+                      ● Present ({stats.present})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterStatus("absent")}
+                      className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
+                        filterStatus === "absent"
+                          ? "bg-rose-700 text-white shadow-2xs"
+                          : "bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100"
+                      }`}
+                    >
+                      ● Absent ({stats.absent})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterStatus("not_eligible")}
+                      className={`px-2 py-1 rounded text-[10px] sm:text-[11px] font-semibold transition cursor-pointer ${
+                        filterStatus === "not_eligible"
+                          ? "bg-amber-700 text-white shadow-2xs"
+                          : "bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
+                      }`}
+                    >
+                      ● Not Eligible ({stats.notEligible})
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Status helper summary & Quick action */}
@@ -679,7 +898,7 @@ export function InternalMarksEntryModal({
                   </button>
                 </div>
 
-                {isEditable && (
+                {isEditable && !isAssignmentMode && (
                   <button
                     type="button"
                     onClick={handleMarkAllPresent}
@@ -741,51 +960,97 @@ export function InternalMarksEntryModal({
                           </div>
 
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {/* Attendance Dropdown */}
-                            <select
-                              disabled={!isEditable}
-                              value={attStatus}
-                              onChange={(e) =>
-                                handleAttendanceStatusChange(st.studentDbId, e.target.value as AttendanceStatus)
-                              }
-                              className={`h-8 rounded border px-1.5 text-[11px] font-bold outline-none cursor-pointer ${
-                                attStatus === "present"
-                                  ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                                  : attStatus === "absent"
-                                  ? "bg-rose-50 text-rose-800 border-rose-300"
-                                  : "bg-amber-50 text-amber-800 border-amber-300"
-                              }`}
-                            >
-                              <option value="present">Present</option>
-                              <option value="absent">Absent</option>
-                              <option value="not_eligible">Not Eligible</option>
-                            </select>
+                            {/* Attendance Dropdown (hidden in Assignment mode) */}
+                            {!isAssignmentMode && (
+                              <select
+                                disabled={!isEditable}
+                                value={attStatus}
+                                onChange={(e) =>
+                                  handleAttendanceStatusChange(st.studentDbId, e.target.value as AttendanceStatus)
+                                }
+                                className={`h-8 rounded border px-1.5 text-[11px] font-bold outline-none cursor-pointer ${
+                                  attStatus === "present"
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                    : attStatus === "absent"
+                                    ? "bg-rose-50 text-rose-800 border-rose-300"
+                                    : "bg-amber-50 text-amber-800 border-amber-300"
+                                }`}
+                              >
+                                <option value="present">Present</option>
+                                <option value="absent">Absent</option>
+                                <option value="not_eligible">Not Eligible</option>
+                              </select>
+                            )}
 
                             {/* Marks Input / Status Badge */}
                             {isPresent ? (
-                              <div className="relative">
-                                <input
-                                  type="number"
-                                  step="0.5"
-                                  min="0"
-                                  max={maxMarks}
-                                  inputMode="decimal"
-                                  disabled={!isEditable}
-                                  placeholder="0.0"
-                                  className={`h-8 w-16 sm:w-20 rounded border text-center font-bold text-xs sm:text-sm outline-none transition focus:ring-1 focus:ring-brand-500 ${
-                                    errText
-                                      ? "border-red-500 bg-red-50 text-red-900"
-                                      : isFilled
-                                      ? "border-emerald-400 bg-white text-emerald-900 font-black"
-                                      : "border-border bg-white text-slate-900"
-                                  }`}
-                                  value={state.marks}
-                                  onChange={(e) => handleMarkChange(st.studentDbId, e.target.value)}
-                                />
-                                <span className="absolute -top-1.5 right-1 bg-white px-0.5 text-[8px] sm:text-[9px] font-semibold text-slate-400">
-                                  /{maxMarks}
-                                </span>
-                              </div>
+                              components.length > 1 ? (
+                                <div className="flex items-center gap-1 flex-wrap justify-end">
+                                  {components.map((comp) => {
+                                    const compEditable = isComponentEditable(comp.code);
+                                    const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                                    return (
+                                      <div key={comp.code} className="relative">
+                                        <input
+                                          type="number"
+                                          step="0.5"
+                                          min="0"
+                                          max={comp.maxMarks}
+                                          inputMode="decimal"
+                                          disabled={!compEditable}
+                                          placeholder={isAssignmentMode && !compEditable ? "—" : "0"}
+                                          title={
+                                            isAssignmentMode && !cw?.isOpen
+                                              ? cw?.endDate
+                                                ? `${comp.name} closed after ${cw.endDate}`
+                                                : `${comp.name} blocked — no end date set`
+                                              : `${comp.name} (Max ${comp.maxMarks})`
+                                          }
+                                          className={`h-8 w-12 rounded border text-center font-bold text-xs outline-none focus:ring-1 focus:ring-brand-500 ${
+                                            !compEditable
+                                              ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                                              : "border-border bg-white text-slate-900"
+                                          }`}
+                                          value={state.componentMarks?.[comp.code] ?? ""}
+                                          onChange={(e) =>
+                                            handleComponentMarkChange(st.studentDbId, comp, e.target.value)
+                                          }
+                                        />
+                                        <span className="absolute -top-1.5 right-0.5 bg-white px-0.5 text-[8px] font-semibold text-slate-400">
+                                          {comp.code}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                  <div className="h-8 min-w-[2.5rem] px-1.5 flex items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-900 font-black text-xs">
+                                    {state.marks !== "" ? state.marks : "—"}
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="relative">
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    min="0"
+                                    max={maxMarks}
+                                    inputMode="decimal"
+                                    disabled={!isEditable}
+                                    placeholder="0.0"
+                                    className={`h-8 w-16 sm:w-20 rounded border text-center font-bold text-xs sm:text-sm outline-none transition focus:ring-1 focus:ring-brand-500 ${
+                                      errText
+                                        ? "border-red-500 bg-red-50 text-red-900"
+                                        : isFilled
+                                        ? "border-emerald-400 bg-white text-emerald-900 font-black"
+                                        : "border-border bg-white text-slate-900"
+                                    }`}
+                                    value={state.marks}
+                                    onChange={(e) => handleMarkChange(st.studentDbId, e.target.value)}
+                                  />
+                                  <span className="absolute -top-1.5 right-1 bg-white px-0.5 text-[8px] sm:text-[9px] font-semibold text-slate-400">
+                                    /{maxMarks}
+                                  </span>
+                                </div>
+                              )
                             ) : attStatus === "absent" ? (
                               <div className="h-8 w-16 sm:w-20 flex items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-700 font-bold text-xs">
                                 AB
@@ -830,8 +1095,52 @@ export function InternalMarksEntryModal({
                         </th>
                         <th className="px-3 py-2.5">Student Name</th>
                         <th className="px-3 py-2.5">Section</th>
-                        <th className="px-3 py-2.5 w-36">Exam Attendance</th>
-                        <th className="px-3 py-2.5 w-36">Internal Marks (Max: {maxMarks})</th>
+                        {!isAssignmentMode && <th className="px-3 py-2.5 w-36">Exam Attendance</th>}
+                        {components.length > 1 ? (
+                          <>
+                            {components.map((comp) => {
+                              const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                              return (
+                                <th key={comp.code} className="px-3 py-2.5 w-28">
+                                  <div>{comp.name} (/{comp.maxMarks})</div>
+                                  {isAssignmentMode && (
+                                    <div
+                                      className={`text-[10px] font-medium normal-case mt-0.5 ${
+                                        cw?.isOpen ? "text-emerald-700" : "text-slate-400"
+                                      }`}
+                                    >
+                                      {cw?.endDate
+                                        ? cw.isOpen
+                                          ? `Upto ${cw.endDate}`
+                                          : `Closed (${cw.endDate})`
+                                        : "No Date (Locked)"}
+                                    </div>
+                                  )}
+                                </th>
+                              );
+                            })}
+                            <th className="px-3 py-2.5 w-24">Total (/{maxMarks})</th>
+                          </>
+                        ) : components.length === 1 ? (
+                          <th className="px-3 py-2.5 w-36">
+                            <div>{components[0].name} (Max: {components[0].maxMarks})</div>
+                            {isAssignmentMode && (
+                              <div
+                                className={`text-[10px] font-medium normal-case mt-0.5 ${
+                                  componentWindows[components[0].code]?.isOpen ? "text-emerald-700" : "text-slate-400"
+                                }`}
+                              >
+                                {componentWindows[components[0].code]?.endDate
+                                  ? componentWindows[components[0].code]?.isOpen
+                                    ? `Upto ${componentWindows[components[0].code]?.endDate}`
+                                    : `Closed (${componentWindows[components[0].code]?.endDate})`
+                                  : "No Date (Locked)"}
+                              </div>
+                            )}
+                          </th>
+                        ) : (
+                          <th className="px-3 py-2.5 w-36">Internal Marks (Max: {maxMarks})</th>
+                        )}
                         <th className="px-3 py-2.5">Remarks</th>
                       </tr>
                     </thead>
@@ -864,62 +1173,168 @@ export function InternalMarksEntryModal({
                               </span>
                             </td>
 
-                            {/* Attendance Status Dropdown */}
-                            <td className="px-3 py-2">
-                              <select
-                                disabled={!isEditable}
-                                value={attStatus}
-                                onChange={(e) =>
-                                  handleAttendanceStatusChange(st.studentDbId, e.target.value as AttendanceStatus)
-                                }
-                                className={`rounded border px-2 py-1 text-xs font-bold outline-none cursor-pointer ${
-                                  attStatus === "present"
-                                    ? "bg-emerald-50 text-emerald-800 border-emerald-300 focus:border-emerald-500"
-                                    : attStatus === "absent"
-                                    ? "bg-rose-50 text-rose-800 border-rose-300 focus:border-rose-500"
-                                    : "bg-amber-50 text-amber-800 border-amber-300 focus:border-amber-500"
-                                }`}
-                              >
-                                <option value="present">● Present</option>
-                                <option value="absent">● Absent</option>
-                                <option value="not_eligible">● Not Eligible</option>
-                              </select>
-                            </td>
+                            {/* Attendance Status Dropdown (hidden in Assignment mode) */}
+                            {!isAssignmentMode && (
+                              <td className="px-3 py-2">
+                                <select
+                                  disabled={!isEditable}
+                                  value={attStatus}
+                                  onChange={(e) =>
+                                    handleAttendanceStatusChange(st.studentDbId, e.target.value as AttendanceStatus)
+                                  }
+                                  className={`rounded border px-2 py-1 text-xs font-bold outline-none cursor-pointer ${
+                                    attStatus === "present"
+                                      ? "bg-emerald-50 text-emerald-800 border-emerald-300 focus:border-emerald-500"
+                                      : attStatus === "absent"
+                                      ? "bg-rose-50 text-rose-800 border-rose-300 focus:border-rose-500"
+                                      : "bg-amber-50 text-amber-800 border-amber-300 focus:border-amber-500"
+                                  }`}
+                                >
+                                  <option value="present">● Present</option>
+                                  <option value="absent">● Absent</option>
+                                  <option value="not_eligible">● Not Eligible</option>
+                                </select>
+                              </td>
+                            )}
 
                             {/* Marks Input or Status Badge */}
-                            <td className="px-3 py-2">
-                              {isPresent ? (
-                                <div>
-                                  <input
-                                    type="number"
-                                    step="0.5"
-                                    min="0"
-                                    max={maxMarks}
-                                    inputMode="decimal"
-                                    disabled={!isEditable}
-                                    placeholder="0.0"
-                                    className={`w-24 rounded border px-2 py-1 text-center font-bold outline-none focus:border-brand-600 ${
-                                      errText
-                                        ? "border-red-500 bg-red-50 text-red-900"
-                                        : "border-border bg-white text-slate-900"
-                                    }`}
-                                    value={state.marks}
-                                    onChange={(e) => handleMarkChange(st.studentDbId, e.target.value)}
-                                  />
-                                  {errText && (
-                                    <div className="mt-0.5 text-[10px] text-critical font-medium">{errText}</div>
+                            {components.length > 1 ? (
+                              <>
+                                {components.map((comp) => {
+                                  const compEditable = isComponentEditable(comp.code);
+                                  const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                                  return (
+                                    <td key={comp.code} className="px-3 py-2">
+                                      {isPresent ? (
+                                        <input
+                                          type="number"
+                                          step="0.5"
+                                          min="0"
+                                          max={comp.maxMarks}
+                                          inputMode="decimal"
+                                          disabled={!compEditable}
+                                          placeholder={isAssignmentMode && !compEditable ? "—" : "0.0"}
+                                          title={
+                                            isAssignmentMode && !cw?.isOpen
+                                              ? cw?.endDate
+                                                ? `${comp.name} closed after ${cw.endDate}`
+                                                : `${comp.name} blocked — no end date set`
+                                              : undefined
+                                          }
+                                          className={`w-20 rounded border px-2 py-1 text-center font-bold outline-none focus:border-brand-600 ${
+                                            errText
+                                              ? "border-red-500 bg-red-50 text-red-900"
+                                              : !compEditable
+                                              ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                                              : "border-border bg-white text-slate-900"
+                                          }`}
+                                          value={state.componentMarks?.[comp.code] ?? ""}
+                                          onChange={(e) =>
+                                            handleComponentMarkChange(st.studentDbId, comp, e.target.value)
+                                          }
+                                        />
+                                      ) : (
+                                        <span className="text-slate-400 font-mono">—</span>
+                                      )}
+                                    </td>
+                                  );
+                                })}
+                                <td className="px-3 py-2">
+                                  {isPresent ? (
+                                    <div>
+                                      <span className="inline-flex items-center justify-center min-w-[3.5rem] px-2 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-900 font-black">
+                                        {state.marks !== "" ? state.marks : "—"}
+                                      </span>
+                                      {errText && (
+                                        <div className="mt-0.5 text-[10px] text-critical font-medium">{errText}</div>
+                                      )}
+                                    </div>
+                                  ) : attStatus === "absent" ? (
+                                    <div className="inline-flex items-center justify-center w-20 h-7 rounded border border-rose-200 bg-rose-50 text-rose-700 font-bold text-xs">
+                                      AB
+                                    </div>
+                                  ) : (
+                                    <div className="inline-flex items-center justify-center w-20 h-7 rounded border border-amber-200 bg-amber-50 text-amber-800 font-bold text-xs">
+                                      NE
+                                    </div>
                                   )}
-                                </div>
-                              ) : attStatus === "absent" ? (
-                                <div className="inline-flex items-center justify-center w-24 h-7 rounded border border-rose-200 bg-rose-50 text-rose-700 font-bold text-xs">
-                                  AB (Absent)
-                                </div>
-                              ) : (
-                                <div className="inline-flex items-center justify-center w-24 h-7 rounded border border-amber-200 bg-amber-50 text-amber-800 font-bold text-xs">
-                                  NE (Not Eligible)
-                                </div>
-                              )}
-                            </td>
+                                </td>
+                              </>
+                            ) : components.length === 1 ? (
+                              <td className="px-3 py-2">
+                                {isPresent ? (
+                                  <div>
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      min="0"
+                                      max={components[0].maxMarks}
+                                      inputMode="decimal"
+                                      disabled={!isComponentEditable(components[0].code)}
+                                      placeholder={
+                                        isAssignmentMode && !isComponentEditable(components[0].code) ? "—" : "0.0"
+                                      }
+                                      className={`w-24 rounded border px-2 py-1 text-center font-bold outline-none focus:border-brand-600 ${
+                                        errText
+                                          ? "border-red-500 bg-red-50 text-red-900"
+                                          : !isComponentEditable(components[0].code)
+                                          ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                                          : "border-border bg-white text-slate-900"
+                                      }`}
+                                      value={state.componentMarks?.[components[0].code] ?? state.marks}
+                                      onChange={(e) =>
+                                        handleComponentMarkChange(st.studentDbId, components[0], e.target.value)
+                                      }
+                                    />
+                                    {errText && (
+                                      <div className="mt-0.5 text-[10px] text-critical font-medium">{errText}</div>
+                                    )}
+                                  </div>
+                                ) : attStatus === "absent" ? (
+                                  <div className="inline-flex items-center justify-center w-24 h-7 rounded border border-rose-200 bg-rose-50 text-rose-700 font-bold text-xs">
+                                    AB (Absent)
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex items-center justify-center w-24 h-7 rounded border border-amber-200 bg-amber-50 text-amber-800 font-bold text-xs">
+                                    NE (Not Eligible)
+                                  </div>
+                                )}
+                              </td>
+                            ) : (
+                              <td className="px-3 py-2">
+                                {isPresent ? (
+                                  <div>
+                                    <input
+                                      type="number"
+                                      step="0.5"
+                                      min="0"
+                                      max={maxMarks}
+                                      inputMode="decimal"
+                                      disabled={!isEditable}
+                                      placeholder="0.0"
+                                      className={`w-24 rounded border px-2 py-1 text-center font-bold outline-none focus:border-brand-600 ${
+                                        errText
+                                          ? "border-red-500 bg-red-50 text-red-900"
+                                          : "border-border bg-white text-slate-900"
+                                      }`}
+                                      value={state.marks}
+                                      onChange={(e) => handleMarkChange(st.studentDbId, e.target.value)}
+                                    />
+                                    {errText && (
+                                      <div className="mt-0.5 text-[10px] text-critical font-medium">{errText}</div>
+                                    )}
+                                  </div>
+                                ) : attStatus === "absent" ? (
+                                  <div className="inline-flex items-center justify-center w-24 h-7 rounded border border-rose-200 bg-rose-50 text-rose-700 font-bold text-xs">
+                                    AB (Absent)
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex items-center justify-center w-24 h-7 rounded border border-amber-200 bg-amber-50 text-amber-800 font-bold text-xs">
+                                    NE (Not Eligible)
+                                  </div>
+                                )}
+                              </td>
+                            )}
 
                             {/* Remarks */}
                             <td className="px-3 py-2">
@@ -954,21 +1369,25 @@ export function InternalMarksEntryModal({
             <span className="text-slate-500">
               Total: <strong className="text-slate-800">{students.length}</strong>
             </span>
-            <span className="text-slate-300">•</span>
-            <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 font-medium">
-              Present: <strong>{stats.present}</strong>
-            </span>
-            <span className="text-slate-300">•</span>
-            <span className="text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200 font-medium">
-              Absent: <strong>{stats.absent}</strong>
-            </span>
-            <span className="text-slate-300">•</span>
-            <span className="text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200 font-medium">
-              Not Eligible: <strong>{stats.notEligible}</strong>
-            </span>
+            {!isAssignmentMode && (
+              <>
+                <span className="text-slate-300">•</span>
+                <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 font-medium">
+                  Present: <strong>{stats.present}</strong>
+                </span>
+                <span className="text-slate-300">•</span>
+                <span className="text-rose-700 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200 font-medium">
+                  Absent: <strong>{stats.absent}</strong>
+                </span>
+                <span className="text-slate-300">•</span>
+                <span className="text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200 font-medium">
+                  Not Eligible: <strong>{stats.notEligible}</strong>
+                </span>
+              </>
+            )}
             <span className="text-slate-300">•</span>
             <span className="text-brand-700 bg-brand-50 px-2 py-0.5 rounded-full border border-brand-200 font-semibold">
-              Entered: <strong>{stats.entered} / {stats.present}</strong>
+              Entered: <strong>{stats.entered} / {isAssignmentMode ? students.length : stats.present}</strong>
             </span>
           </div>
 

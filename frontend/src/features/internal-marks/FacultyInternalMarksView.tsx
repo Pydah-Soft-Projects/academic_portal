@@ -12,6 +12,7 @@ import { DataErrorState } from "@/components/ui/DataErrorState";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
 import { apiFetch } from "@/lib/api";
+import { isoToDisplay } from "@/features/examinations/exam-types";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { InternalMarksEntryModal } from "./InternalMarksEntryModal";
 import {
@@ -143,12 +144,37 @@ export function FacultyInternalMarksView() {
     return null;
   }, [isSuperAdmin, isPrincipal, isVicePrincipal, isHod]);
 
-  const [activeTab, setActiveTab] = useState<"my_subjects" | "pending_approvals" | "pending_report">("my_subjects");
+  const [activeTab, setActiveTab] = useState<"my_subjects" | "pending_approvals" | "pending_report" | "assignments">("my_subjects");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [staffLinkId, setStaffLinkId] = useState<number | null>(null);
   const [assignedSubjects, setAssignedSubjects] = useState<AssignedSubject[]>([]);
+  const [staffAssignmentSubjects, setStaffAssignmentSubjects] = useState<
+    Array<
+      AssignedSubject & {
+        components?: Array<{ id: string; name: string; code: string; maxMarks: number }>;
+        componentWindows?: Record<string, { startDate: string | null; endDate: string | null; isOpen?: boolean }>;
+      }
+    >
+  >([]);
+  const [staffAssignmentNotifications, setStaffAssignmentNotifications] = useState<
+    Array<{
+      id: number;
+      name: string;
+      type: string;
+      course?: string | null;
+      yearOfStudy?: number | null;
+      semester?: number | null;
+      batch?: string | null;
+      examDates?: string;
+      deadline?: string | null;
+      components?: Array<{ id: string; name: string; code: string; maxMarks: number }>;
+      componentWindows?: Record<string, { startDate: string | null; endDate: string | null }>;
+    }>
+  >([]);
+  const [staffAssignFilterExamId, setStaffAssignFilterExamId] = useState<string>("all");
+  const [staffAssignSearch, setStaffAssignSearch] = useState<string>("");
   const [pendingSubmissions, setPendingSubmissions] = useState<SubmissionItem[]>([]);
   const [maxApprovalLevel, setMaxApprovalLevel] = useState<number>(1);
   const [forwardingBusyId, setForwardingBusyId] = useState<number | null>(null);
@@ -182,6 +208,8 @@ export function FacultyInternalMarksView() {
       postedCount?: number;
       pendingCount?: number;
       progressPercent?: number;
+      components?: Array<{ id: string; name: string; code: string; maxMarks: number }>;
+      componentWindows?: Record<string, { startDate: string | null; endDate: string | null }>;
     }>;
     subjects: Array<{
       collegeId: number;
@@ -394,16 +422,38 @@ export function FacultyInternalMarksView() {
     busy: boolean;
   }>({ open: false, comments: "", busy: false });
 
+  const [assignWindowModal, setAssignWindowModal] = useState<{
+    open: boolean;
+    examId: number | null;
+    name: string;
+    startDate: string;
+    endDate: string;
+    components: Array<{ id: string; name: string; code: string; maxMarks: number }>;
+    componentWindows: Record<string, { startDate: string; endDate: string }>;
+    saving: boolean;
+  }>({
+    open: false,
+    examId: null,
+    name: "",
+    startDate: "",
+    endDate: "",
+    components: [],
+    componentWindows: {},
+    saving: false,
+  });
+
   async function loadData() {
     setLoading(true);
     setError(null);
     try {
-      if (activeTab === "my_subjects") {
+      if (activeTab === "my_subjects" || (activeTab === "assignments" && !canViewPendingReport)) {
         const res = await apiFetch("/internal-marks/faculty-subjects");
         if (!res.ok) throw new Error("Failed to load assigned subjects");
         const body = await res.json();
         setStaffLinkId(body.staffLinkId);
         setAssignedSubjects(body.subjects || []);
+        setStaffAssignmentSubjects(body.assignmentSubjects || []);
+        setStaffAssignmentNotifications(body.assignmentNotifications || []);
         if (body.notifications) {
           setAvailableExams(body.notifications);
         }
@@ -428,7 +478,7 @@ export function FacultyInternalMarksView() {
             setMaxApprovalLevel(Math.max(...activeLevels));
           }
         }
-      } else if (activeTab === "pending_report") {
+      } else if (activeTab === "pending_report" || (activeTab === "assignments" && canViewPendingReport)) {
         if (!canViewPendingReport) {
           setActiveTab("my_subjects");
           return;
@@ -458,6 +508,8 @@ export function FacultyInternalMarksView() {
       const tabParam = params.get("tab");
       if (tabParam === "pending_report" && canViewPendingReport) {
         setActiveTab("pending_report");
+      } else if (tabParam === "assignments") {
+        setActiveTab("assignments");
       } else if (tabParam === "pending_approvals" && canViewApprovals) {
         setActiveTab("pending_approvals");
       } else if (tabParam === "my_subjects") {
@@ -571,9 +623,19 @@ export function FacultyInternalMarksView() {
     return Array.from(set).sort((a, b) => a - b);
   }, [reportData]);
 
+  const assignmentNotificationsCount = useMemo(() => {
+    if (!reportData) return 0;
+    return reportData.notifications.filter((n) => n.id < 0 && (reportData.subjects.length === 0 || (n.subjectCount ?? 0) > 0)).length;
+  }, [reportData]);
+
   const filteredReportNotifications = useMemo(() => {
     if (!reportData) return [];
     return reportData.notifications.filter((n) => {
+      if (activeTab === "assignments") {
+        if (n.id >= 0) return false;
+      } else if (activeTab === "pending_report") {
+        if (n.id < 0) return false;
+      }
       // In scoped views, exclude notifications that have zero subjects in the scoped dataset
       if (reportData.subjects.length > 0 && n.subjectCount === 0) {
         return false;
@@ -607,6 +669,7 @@ export function FacultyInternalMarksView() {
     });
   }, [
     reportData,
+    activeTab,
     reportFilterCourse,
     reportFilterBranch,
     reportFilterYear,
@@ -986,7 +1049,10 @@ export function FacultyInternalMarksView() {
         {canViewPendingReport && (
           <button
             type="button"
-            onClick={() => setActiveTab("pending_report")}
+            onClick={() => {
+              setActiveTab("pending_report");
+              setSelectedExamDetailId(null);
+            }}
             className={`flex items-center gap-2 border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
               activeTab === "pending_report"
                 ? "border-brand-600 text-brand-600"
@@ -1002,6 +1068,26 @@ export function FacultyInternalMarksView() {
             ) : null}
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("assignments");
+            setSelectedExamDetailId(null);
+          }}
+          className={`flex items-center gap-2 border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
+            activeTab === "assignments"
+              ? "border-brand-600 text-brand-600"
+              : "border-transparent text-slate-500 hover:text-slate-700"
+          }`}
+        >
+          <FileText className="h-4 w-4 shrink-0" />
+          Assignments
+          {(canViewPendingReport ? assignmentNotificationsCount : staffAssignmentNotifications.length) > 0 ? (
+            <span className="ml-1 rounded-full bg-indigo-100 text-indigo-800 px-2 py-0.5 text-[10px] font-bold">
+              {canViewPendingReport ? assignmentNotificationsCount : staffAssignmentNotifications.length}
+            </span>
+          ) : null}
+        </button>
       </div>
 
       {/* Tab 1: My Assigned Subjects */}
@@ -1684,8 +1770,260 @@ export function FacultyInternalMarksView() {
         </Card>
       )}
 
-      {/* Tab 3: Released Exam Notifications & Pending Posting Report */}
-      {activeTab === "pending_report" && (
+      {/* Staff Assignments View (regular faculty) */}
+      {activeTab === "assignments" && !canViewPendingReport && (() => {
+        const filteredAssignSubjects = staffAssignmentSubjects.filter((item) => {
+          if (staffAssignFilterExamId !== "all" && String(item.examNotification?.id) !== staffAssignFilterExamId) {
+            return false;
+          }
+          if (staffAssignSearch.trim()) {
+            const q = staffAssignSearch.toLowerCase();
+            const mSub =
+              item.subjectName.toLowerCase().includes(q) ||
+              item.subjectCode.toLowerCase().includes(q) ||
+              item.branchName.toLowerCase().includes(q) ||
+              item.courseName.toLowerCase().includes(q) ||
+              (item.sectionName || "").toLowerCase().includes(q);
+            if (!mSub) return false;
+          }
+          return true;
+        });
+
+        const groupedAssign = new Map<
+          number,
+          {
+            exam: (typeof staffAssignmentSubjects)[number]["examNotification"];
+            items: typeof filteredAssignSubjects;
+          }
+        >();
+        for (const item of filteredAssignSubjects) {
+          const eid = item.examNotification?.id ?? -1;
+          if (!groupedAssign.has(eid)) {
+            groupedAssign.set(eid, { exam: item.examNotification, items: [] });
+          }
+          groupedAssign.get(eid)!.items.push(item);
+        }
+
+        return (
+          <div className="space-y-4">
+            {/* Cycle filter pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStaffAssignFilterExamId("all")}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold border transition cursor-pointer ${
+                  staffAssignFilterExamId === "all"
+                    ? "bg-navy-900 text-white border-navy-900"
+                    : "bg-white text-slate-700 border-border hover:bg-slate-50"
+                }`}
+              >
+                All Assignments ({staffAssignmentSubjects.length})
+              </button>
+              {staffAssignmentNotifications.map((cyc) => {
+                const cnt = staffAssignmentSubjects.filter((s) => s.examNotification?.id === cyc.id).length;
+                return (
+                  <button
+                    key={cyc.id}
+                    type="button"
+                    onClick={() => setStaffAssignFilterExamId(String(cyc.id))}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border transition cursor-pointer ${
+                      staffAssignFilterExamId === String(cyc.id)
+                        ? "bg-navy-900 text-white border-navy-900"
+                        : "bg-white text-slate-700 border-border hover:bg-slate-50"
+                    }`}
+                  >
+                    <FileText className="h-3.5 w-3.5 text-indigo-500" />
+                    <span>{cyc.name}</span>
+                    <span className="rounded-full bg-slate-100 text-slate-700 px-1.5 py-0.2 text-[10px] font-bold">
+                      {cnt}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-3 rounded-xl border border-border shadow-2xs">
+              <div className="relative w-full sm:w-80">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  placeholder="Search subject code, name, section..."
+                  value={staffAssignSearch}
+                  onChange={(e) => setStaffAssignSearch(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-white pl-9 pr-3 text-xs text-slate-800 outline-none focus:border-brand-600"
+                />
+              </div>
+              <div className="text-xs text-slate-500 font-medium">
+                {filteredAssignSubjects.length} of {staffAssignmentSubjects.length} Subjects •{" "}
+                {staffAssignmentNotifications.length} Assignment Cycle{staffAssignmentNotifications.length === 1 ? "" : "s"}
+              </div>
+            </div>
+
+            {loading ? (
+              <TableSkeleton columns={7} rows={5} showHeader />
+            ) : filteredAssignSubjects.length === 0 ? (
+              <Card className="p-8 text-center text-sm text-slate-500">
+                No assignment cycles found for your assigned theory subjects.
+              </Card>
+            ) : (
+              Array.from(groupedAssign.entries()).map(([eid, group]) => (
+                <Card key={eid} className="overflow-hidden border border-border">
+                  <div className="bg-slate-50 px-4 py-3 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <FileText className="h-4 w-4 text-indigo-600 shrink-0" />
+                      <span className="font-bold text-sm text-navy-900">
+                        {group.exam?.name || "Assignment Cycle"}
+                      </span>
+                      <span className="rounded bg-indigo-100 text-indigo-800 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                        ASSIGNMENT
+                      </span>
+                    </div>
+                    <span className="rounded-full bg-white border border-border px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                      {group.items.length} Subject{group.items.length === 1 ? "" : "s"}
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs text-slate-700">
+                      <thead className="bg-slate-50/60 text-[11px] font-semibold uppercase text-slate-500 border-b border-border">
+                        <tr>
+                          <th className="px-3 py-2.5 w-10">#</th>
+                          <th className="px-3 py-2.5">Subject & Code</th>
+                          <th className="px-3 py-2.5">Course & Scope</th>
+                          <th className="px-3 py-2.5">Section</th>
+                          <th className="px-3 py-2.5">Students Count</th>
+                          <th className="px-3 py-2.5">Assignment Dates</th>
+                          <th className="px-3 py-2.5">Status</th>
+                          <th className="px-3 py-2.5 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {group.items.map((item, idx) => {
+                          const canEnter =
+                            item.accessStatus === "enabled" &&
+                            (item.submissionStatus === "draft" ||
+                              item.submissionStatus === "returned" ||
+                              item.submissionStatus === "rejected");
+                          const comps = item.components || [];
+                          return (
+                            <tr
+                              key={`${item.branchId}-${item.subjectId}-${item.sectionName || "all"}-${eid}-${idx}`}
+                              className="hover:bg-slate-50/70 transition"
+                            >
+                              <td className="px-3 py-2.5 font-mono text-slate-400">{idx + 1}</td>
+                              <td className="px-3 py-2.5">
+                                <div className="font-semibold text-navy-900">{item.subjectName}</div>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  <span className="font-mono text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
+                                    {item.subjectCode}
+                                  </span>
+                                  {item.subjectType && (
+                                    <span className="text-[10px] uppercase font-semibold text-slate-500">
+                                      {item.subjectType}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                                    {item.branchName}
+                                  </span>
+                                  <span className="text-slate-600 font-medium">{item.courseName}</span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {item.year ? `Year ${item.year}` : ""}
+                                  {item.semester ? ` • Sem ${item.semester}` : ""}
+                                  {item.batch ? ` (${item.batch})` : ""}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <span className="rounded bg-brand-50 border border-brand-200 px-2 py-0.5 text-[11px] font-semibold text-brand-700">
+                                  {item.sectionName ? `Section ${item.sectionName}` : "All / Single"}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <div className="font-semibold text-slate-800">
+                                  {item.studentCount} Students
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5">
+                                {comps.length > 0 ? (
+                                  <div className="space-y-0.5 text-[11px]">
+                                    {comps.map((comp) => {
+                                      const cw = item.componentWindows?.[comp.code];
+                                      return (
+                                        <div key={comp.code} className="flex items-center gap-1.5">
+                                          <span className="font-semibold text-slate-600 min-w-[85px]">
+                                            {comp.name}:
+                                          </span>
+                                          <span
+                                            className={`font-bold ${
+                                              cw?.isOpen
+                                                ? "text-emerald-700"
+                                                : cw?.endDate
+                                                ? "text-slate-500"
+                                                : "text-slate-400"
+                                            }`}
+                                            title={
+                                              cw?.endDate
+                                                ? cw.isOpen
+                                                  ? `Open until ${isoToDisplay(cw.endDate)}`
+                                                  : `Closed after ${isoToDisplay(cw.endDate)}`
+                                                : "To Be Decided — End date not set yet"
+                                            }
+                                          >
+                                            {cw?.endDate ? (
+                                              `Upto ${isoToDisplay(cw.endDate)}${cw.isOpen ? "" : " (Closed)"}`
+                                            ) : (
+                                              <span className="cursor-help underline decoration-dotted text-slate-400">
+                                                TBD
+                                              </span>
+                                            )}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <StatusBadge status={item.submissionStatus} />
+                              </td>
+                              <td className="px-3 py-2.5 text-right">
+                                <Button
+                                  size="sm"
+                                  variant={canEnter ? "primary" : "secondary"}
+                                  onClick={() =>
+                                    setEntryModal({
+                                      open: true,
+                                      subject: item,
+                                      readOnly: !canEnter,
+                                    })
+                                  }
+                                  className="h-8 text-xs font-semibold"
+                                >
+                                  {canEnter ? "Enter Marks" : "View"}
+                                </Button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              ))
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Tab 3 & 4: Released Exam Notifications & Assignments (Non-Mandatory Cycles) */}
+      {(activeTab === "pending_report" || (activeTab === "assignments" && canViewPendingReport)) && (
         <div className="space-y-4">
           {/* Header & Refresh - only shown on overview */}
           {selectedExamDetailId === null && (
@@ -1693,8 +2031,17 @@ export function FacultyInternalMarksView() {
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-base font-semibold text-navy-900 flex items-center gap-2">
-                    <Bell className="h-5 w-5 text-brand-600" />
-                    Exam Notifications & Pending Marks Report
+                    {activeTab === "assignments" ? (
+                      <>
+                        <FileText className="h-5 w-5 text-brand-600" />
+                        Assignments & Non-Mandatory Assessments
+                      </>
+                    ) : (
+                      <>
+                        <Bell className="h-5 w-5 text-brand-600" />
+                        Exam Notifications & Pending Marks Report
+                      </>
+                    )}
                   </h3>
                   {leadershipScopeLabel && (
                     <span className="inline-flex items-center gap-1 font-bold text-xs text-brand-800 bg-brand-50 border border-brand-200 px-2.5 py-0.5 rounded-full">
@@ -1704,7 +2051,9 @@ export function FacultyInternalMarksView() {
                   )}
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Track released exam notifications, exam start and end dates, submission deadlines, and monitor which faculty members have posted vs pending internal marks.
+                  {activeTab === "assignments"
+                    ? "Post and track marks for regulation assessment cycles that are not linked to any EMS exam notification."
+                    : "Track released exam notifications, exam start and end dates, submission deadlines, and monitor which faculty members have posted vs pending internal marks."}
                 </p>
               </div>
               <Button size="sm" variant="secondary" onClick={() => void loadData()} className="self-start sm:self-auto shrink-0">
@@ -2404,11 +2753,22 @@ export function FacultyInternalMarksView() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-navy-900 flex items-center gap-1.5">
-                      <Calendar className="h-4 w-4 text-brand-600" />
-                      Internal Exam Notifications ({filteredReportNotifications.length})
+                      {activeTab === "assignments" ? (
+                        <>
+                          <FileText className="h-4 w-4 text-brand-600" />
+                          Non-Mandatory Assignment Cycles ({filteredReportNotifications.length})
+                        </>
+                      ) : (
+                        <>
+                          <Calendar className="h-4 w-4 text-brand-600" />
+                          Internal Exam Notifications ({filteredReportNotifications.length})
+                        </>
+                      )}
                     </h4>
                     <p className="text-[11px] text-slate-500">
-                      Summary table of published mid & internal examinations. Click any exam to filter the subject-wise table below.
+                      {activeTab === "assignments"
+                        ? "Assessment cycles configured in EMS without an exam notification. Click any cycle to post assignment marks."
+                        : "Summary table of published mid & internal examinations. Click any exam to filter the subject-wise table below."}
                     </p>
                   </div>
                   {reportFilterExamId !== "all" && (
@@ -2552,24 +2912,75 @@ export function FacultyInternalMarksView() {
                                   <div className="text-slate-800 font-semibold">{notif.course || "All Courses"}</div>
                                   <div className="text-slate-500 text-[11px] truncate max-w-xs" title={notif.branch || ""}>
                                     {notif.branch ? `Branches: ${notif.branch}` : ""}
-                                    {notif.yearOfStudy ? ` • Year ${notif.yearOfStudy}` : ""}
+                                    {notif.yearOfStudy ? `${notif.branch ? " • " : ""}Year ${notif.yearOfStudy}` : ""}
                                     {notif.semester ? `, Sem ${notif.semester}` : ""}
+                                    {notif.batch ? ` • Batch ${notif.batch}` : ""}
                                   </div>
                                 </td>
 
                                 <td className="px-3 py-2.5 align-middle">
-                                  <div className="font-bold text-slate-800">
-                                    {notif.examinationStartDate || "TBD"} – {notif.examinationEndDate || "TBD"}
-                                  </div>
-                                  {notif.applicationEndDate && (
-                                    <div className="text-[10px] text-red-600 font-medium">
-                                      Deadline: {notif.applicationEndDate}
+                                  {notif.id < 0 && notif.components && notif.components.length > 0 ? (
+                                    <div className="space-y-0.5 text-[11px]">
+                                      {notif.components.map((comp) => {
+                                        const cw = notif.componentWindows?.[comp.code];
+                                        return (
+                                          <div key={comp.code} className="flex items-center gap-1.5">
+                                            <span className="font-semibold text-slate-600 min-w-[85px]">{comp.name}:</span>
+                                            <span
+                                              className="font-bold text-slate-800"
+                                              title={cw?.endDate ? undefined : "To Be Decided — End date not set yet"}
+                                            >
+                                              {cw?.endDate ? (
+                                                `${cw.startDate ? `${isoToDisplay(cw.startDate)} – ` : "End: "}${isoToDisplay(cw.endDate)}`
+                                              ) : (
+                                                <span className="cursor-help underline decoration-dotted text-slate-400">TBD</span>
+                                              )}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
                                     </div>
+                                  ) : (
+                                    <>
+                                      <div className="space-y-0.5 text-[11px]">
+                                        <div>
+                                          <span className="text-slate-400 font-medium">From: </span>
+                                          <span
+                                            className="font-bold text-slate-800"
+                                            title={notif.examinationStartDate ? undefined : "To Be Decided — Date not configured yet"}
+                                          >
+                                            {notif.examinationStartDate ? (
+                                              isoToDisplay(notif.examinationStartDate)
+                                            ) : (
+                                              <span className="cursor-help underline decoration-dotted text-slate-400">TBD</span>
+                                            )}
+                                          </span>
+                                        </div>
+                                        <div>
+                                          <span className="text-slate-400 font-medium">End: </span>
+                                          <span
+                                            className="font-bold text-slate-800"
+                                            title={notif.examinationEndDate ? undefined : "To Be Decided — End date not set yet"}
+                                          >
+                                            {notif.examinationEndDate ? (
+                                              isoToDisplay(notif.examinationEndDate)
+                                            ) : (
+                                              <span className="cursor-help underline decoration-dotted text-slate-400">TBD</span>
+                                            )}
+                                          </span>
+                                        </div>
+                                      </div>
+                                      {notif.applicationEndDate && notif.applicationEndDate !== notif.examinationEndDate && (
+                                        <div className="text-[10px] text-red-600 font-medium mt-0.5">
+                                          Deadline: {isoToDisplay(notif.applicationEndDate)}
+                                        </div>
+                                      )}
+                                    </>
                                   )}
                                 </td>
 
                                 <td className="px-3 py-2.5 align-middle text-slate-600 font-mono text-[11px]">
-                                  {notif.publishedAt || "Recorded"}
+                                  {notif.publishedAt ? isoToDisplay(notif.publishedAt) : "Recorded"}
                                 </td>
 
                                 <td className="px-3 py-2.5 align-middle">
@@ -2592,17 +3003,49 @@ export function FacultyInternalMarksView() {
                                 </td>
 
                                 <td className="px-3 py-2.5 align-middle text-right">
-                                  <Button
-                                    size="sm"
-                                    variant="primary"
-                                    className="h-7 text-xs bg-brand-600 text-white hover:bg-brand-700 font-semibold"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openExamDrilldown(notif.id);
-                                    }}
-                                  >
-                                    View Subjects →
-                                  </Button>
+                                  <div className="inline-flex items-center gap-1.5 justify-end">
+                                    {notif.id < 0 && canViewPendingReport && (
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        className="h-7 text-xs border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          const initCompWin: Record<string, { startDate: string; endDate: string }> = {};
+                                          for (const comp of notif.components || []) {
+                                            const existing = notif.componentWindows?.[comp.code];
+                                            initCompWin[comp.code] = {
+                                              startDate: existing?.startDate || "",
+                                              endDate: existing?.endDate || "",
+                                            };
+                                          }
+                                          setAssignWindowModal({
+                                            open: true,
+                                            examId: notif.id,
+                                            name: notif.name,
+                                            startDate: notif.examinationStartDate || "",
+                                            endDate: notif.examinationEndDate || notif.applicationEndDate || "",
+                                            components: notif.components || [],
+                                            componentWindows: initCompWin,
+                                            saving: false,
+                                          });
+                                        }}
+                                      >
+                                        {notif.examinationEndDate ? "Edit End Date" : "Set End Date"}
+                                      </Button>
+                                    )}
+                                    <Button
+                                      size="sm"
+                                      variant="primary"
+                                      className="h-7 text-xs bg-brand-600 text-white hover:bg-brand-700 font-semibold"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openExamDrilldown(notif.id);
+                                      }}
+                                    >
+                                      View Subjects →
+                                    </Button>
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -2732,6 +3175,113 @@ export function FacultyInternalMarksView() {
                   : approvalDialog.action === "approve"
                   ? "Confirm Approval"
                   : "Confirm Action"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {assignWindowModal.open && assignWindowModal.examId != null && (
+        <Modal
+          title={`Assignment Period — ${assignWindowModal.name}`}
+          onClose={() => setAssignWindowModal((p) => ({ ...p, open: false }))}
+          maxWidth="max-w-2xl"
+        >
+          <div className="space-y-4">
+            <p className="text-xs text-slate-600">
+              Set the End Date (Deadline) for each assignment/assessment component. Faculty will automatically receive marks-entry access until the configured deadline.
+            </p>
+            {assignWindowModal.components.length > 0 ? (
+              <div className="divide-y divide-border rounded-lg border border-border overflow-hidden">
+                {assignWindowModal.components.map((comp) => {
+                  const cw = assignWindowModal.componentWindows[comp.code] || { startDate: "", endDate: "" };
+                  return (
+                    <div
+                      key={comp.code}
+                      className="grid grid-cols-1 sm:grid-cols-12 items-center gap-2.5 p-3 bg-white"
+                    >
+                      <div className="sm:col-span-7">
+                        <div className="text-xs font-bold text-navy-900">{comp.name}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {comp.code} · Max {comp.maxMarks}M
+                        </div>
+                      </div>
+                      <div className="sm:col-span-5">
+                        <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                          End Date (Deadline)
+                        </label>
+                        <input
+                          type="date"
+                          className="w-full rounded border border-border px-2 py-1 text-xs outline-none focus:border-brand-600"
+                          value={cw.endDate}
+                          onChange={(e) =>
+                            setAssignWindowModal((p) => ({
+                              ...p,
+                              componentWindows: {
+                                ...p.componentWindows,
+                                [comp.code]: { startDate: "", endDate: e.target.value },
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  End Date (Deadline)
+                </label>
+                <input
+                  type="date"
+                  className="w-full rounded-md border border-border px-2.5 py-1.5 text-sm outline-none focus:border-brand-600"
+                  value={assignWindowModal.endDate}
+                  onChange={(e) =>
+                    setAssignWindowModal((p) => ({ ...p, endDate: e.target.value }))
+                  }
+                />
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                variant="secondary"
+                onClick={() => setAssignWindowModal((p) => ({ ...p, open: false }))}
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={assignWindowModal.saving}
+                onClick={async () => {
+                  setAssignWindowModal((p) => ({ ...p, saving: true }));
+                  try {
+                    const res = await apiFetch("/internal-marks/assignment-window", {
+                      method: "PUT",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        syntheticExamId: assignWindowModal.examId,
+                        startDate: assignWindowModal.startDate || null,
+                        endDate: assignWindowModal.endDate || null,
+                        componentWindows:
+                          assignWindowModal.components.length > 0
+                            ? assignWindowModal.componentWindows
+                            : null,
+                      }),
+                    });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      throw new Error(err.message || "Failed to save assignment dates");
+                    }
+                    setAssignWindowModal((p) => ({ ...p, open: false, saving: false }));
+                    await loadData();
+                  } catch (e) {
+                    alert(e instanceof Error ? e.message : "Failed to save dates");
+                    setAssignWindowModal((p) => ({ ...p, saving: false }));
+                  }
+                }}
+              >
+                {assignWindowModal.saving ? "Saving..." : "Save Dates"}
               </Button>
             </div>
           </div>

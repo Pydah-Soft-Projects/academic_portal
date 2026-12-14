@@ -30,6 +30,8 @@ import {
   saveApprovalConfigs,
   getInternalMarksAuditLogs,
   getInternalMarksPendingReport,
+  upsertAssignmentCycleWindow,
+  upsertAssignmentSubjectWindow,
   type AccessLevel,
   type InternalMarksStatus,
 } from "../services/internal-marks.service.js";
@@ -371,6 +373,7 @@ internalMarksRouter.get(
         semester,
         section,
         examId,
+        bypassFacultyAssignmentCheck: !shouldRestrictToOwnTeachingLoad(authz),
       });
 
       if (!isOwnLoad) {
@@ -451,6 +454,7 @@ internalMarksRouter.post(
         section: str(section),
         examId: num(examId),
         maxMarks: Number(maxMarks) || 30,
+        bypassFacultyAssignmentCheck: !shouldRestrictToOwnTeachingLoad(authz),
         entries,
       });
 
@@ -505,6 +509,7 @@ internalMarksRouter.post(
       const result = await submitMarksForApproval(req.authUser.id, {
         submissionId: Number(submissionId),
         comments: str(comments),
+        bypassFacultyAssignmentCheck: !shouldRestrictToOwnTeachingLoad(authz),
       });
 
       res.json(result);
@@ -780,6 +785,93 @@ internalMarksRouter.get(
       const logs = await getInternalMarksAuditLogs({ collegeId, subjectId });
       res.json({ data: logs });
     } catch (error) {
+      next(error);
+    }
+  }
+);
+
+/** Configure Start / End Date Window for Non-Mandatory Assignment Cycles */
+internalMarksRouter.put(
+  "/assignment-window",
+  requirePermission("internal_marks.edit"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      if (!req.authUser) {
+        res.status(401).json({ message: "Authentication required" });
+        return;
+      }
+      const authz = getAuthz(req);
+      if (shouldRestrictToOwnTeachingLoad(authz)) {
+        res.status(403).json({
+          message: "Only leadership or administrators can configure assignment deadlines.",
+        });
+        return;
+      }
+      const { syntheticExamId, startDate, endDate, componentWindows } = req.body as {
+        syntheticExamId: number;
+        startDate?: string | null;
+        endDate?: string | null;
+        componentWindows?: Record<string, { startDate?: string | null; endDate?: string | null }> | null;
+      };
+      const result = await upsertAssignmentCycleWindow(req.authUser.id, {
+        syntheticExamId: Number(syntheticExamId),
+        startDate: startDate ?? null,
+        endDate: endDate ?? null,
+        componentWindows: componentWindows ?? null,
+      });
+      res.json(result);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status && status >= 400 && status < 500) {
+        res.status(status).json({ message: (error as Error).message });
+        return;
+      }
+      next(error);
+    }
+  }
+);
+
+/** Configure End Date Windows for an Individual Subject / Faculty under an Assignment Cycle */
+internalMarksRouter.put(
+  "/assignment-subject-window",
+  requirePermission("internal_marks.edit"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      if (!req.authUser) {
+        res.status(401).json({ message: "Authentication required" });
+        return;
+      }
+      const authz = getAuthz(req);
+      if (shouldRestrictToOwnTeachingLoad(authz)) {
+        res.status(403).json({
+          message: "Only leadership or administrators can configure assignment deadlines.",
+        });
+        return;
+      }
+      const { syntheticExamId, branchId, subjectId, facultyStaffLinkId, sectionName, componentWindows } =
+        req.body as {
+          syntheticExamId: number;
+          branchId: number;
+          subjectId: number;
+          facultyStaffLinkId?: number | null;
+          sectionName?: string | null;
+          componentWindows: Record<string, { startDate?: string | null; endDate?: string | null }>;
+        };
+      const result = await upsertAssignmentSubjectWindow(req.authUser.id, {
+        syntheticExamId: Number(syntheticExamId),
+        branchId: Number(branchId),
+        subjectId: Number(subjectId),
+        facultyStaffLinkId: facultyStaffLinkId ? Number(facultyStaffLinkId) : null,
+        sectionName: sectionName ?? null,
+        componentWindows: componentWindows ?? {},
+      });
+      res.json(result);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status && status >= 400 && status < 500) {
+        res.status(status).json({ message: (error as Error).message });
+        return;
+      }
       next(error);
     }
   }
