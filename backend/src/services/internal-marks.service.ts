@@ -520,7 +520,7 @@ function resolveExamNotificationWindow(
   }
 
   const isEnabled = config ? Number(config.is_enabled) === 1 : true;
-  const isPublished = !exam.status || exam.status === "published";
+  const isPublished = !exam.status || exam.status === "published" || exam.status === "approved";
 
   if (!endDate || !isEnabled || !isPublished) {
     return {
@@ -932,8 +932,8 @@ async function hasActiveAutoWindowAccess(params: {
 
   const examWhere =
     params.examId != null && params.examId > 0
-      ? `id = ? AND status = 'published'`
-      : `(examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%'))) AND status = 'published'`;
+      ? `id = ? AND status IN ('published', 'approved')`
+      : `(examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%'))) AND status IN ('published', 'approved')`;
   const examParams = params.examId != null && params.examId > 0 ? [params.examId] : [];
 
   const examRows = await queryExam<
@@ -979,7 +979,7 @@ async function hasActiveAutoWindowAccess(params: {
 
   const openExams = examRows.filter((e) => {
     const win = resolveExamNotificationWindow(
-      { ...e, status: "published" },
+      e,
       cfgByExamId.get(Number(e.id)) ?? null,
       today,
     );
@@ -2763,7 +2763,7 @@ export async function getFacultyAssignedSubjects(
              examinationStartDate, examinationEndDate, applicationEndDate, status
       FROM exams
       WHERE (examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%')))
-        AND status = 'published'
+        AND status IN ('published', 'approved')
       ORDER BY id DESC
       `
     ).catch(() => []),
