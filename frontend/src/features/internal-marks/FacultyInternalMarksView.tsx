@@ -291,6 +291,8 @@ export function FacultyInternalMarksView() {
   // Filter and search state for My Assigned Subjects
   const [assignedNotificationFilter, setAssignedNotificationFilter] = useState<string>("all");
   const [assignedSearchQuery, setAssignedSearchQuery] = useState<string>("");
+  const [mobileOpenedAssignedKey, setMobileOpenedAssignedKey] = useState<string | null>(null);
+  const [mobileAssignPopupExamId, setMobileAssignPopupExamId] = useState<number | null>(null);
   const [availableExams, setAvailableExams] = useState<Array<{ id: number; name: string; examDates: string }>>([]);
 
   const uniqueAssignedSubjects = useMemo(() => {
@@ -411,6 +413,7 @@ export function FacultyInternalMarksView() {
     open: boolean;
     subject?: AssignedSubject | SubmissionItem;
     readOnly?: boolean;
+    focusedComponentCode?: string | null;
   }>({ open: false });
 
   // Active approval dialog
@@ -1019,31 +1022,39 @@ export function FacultyInternalMarksView() {
       />
 
       {/* Tabs */}
-      <div className="flex border-b border-border overflow-x-auto scrollbar-none whitespace-nowrap gap-1">
+      <div className="flex flex-col sm:flex-row border-b border-border sm:overflow-x-auto sm:scrollbar-none sm:whitespace-nowrap gap-1">
         <button
           type="button"
-          onClick={() => setActiveTab("my_subjects")}
-          className={`flex items-center gap-2 border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
+          onClick={() => {
+            setActiveTab("my_subjects");
+            setMobileOpenedAssignedKey(null);
+            setMobileAssignPopupExamId(null);
+          }}
+          className={`flex w-full sm:w-auto items-center justify-between sm:justify-start gap-2 border-l-2 sm:border-l-0 sm:border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
             activeTab === "my_subjects"
-              ? "border-brand-600 text-brand-600"
+              ? "border-brand-600 text-brand-600 bg-brand-50/40 sm:bg-transparent"
               : "border-transparent text-slate-500 hover:text-slate-700"
           }`}
         >
-          <BookOpen className="h-4 w-4 shrink-0" />
-          My Assigned Subjects {uniqueAssignedSubjects.length > 0 ? `(${uniqueAssignedSubjects.length})` : ""}
+          <span className="flex items-center gap-2">
+            <BookOpen className="h-4 w-4 shrink-0" />
+            <span>My Assigned Subjects {uniqueAssignedSubjects.length > 0 ? `(${uniqueAssignedSubjects.length})` : ""}</span>
+          </span>
         </button>
         {canViewApprovals && (
           <button
             type="button"
             onClick={() => setActiveTab("pending_approvals")}
-            className={`flex items-center gap-2 border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
+            className={`flex w-full sm:w-auto items-center justify-between sm:justify-start gap-2 border-l-2 sm:border-l-0 sm:border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
               activeTab === "pending_approvals"
-                ? "border-brand-600 text-brand-600"
+                ? "border-brand-600 text-brand-600 bg-brand-50/40 sm:bg-transparent"
                 : "border-transparent text-slate-500 hover:text-slate-700"
             }`}
           >
-            <Clock className="h-4 w-4 shrink-0" />
-            Submissions & Approvals ({pendingSubmissions.length})
+            <span className="flex items-center gap-2">
+              <Clock className="h-4 w-4 shrink-0" />
+              <span>Submissions & Approvals ({pendingSubmissions.length})</span>
+            </span>
           </button>
         )}
         {canViewPendingReport && (
@@ -1053,14 +1064,16 @@ export function FacultyInternalMarksView() {
               setActiveTab("pending_report");
               setSelectedExamDetailId(null);
             }}
-            className={`flex items-center gap-2 border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
+            className={`flex w-full sm:w-auto items-center justify-between sm:justify-start gap-2 border-l-2 sm:border-l-0 sm:border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
               activeTab === "pending_report"
-                ? "border-brand-600 text-brand-600"
+                ? "border-brand-600 text-brand-600 bg-brand-50/40 sm:bg-transparent"
                 : "border-transparent text-slate-500 hover:text-slate-700"
             }`}
           >
-            <Bell className="h-4 w-4 shrink-0" />
-            Pending List & Notifications
+            <span className="flex items-center gap-2">
+              <Bell className="h-4 w-4 shrink-0" />
+              <span>Pending List & Notifications</span>
+            </span>
             {reportData?.summary ? (
               <span className="ml-1 rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
                 {reportData.summary.pendingCount} Pending
@@ -1073,15 +1086,19 @@ export function FacultyInternalMarksView() {
           onClick={() => {
             setActiveTab("assignments");
             setSelectedExamDetailId(null);
+            setMobileOpenedAssignedKey(null);
+            setMobileAssignPopupExamId(null);
           }}
-          className={`flex items-center gap-2 border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
+          className={`flex w-full sm:w-auto items-center justify-between sm:justify-start gap-2 border-l-2 sm:border-l-0 sm:border-b-2 px-3 sm:px-4 py-2.5 text-xs sm:text-sm font-medium transition shrink-0 ${
             activeTab === "assignments"
-              ? "border-brand-600 text-brand-600"
+              ? "border-brand-600 text-brand-600 bg-brand-50/40 sm:bg-transparent"
               : "border-transparent text-slate-500 hover:text-slate-700"
           }`}
         >
-          <FileText className="h-4 w-4 shrink-0" />
-          Assignments
+          <span className="flex items-center gap-2">
+            <FileText className="h-4 w-4 shrink-0" />
+            <span>Assignments</span>
+          </span>
           {(canViewPendingReport ? assignmentNotificationsCount : staffAssignmentNotifications.length) > 0 ? (
             <span className="ml-1 rounded-full bg-indigo-100 text-indigo-800 px-2 py-0.5 text-[10px] font-bold">
               {canViewPendingReport ? assignmentNotificationsCount : staffAssignmentNotifications.length}
@@ -1108,6 +1125,214 @@ export function FacultyInternalMarksView() {
             />
           ) : (
             <div className="space-y-4">
+              {/* Mobile Flow: 1) Notifications List -> 2) Opened Notification Subjects & Enter Marks */}
+              <div className="block md:hidden space-y-3">
+                {mobileOpenedAssignedKey === null ? (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between px-0.5">
+                      <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        All Notifications ({groupedAssignedSubjects.length})
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        {uniqueAssignedSubjects.length} Total Subjects
+                      </span>
+                    </div>
+                    {groupedAssignedSubjects.map((group) => (
+                      <button
+                        key={group.key}
+                        type="button"
+                        onClick={() => setMobileOpenedAssignedKey(group.key)}
+                        className="w-full text-left rounded-xl border border-border bg-white p-3.5 shadow-2xs active:scale-[0.99] transition-all space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="p-1.5 bg-indigo-50 border border-indigo-200 rounded-lg text-indigo-700 shrink-0 mt-0.5">
+                              <FileText className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h4 className="font-bold text-navy-900 text-xs sm:text-sm leading-snug">
+                                  {group.notificationName}
+                                </h4>
+                                <span className="font-bold text-[10px] uppercase bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded border border-indigo-200">
+                                  {group.type}
+                                </span>
+                              </div>
+                              {(group.examDates || group.deadline) && (
+                                <div className="flex items-center gap-2.5 text-[11px] text-slate-500 font-medium mt-1 flex-wrap">
+                                  {group.examDates && <span>Dates: {group.examDates}</span>}
+                                  {group.deadline && (
+                                    <span className="text-amber-700 font-semibold">
+                                      Deadline: {group.deadline}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <ChevronRight className="h-4 w-4 text-slate-400 shrink-0 mt-1" />
+                        </div>
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px]">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-bold text-slate-700">
+                            {group.subjects.length} {group.subjects.length === 1 ? "Subject" : "Subjects"}
+                          </span>
+                          <span className="font-semibold text-brand-600">
+                            Open &amp; Enter Marks
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : (() => {
+                  const openedGroup = groupedAssignedSubjects.find(
+                    (g) => g.key === mobileOpenedAssignedKey,
+                  );
+                  if (!openedGroup) {
+                    return (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setMobileOpenedAssignedKey(null)}
+                        className="text-xs"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5 mr-1.5" />
+                        Back to All Notifications
+                      </Button>
+                    );
+                  }
+                  return (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() => setMobileOpenedAssignedKey(null)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-semibold text-navy-900 shadow-2xs hover:bg-slate-50"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                        Back to All Notifications
+                      </button>
+
+                      <Card className="overflow-hidden border border-border shadow-xs rounded-xl">
+                        <div className="bg-slate-50/90 border-b border-border px-3.5 py-3 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h4 className="font-bold text-navy-900 text-xs sm:text-sm">
+                                {openedGroup.notificationName}
+                              </h4>
+                              <span className="font-bold text-[10px] uppercase bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded border border-indigo-200">
+                                {openedGroup.type}
+                              </span>
+                            </div>
+                            <span className="bg-white border border-slate-200 px-2 py-0.5 rounded-full text-[10px] font-bold text-slate-700 shrink-0">
+                              {openedGroup.subjects.length} {openedGroup.subjects.length === 1 ? "Subject" : "Subjects"}
+                            </span>
+                          </div>
+                          {(openedGroup.examDates || openedGroup.deadline) && (
+                            <div className="flex items-center gap-2.5 text-[11px] text-slate-500 font-medium flex-wrap">
+                              {openedGroup.examDates && <span>Dates: {openedGroup.examDates}</span>}
+                              {openedGroup.deadline && (
+                                <span className="text-amber-700 font-semibold">
+                                  Deadline: {openedGroup.deadline}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="divide-y divide-border bg-white">
+                          {openedGroup.subjects.map((sub, sIdx) => {
+                            const isUploadEnabled = sub.accessStatus === "enabled";
+                            const isDraftOrReturn =
+                              sub.submissionStatus === "draft" ||
+                              sub.submissionStatus === "returned" ||
+                              sub.submissionStatus === "rejected";
+
+                            return (
+                              <div key={`mob-${sub.branchId}-${sub.subjectId}-${sub.sectionName || ""}-${sIdx}`} className="p-3.5 space-y-2.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-mono text-[10px] text-slate-400">#{sIdx + 1}</span>
+                                      <span className="font-mono font-bold text-xs text-brand-700 bg-brand-50 px-1.5 py-0.5 rounded">
+                                        {sub.subjectCode}
+                                      </span>
+                                      <span className="text-[10px] font-semibold text-brand-800 bg-brand-50 border border-brand-200 px-1.5 py-0.5 rounded">
+                                        {sub.courseName}
+                                      </span>
+                                      <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded">
+                                        {sub.branchName}
+                                      </span>
+                                    </div>
+                                    <div className="font-bold text-navy-900 text-xs sm:text-sm mt-1">
+                                      {sub.subjectName}
+                                    </div>
+                                  </div>
+                                  <StatusBadge status={sub.submissionStatus} />
+                                </div>
+
+                                <div className="flex items-center justify-between text-xs text-slate-500 pt-1 border-t border-slate-100">
+                                  <div>
+                                    {sub.sectionName ? `Section ${sub.sectionName}` : "All / Single Section"}
+                                  </div>
+                                  <div className="font-bold text-slate-700">
+                                    {sub.studentCount ?? 0} Students
+                                  </div>
+                                </div>
+
+                                <div className="pt-1">
+                                  {isUploadEnabled ? (
+                                    canEdit && isDraftOrReturn ? (
+                                      <Button
+                                        size="sm"
+                                        className="w-full justify-center bg-brand-600 text-white hover:bg-brand-700 font-medium text-xs shadow-xs"
+                                        onClick={() =>
+                                          setEntryModal({
+                                            open: true,
+                                            subject: sub,
+                                            readOnly: false,
+                                          })
+                                        }
+                                      >
+                                        <Edit3 className="h-3.5 w-3.5 mr-1" />
+                                        {sub.submissionStatus === "returned"
+                                          ? "Correct & Resubmit"
+                                          : "Enter Marks"}
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        className="w-full justify-center font-medium text-xs"
+                                        onClick={() =>
+                                          setEntryModal({
+                                            open: true,
+                                            subject: sub,
+                                            readOnly: true,
+                                          })
+                                        }
+                                      >
+                                        <Eye className="h-3.5 w-3.5 mr-1" />
+                                        View Marks
+                                      </Button>
+                                    )
+                                  ) : (
+                                    <div className="text-center text-slate-400 text-xs py-1">
+                                      No Access
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </Card>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Desktop Flow (Untouched) */}
+              <div className="hidden md:block space-y-4">
               {/* Notification Filter Pills Bar */}
               {relevantExams.length > 1 && (
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1508,6 +1733,7 @@ export function FacultyInternalMarksView() {
                   ))}
                 </div>
               )}
+              </div>
             </div>
           )}
         </div>
@@ -1806,6 +2032,225 @@ export function FacultyInternalMarksView() {
 
         return (
           <div className="space-y-4">
+            {/* Mobile Assignments View: List of Assignments -> Popup with All Subjects */}
+            <div className="block md:hidden space-y-3">
+              {loading ? (
+                <div className="space-y-2.5">
+                  {[1, 2, 3].map((i) => (
+                    <ContentCardSkeleton key={i} contentHeight="h-20" />
+                  ))}
+                </div>
+              ) : groupedAssign.size === 0 ? (
+                <Card className="p-6 text-center text-xs text-slate-500">
+                  No assignment cycles found for your assigned theory subjects.
+                </Card>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between px-0.5">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Assignments ({groupedAssign.size})
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {staffAssignmentSubjects.length} Total Subjects
+                    </span>
+                  </div>
+                  {Array.from(groupedAssign.entries()).map(([eid, group]) => (
+                    <button
+                      key={`mob-assign-${eid}`}
+                      type="button"
+                      onClick={() => setMobileAssignPopupExamId(eid)}
+                      className="w-full text-left rounded-xl border border-border bg-white p-3.5 shadow-2xs active:scale-[0.99] transition-all space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="p-1.5 bg-indigo-50 border border-indigo-200 rounded-lg text-indigo-600 shrink-0 mt-0.5">
+                            <FileText className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-xs sm:text-sm text-navy-900">
+                                {group.exam?.name || "Assignment Cycle"}
+                              </span>
+                              <span className="rounded bg-indigo-100 text-indigo-800 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                                ASSIGNMENT
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight className="h-4 w-4 text-slate-400 shrink-0 mt-1" />
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px]">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-bold text-slate-700">
+                          {group.items.length} {group.items.length === 1 ? "Subject" : "Subjects"}
+                        </span>
+                        <span className="font-semibold text-indigo-600">
+                          View Subjects
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {mobileAssignPopupExamId !== null && (() => {
+                const popupGroup = groupedAssign.get(mobileAssignPopupExamId);
+                if (!popupGroup) return null;
+                return (
+                  <Modal
+                    title={popupGroup.exam?.name || "Assignment Subjects"}
+                    onClose={() => setMobileAssignPopupExamId(null)}
+                    size="lg"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between text-xs text-slate-600 pb-1 border-b border-border">
+                        <span className="rounded bg-indigo-100 text-indigo-800 px-2 py-0.5 text-[10px] font-bold uppercase">
+                          ASSIGNMENT
+                        </span>
+                        <span className="font-semibold">
+                          {popupGroup.items.length} {popupGroup.items.length === 1 ? "Subject" : "Subjects"}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {popupGroup.items.map((item, idx) => {
+                          const canEnter =
+                            item.accessStatus === "enabled" &&
+                            (item.submissionStatus === "draft" ||
+                              item.submissionStatus === "returned" ||
+                              item.submissionStatus === "rejected");
+                          const comps = item.components || [];
+                          const openComps = comps.filter(
+                            (comp) => item.componentWindows?.[comp.code]?.isOpen,
+                          );
+                          return (
+                            <div
+                              key={`mob-pop-${item.branchId}-${item.subjectId}-${item.sectionName || "all"}-${idx}`}
+                              className="rounded-xl border border-border bg-white p-3 space-y-2 shadow-2xs"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-mono text-[10px] text-slate-400">#{idx + 1}</span>
+                                    <span className="font-mono text-[10px] font-bold bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
+                                      {item.subjectCode}
+                                    </span>
+                                    <span className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                                      {item.branchName}
+                                    </span>
+                                    <span className="text-[10px] font-medium text-slate-600">
+                                      {item.courseName}
+                                    </span>
+                                  </div>
+                                  <div className="font-bold text-navy-900 text-xs mt-1">
+                                    {item.subjectName}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 mt-0.5">
+                                    {item.year ? `Year ${item.year}` : ""}
+                                    {item.semester ? ` • Sem ${item.semester}` : ""}
+                                    {item.sectionName ? ` • Section ${item.sectionName}` : " • All / Single"}
+                                    {` • ${item.studentCount} Students`}
+                                  </div>
+                                </div>
+                                <StatusBadge status={item.submissionStatus} />
+                              </div>
+
+                              {comps.length > 0 ? (
+                                openComps.length > 0 ? (
+                                  <div className="space-y-1.5">
+                                    {openComps.map((comp) => {
+                                      const cw = item.componentWindows?.[comp.code];
+                                      return (
+                                        <div
+                                          key={comp.code}
+                                          className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5"
+                                        >
+                                          <span className="text-[11px] font-semibold text-slate-700 truncate">
+                                            {comp.name}
+                                          </span>
+                                          <div className="flex items-center gap-2 shrink-0">
+                                            <span className="text-[10px] font-semibold text-emerald-700 whitespace-nowrap">
+                                              {cw?.endDate ? `Upto ${isoToDisplay(cw.endDate)}` : "Open"}
+                                            </span>
+                                            <Button
+                                              size="sm"
+                                              variant={canEnter ? "primary" : "secondary"}
+                                              onClick={() =>
+                                                setEntryModal({
+                                                  open: true,
+                                                  subject: item,
+                                                  readOnly: !canEnter,
+                                                  focusedComponentCode: comp.code,
+                                                })
+                                              }
+                                              title={canEnter ? `Enter Marks (${comp.name})` : `View (${comp.name})`}
+                                              aria-label={canEnter ? `Enter Marks (${comp.name})` : `View (${comp.name})`}
+                                              className="h-7 w-7 p-0 inline-flex items-center justify-center shrink-0"
+                                            >
+                                              <ChevronRight className="h-4 w-4" />
+                                            </Button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-between gap-2.5 rounded-lg bg-slate-50 px-2.5 py-2">
+                                    <div className="text-[11px] text-slate-400 font-medium">
+                                      No ongoing assignment dates open
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      onClick={() =>
+                                        setEntryModal({
+                                          open: true,
+                                          subject: item,
+                                          readOnly: true,
+                                        })
+                                      }
+                                      title="View"
+                                      aria-label="View"
+                                      className="h-7 w-7 p-0 inline-flex items-center justify-center shrink-0"
+                                    >
+                                      <ChevronRight className="h-4 w-4" />
+                                    </Button>
+                                  </div>
+                                )
+                              ) : (
+                                <div className="flex items-center justify-between gap-2.5 rounded-lg bg-slate-50 px-2.5 py-2">
+                                  <div className="text-[11px] text-slate-500 font-medium">
+                                    Ready for marks entry
+                                  </div>
+                                  <Button
+                                    size="sm"
+                                    variant={canEnter ? "primary" : "secondary"}
+                                    onClick={() =>
+                                      setEntryModal({
+                                        open: true,
+                                        subject: item,
+                                        readOnly: !canEnter,
+                                      })
+                                    }
+                                    title={canEnter ? "Enter Marks" : "View"}
+                                    aria-label={canEnter ? "Enter Marks" : "View"}
+                                    className="h-7 w-7 p-0 inline-flex items-center justify-center shrink-0"
+                                  >
+                                    <ChevronRight className="h-4 w-4" />
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </Modal>
+                );
+              })()}
+            </div>
+
+            {/* Desktop Assignments View (Untouched) */}
+            <div className="hidden md:block space-y-4">
             {/* Cycle filter pills */}
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -2018,6 +2463,7 @@ export function FacultyInternalMarksView() {
                 </Card>
               ))
             )}
+            </div>
           </div>
         );
       })()}
@@ -3131,6 +3577,7 @@ export function FacultyInternalMarksView() {
           section={"sectionName" in entryModal.subject ? entryModal.subject.sectionName : undefined}
           examNotification={"examNotification" in entryModal.subject ? entryModal.subject.examNotification : undefined}
           readOnly={entryModal.readOnly}
+          focusedComponentCode={entryModal.focusedComponentCode}
           onClose={() => setEntryModal({ open: false })}
           onSaved={() => void loadData()}
         />

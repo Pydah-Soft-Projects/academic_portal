@@ -59,6 +59,7 @@ type Props = {
     deadline?: string | null;
   } | null;
   readOnly?: boolean;
+  focusedComponentCode?: string | null;
   onClose: () => void;
   onSaved?: () => void;
 };
@@ -87,6 +88,7 @@ export function InternalMarksEntryModal({
   section,
   examNotification,
   readOnly = false,
+  focusedComponentCode = null,
   onClose,
   onSaved,
 }: Props) {
@@ -641,6 +643,19 @@ export function InternalMarksEntryModal({
     }
   }
 
+  // On mobile in Assignment mode, show only ongoing/open components (or focused component if selected)
+  const mobileComponents = (() => {
+    if (!isAssignmentMode || components.length <= 1) return components;
+    if (focusedComponentCode) {
+      const focused = components.filter((c) => c.code === focusedComponentCode);
+      if (focused.length > 0) return focused;
+    }
+    const openOnly = components.filter((c) => componentWindows[c.code]?.isOpen);
+    if (openOnly.length > 0) return openOnly;
+    const datedOnly = components.filter((c) => Boolean(componentWindows[c.code]?.endDate));
+    return datedOnly;
+  })();
+
   return (
     <Modal
       title={`${subjectName} (${subjectCode})`}
@@ -703,55 +718,89 @@ export function InternalMarksEntryModal({
             </span>
           </div>
 
-          <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-1.5 sm:pt-0 border-slate-200 flex-wrap">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2 sm:gap-3 border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-200 w-full sm:w-auto">
             {components.length > 1 && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {components.map((comp) => {
-                  const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
-                  const locked = isAssignmentMode && !cw?.isOpen;
-                  return (
-                    <span
-                      key={comp.code}
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
-                        locked
-                          ? "border-slate-200 bg-slate-100 text-slate-500"
-                          : "border-indigo-200 bg-indigo-50 text-indigo-800"
-                      }`}
-                      title={
-                        isAssignmentMode
-                          ? cw?.endDate
-                            ? cw.isOpen
-                              ? `Open until ${cw.endDate}`
-                              : `Closed after ${cw.endDate}`
-                            : "No end date set — entry blocked"
-                          : undefined
-                      }
-                    >
-                      {comp.name}: {comp.maxMarks}M
-                      {isAssignmentMode && (
-                        <span className="ml-1 opacity-80">
-                          ({cw?.endDate ? (cw.isOpen ? `Upto ${cw.endDate}` : `Closed`) : "No Date"})
+              <>
+                {/* Mobile: Only ongoing/dated components */}
+                {mobileComponents.length > 0 && (
+                  <div className="grid grid-cols-2 sm:hidden gap-1.5 w-full">
+                    {mobileComponents.map((comp) => {
+                      const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                      const locked = isAssignmentMode && !cw?.isOpen;
+                      return (
+                        <span
+                          key={`mob-meta-${comp.code}`}
+                          className={`flex flex-col rounded-md border px-2 py-1 text-[10px] font-semibold leading-tight ${
+                            locked
+                              ? "border-slate-200 bg-slate-100 text-slate-500"
+                              : "border-indigo-200 bg-indigo-50 text-indigo-800"
+                          }`}
+                        >
+                          <span className="truncate">
+                            {comp.name}: {comp.maxMarks}M
+                          </span>
+                          {isAssignmentMode && (
+                            <span className="text-[9.5px] opacity-80 truncate">
+                              ({cw?.endDate ? (cw.isOpen ? `Upto ${cw.endDate}` : `Closed`) : "No Date"})
+                            </span>
+                          )}
                         </span>
-                      )}
-                    </span>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Desktop: All components (Untouched) */}
+                <div className="hidden sm:flex sm:items-center gap-1.5 sm:flex-wrap">
+                  {components.map((comp) => {
+                    const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                    const locked = isAssignmentMode && !cw?.isOpen;
+                    return (
+                      <span
+                        key={comp.code}
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                          locked
+                            ? "border-slate-200 bg-slate-100 text-slate-500"
+                            : "border-indigo-200 bg-indigo-50 text-indigo-800"
+                        }`}
+                        title={
+                          isAssignmentMode
+                            ? cw?.endDate
+                              ? cw.isOpen
+                                ? `Open until ${cw.endDate}`
+                                : `Closed after ${cw.endDate}`
+                              : "No end date set — entry blocked"
+                            : undefined
+                        }
+                      >
+                        {comp.name}: {comp.maxMarks}M
+                        {isAssignmentMode && (
+                          <span className="ml-1 opacity-80">
+                            ({cw?.endDate ? (cw.isOpen ? `Upto ${cw.endDate}` : `Closed`) : "No Date"})
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              </>
             )}
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-500 font-medium">Max Marks:</span>
-              <input
-                type="number"
-                inputMode="decimal"
-                disabled={!isEditable || components.length > 1}
-                className="w-12 sm:w-14 rounded border border-border px-1.5 py-0.5 text-center text-xs sm:text-sm font-bold text-slate-800 outline-none focus:border-brand-600 bg-white disabled:bg-slate-100"
-                value={maxMarks}
-                onChange={(e) => setMaxMarks(Number(e.target.value) || 30)}
-              />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-500 font-medium hidden sm:inline">Status:</span>
-              <StatusBadge status={status} />
+            <div className="flex items-center justify-between sm:justify-end gap-3 w-full sm:w-auto pt-0.5 sm:pt-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500 font-medium">Max Marks:</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  disabled={!isEditable || components.length > 1}
+                  className="w-12 sm:w-14 rounded border border-border px-1.5 py-0.5 text-center text-xs sm:text-sm font-bold text-slate-800 outline-none focus:border-brand-600 bg-white disabled:bg-slate-100"
+                  value={maxMarks}
+                  onChange={(e) => setMaxMarks(Number(e.target.value) || 30)}
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-500 font-medium hidden sm:inline">Status:</span>
+                <StatusBadge status={status} />
+              </div>
             </div>
           </div>
         </div>
@@ -942,26 +991,49 @@ export function InternalMarksEntryModal({
                             : "hover:bg-slate-50"
                         }`}
                       >
-                        {/* Inline Row: Student Info, Attendance Dropdown, Marks Input */}
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono text-[10px] text-slate-400 font-medium shrink-0">#{idx + 1}</span>
-                              <span className="font-mono font-bold text-[11px] sm:text-xs text-navy-900 bg-slate-100 px-1.5 py-0.5 rounded truncate">
-                                {st.rollNumber}
-                              </span>
-                              <span className="text-[10px] font-semibold text-brand-700 bg-brand-50 px-1 py-0.5 rounded">
-                                Sec {st.sectionName || "A"}
-                              </span>
+                        {/* Student Info + Attendance / Single-Mark Row */}
+                        <div className={components.length > 1 ? "space-y-2" : "flex items-center justify-between gap-2"}>
+                          <div className={components.length > 1 ? "flex items-start justify-between gap-2" : "min-w-0 flex-1"}>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-mono text-[10px] text-slate-400 font-medium shrink-0">#{idx + 1}</span>
+                                <span className="font-mono font-bold text-[11px] sm:text-xs text-navy-900 bg-slate-100 px-1.5 py-0.5 rounded truncate">
+                                  {st.rollNumber}
+                                </span>
+                                <span className="text-[10px] font-semibold text-brand-700 bg-brand-50 px-1 py-0.5 rounded shrink-0">
+                                  Sec {st.sectionName || "A"}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 font-semibold text-slate-800 text-xs truncate" title={st.studentName}>
+                                {st.studentName}
+                              </div>
                             </div>
-                            <div className="mt-0.5 font-semibold text-slate-800 text-[11px] sm:text-xs truncate" title={st.studentName}>
-                              {st.studentName}
-                            </div>
+
+                            {components.length > 1 && !isAssignmentMode && (
+                              <select
+                                disabled={!isEditable}
+                                value={attStatus}
+                                onChange={(e) =>
+                                  handleAttendanceStatusChange(st.studentDbId, e.target.value as AttendanceStatus)
+                                }
+                                className={`h-8 shrink-0 rounded border px-1.5 text-[11px] font-bold outline-none cursor-pointer ${
+                                  attStatus === "present"
+                                    ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                    : attStatus === "absent"
+                                    ? "bg-rose-50 text-rose-800 border-rose-300"
+                                    : "bg-amber-50 text-amber-800 border-amber-300"
+                                }`}
+                              >
+                                <option value="present">Present</option>
+                                <option value="absent">Absent</option>
+                                <option value="not_eligible">Not Eligible</option>
+                              </select>
+                            )}
                           </div>
 
-                          <div className="flex items-center gap-1.5 shrink-0">
+                          <div className={components.length > 1 ? "w-full" : "flex items-center gap-1.5 shrink-0"}>
                             {/* Attendance Dropdown (hidden in Assignment mode) */}
-                            {!isAssignmentMode && (
+                            {components.length <= 1 && !isAssignmentMode && (
                               <select
                                 disabled={!isEditable}
                                 value={attStatus}
@@ -985,47 +1057,62 @@ export function InternalMarksEntryModal({
                             {/* Marks Input / Status Badge */}
                             {isPresent ? (
                               components.length > 1 ? (
-                                <div className="flex items-center gap-1 flex-wrap justify-end">
-                                  {components.map((comp) => {
-                                    const compEditable = isComponentEditable(comp.code);
-                                    const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
-                                    return (
-                                      <div key={comp.code} className="relative">
-                                        <input
-                                          type="number"
-                                          step="0.5"
-                                          min="0"
-                                          max={comp.maxMarks}
-                                          inputMode="decimal"
-                                          disabled={!compEditable}
-                                          placeholder={isAssignmentMode && !compEditable ? "—" : "0"}
-                                          title={
-                                            isAssignmentMode && !cw?.isOpen
-                                              ? cw?.endDate
-                                                ? `${comp.name} closed after ${cw.endDate}`
-                                                : `${comp.name} blocked — no end date set`
-                                              : `${comp.name} (Max ${comp.maxMarks})`
-                                          }
-                                          className={`h-8 w-12 rounded border text-center font-bold text-xs outline-none focus:ring-1 focus:ring-brand-500 ${
-                                            !compEditable
-                                              ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
-                                              : "border-border bg-white text-slate-900"
-                                          }`}
-                                          value={state.componentMarks?.[comp.code] ?? ""}
-                                          onChange={(e) =>
-                                            handleComponentMarkChange(st.studentDbId, comp, e.target.value)
-                                          }
-                                        />
-                                        <span className="absolute -top-1.5 right-0.5 bg-white px-0.5 text-[8px] font-semibold text-slate-400">
-                                          {comp.code}
-                                        </span>
+                                mobileComponents.length > 0 ? (
+                                  <div
+                                    className={`grid gap-2 pt-1 ${
+                                      mobileComponents.length === 1 ? "grid-cols-2" : "grid-cols-3"
+                                    }`}
+                                  >
+                                    {mobileComponents.map((comp) => {
+                                      const compEditable = isComponentEditable(comp.code);
+                                      const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                                      return (
+                                        <div key={comp.code} className="flex flex-col gap-0.5">
+                                          <span className="text-[10px] font-semibold text-slate-500 leading-none">
+                                            {comp.code} <span className="text-[9px] text-slate-400">/{comp.maxMarks}</span>
+                                          </span>
+                                          <input
+                                            type="number"
+                                            step="0.5"
+                                            min="0"
+                                            max={comp.maxMarks}
+                                            inputMode="decimal"
+                                            disabled={!compEditable}
+                                            placeholder={isAssignmentMode && !compEditable ? "—" : "0"}
+                                            title={
+                                              isAssignmentMode && !cw?.isOpen
+                                                ? cw?.endDate
+                                                  ? `${comp.name} closed after ${cw.endDate}`
+                                                  : `${comp.name} blocked — no end date set`
+                                                : `${comp.name} (Max ${comp.maxMarks})`
+                                            }
+                                            className={`h-8 w-full rounded border text-center font-bold text-xs outline-none focus:ring-1 focus:ring-brand-500 ${
+                                              !compEditable
+                                                ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                                                : "border-border bg-white text-slate-900"
+                                            }`}
+                                            value={state.componentMarks?.[comp.code] ?? ""}
+                                            onChange={(e) =>
+                                              handleComponentMarkChange(st.studentDbId, comp, e.target.value)
+                                            }
+                                          />
+                                        </div>
+                                      );
+                                    })}
+                                    <div className="flex flex-col gap-0.5">
+                                      <span className="text-[10px] font-semibold text-emerald-700 leading-none">
+                                        Total
+                                      </span>
+                                      <div className="h-8 w-full px-1.5 flex items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-900 font-black text-xs">
+                                        {state.marks !== "" ? state.marks : "—"}
                                       </div>
-                                    );
-                                  })}
-                                  <div className="h-8 min-w-[2.5rem] px-1.5 flex items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-900 font-black text-xs">
-                                    {state.marks !== "" ? state.marks : "—"}
+                                    </div>
                                   </div>
-                                </div>
+                                ) : (
+                                  <div className="text-[11px] text-slate-400 font-medium pt-1">
+                                    No ongoing assignment dates open
+                                  </div>
+                                )
                               ) : (
                                 <div className="relative">
                                   <input
@@ -1392,7 +1479,7 @@ export function InternalMarksEntryModal({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <Button variant="secondary" onClick={onClose} className="flex-1 sm:flex-none justify-center h-8 sm:h-9 text-xs">
+            <Button variant="secondary" onClick={onClose} className="flex-1 sm:flex-none justify-center h-8 sm:h-9 text-xs whitespace-nowrap px-2.5 sm:px-3">
               Close
             </Button>
             {isEditable && (
@@ -1401,17 +1488,17 @@ export function InternalMarksEntryModal({
                   disabled={saving || submitting}
                   variant="secondary"
                   onClick={() => void handleSaveDraft()}
-                  className="flex-1 sm:flex-none justify-center h-8 sm:h-9 text-xs px-2.5 sm:px-3"
+                  className="flex-1 sm:flex-none justify-center h-8 sm:h-9 text-xs whitespace-nowrap px-2.5 sm:px-3"
                 >
-                  <Save className="h-3.5 w-3.5 mr-1" />
+                  <Save className="h-3.5 w-3.5 mr-1 shrink-0" />
                   {saving ? "Saving..." : "Save Draft"}
                 </Button>
                 <Button
                   disabled={saving || submitting}
                   onClick={() => void handleSubmitForApproval()}
-                  className="flex-1 sm:flex-none justify-center bg-brand-600 text-white hover:bg-brand-700 h-8 sm:h-9 text-xs font-semibold px-2.5 sm:px-3"
+                  className="flex-1 sm:flex-none justify-center bg-brand-600 text-white hover:bg-brand-700 h-8 sm:h-9 text-xs font-semibold whitespace-nowrap px-2.5 sm:px-3"
                 >
-                  <Send className="h-3.5 w-3.5 mr-1" />
+                  <Send className="h-3.5 w-3.5 mr-1 shrink-0" />
                   {submitting ? "Submitting..." : "Submit"}
                 </Button>
               </>
