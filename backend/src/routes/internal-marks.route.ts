@@ -32,6 +32,7 @@ import {
   getInternalMarksPendingReport,
   upsertAssignmentCycleWindow,
   upsertAssignmentSubjectWindow,
+  upsertExamNotificationAccessConfig,
   type AccessLevel,
   type InternalMarksStatus,
 } from "../services/internal-marks.service.js";
@@ -864,6 +865,41 @@ internalMarksRouter.put(
         facultyStaffLinkId: facultyStaffLinkId ? Number(facultyStaffLinkId) : null,
         sectionName: sectionName ?? null,
         componentWindows: componentWindows ?? {},
+      });
+      res.json(result);
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      if (status && status >= 400 && status < 500) {
+        res.status(status).json({ message: (error as Error).message });
+        return;
+      }
+      next(error);
+    }
+  }
+);
+
+
+/** Configure Automatic Access Days Window for an EMS Exam Notification */
+internalMarksRouter.put(
+  "/exam-access-window",
+  requirePermission("internal_marks_mgmt.edit"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      if (!req.authUser) {
+        res.status(401).json({ message: "Authentication required" });
+        return;
+      }
+      const { examId, startDate, daysCount, isEnabled } = req.body as {
+        examId: number;
+        startDate?: string | null;
+        daysCount?: number | null;
+        isEnabled?: boolean;
+      };
+      const result = await upsertExamNotificationAccessConfig(req.authUser.id, {
+        examId: Number(examId),
+        startDate: startDate ?? null,
+        daysCount: daysCount != null ? Number(daysCount) : null,
+        isEnabled,
       });
       res.json(result);
     } catch (error) {

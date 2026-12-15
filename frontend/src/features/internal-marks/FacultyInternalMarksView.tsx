@@ -12,6 +12,7 @@ import { DataErrorState } from "@/components/ui/DataErrorState";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Modal } from "@/components/ui/Modal";
 import { apiFetch } from "@/lib/api";
+import { downloadExcelWorkbook, type ExcelWorksheet, type ExcelRow } from "@/lib/excel-service";
 import { isoToDisplay } from "@/features/examinations/exam-types";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { InternalMarksEntryModal } from "./InternalMarksEntryModal";
@@ -40,6 +41,7 @@ import {
   Layers,
   School,
   Users,
+  FileSpreadsheet,
 } from "lucide-react";
 
 type AssignedSubject = {
@@ -266,6 +268,29 @@ export function FacultyInternalMarksView() {
         examCategory: string;
         startDate: string | null;
         endDate: string | null;
+        postingStatus?: "pending" | "posted";
+        submission?: {
+          id: number;
+          status: string;
+          maxMarks: number;
+          updatedAt: string;
+          submittedAt: string | null;
+          studentCount: number;
+        } | null;
+        sectionStatuses?: Record<
+          string,
+          {
+            postingStatus: "pending" | "posted";
+            submission: {
+              id: number;
+              status: string;
+              maxMarks: number;
+              updatedAt: string;
+              submittedAt: string | null;
+              studentCount: number;
+            } | null;
+          }
+        >;
       }>;
     }>;
   } | null>(null);
@@ -689,35 +714,54 @@ export function FacultyInternalMarksView() {
 
   const examMatchingSubjects = useMemo(() => {
     if (!reportData || selectedExamDetailId == null || !selectedExam) return [];
-    return reportData.subjects.filter((sub) => {
-      // Must match this exam ID
-      if (!sub.matchingExams.some((m) => m.id === selectedExamDetailId)) {
-        return false;
-      }
-      // Strict Course Match (e.g. B.Tech exam must never show M.Tech or Diploma)
-      if (selectedExam.course && sub.courseName) {
-        const normEx = selectedExam.course.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-        const normSub = sub.courseName.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (normEx !== normSub) return false;
-      }
-      // Term Match (Year & Semester)
-      if (selectedExam.yearOfStudy != null && sub.year != null && Number(selectedExam.yearOfStudy) !== Number(sub.year)) {
-        return false;
-      }
-      if (selectedExam.semester != null && sub.semester != null && Number(selectedExam.semester) !== Number(sub.semester)) {
-        return false;
-      }
-      // Branch Match against the notification's branch list
-      if (selectedExam.branch && sub.branchName) {
-        const targetBranches = selectedExam.branch
-          .split(",")
-          .map((b) => b.trim().toLowerCase().replace(/[^a-z0-9]/g, ""))
-          .filter(Boolean);
-        const subBranch = sub.branchName.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-        if (!targetBranches.some((tb) => tb === subBranch)) return false;
-      }
-      return true;
-    });
+    return reportData.subjects
+      .filter((sub) => {
+        // Must match this exam ID
+        if (!sub.matchingExams.some((m) => m.id === selectedExamDetailId)) {
+          return false;
+        }
+        // Strict Course Match (e.g. B.Tech exam must never show M.Tech or Diploma)
+        if (selectedExam.course && sub.courseName) {
+          const normEx = selectedExam.course.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+          const normSub = sub.courseName.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (normEx !== normSub) return false;
+        }
+        // Term Match (Year & Semester)
+        if (selectedExam.yearOfStudy != null && sub.year != null && Number(selectedExam.yearOfStudy) !== Number(sub.year)) {
+          return false;
+        }
+        if (selectedExam.semester != null && sub.semester != null && Number(selectedExam.semester) !== Number(sub.semester)) {
+          return false;
+        }
+        // Branch Match against the notification's branch list
+        if (selectedExam.branch && sub.branchName) {
+          const targetBranches = selectedExam.branch
+            .split(",")
+            .map((b) => b.trim().toLowerCase().replace(/[^a-z0-9]/g, ""))
+            .filter(Boolean);
+          const subBranch = sub.branchName.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (!targetBranches.some((tb) => tb === subBranch)) return false;
+        }
+        return true;
+      })
+      .map((sub) => {
+        const examMatch = sub.matchingExams.find((m) => m.id === selectedExamDetailId);
+        if (!examMatch) return sub;
+        return {
+          ...sub,
+          postingStatus: examMatch.postingStatus ?? sub.postingStatus,
+          submission: examMatch.submission !== undefined ? examMatch.submission : sub.submission,
+          sectionBreakdown: sub.sectionBreakdown?.map((sec) => {
+            const secStatus = examMatch.sectionStatuses?.[sec.sectionName];
+            if (!secStatus) return sec;
+            return {
+              ...sec,
+              postingStatus: secStatus.postingStatus,
+              submission: secStatus.submission,
+            };
+          }),
+        };
+      });
   }, [reportData, selectedExamDetailId, selectedExam]);
 
   const examCourses = useMemo(() => {
@@ -947,6 +991,464 @@ export function FacultyInternalMarksView() {
       url.searchParams.delete("examId");
       window.history.pushState({}, "", url.toString());
     }
+  }
+
+  function handleExportUploadedExamsExcel(onlyExamId?: number) {
+    if (!reportData) return;
+
+    const targetNotifications =
+      onlyExamId != null
+        ? reportData.notifications.filter((n) => n.id === onlyExamId)
+        : filteredReportNotifications;
+
+    if (targetNotifications.length === 0) {
+      alert("No exam notifications available to export.");
+      return;
+    }
+
+    const todayIso = new Date().toISOString().split("T")[0];
+    const todayDisplay = isoToDisplay(todayIso);
+
+    type UploadedExportRow = {
+      notificationName: string;
+      examType: string;
+      releasedOn: string;
+      collegeName: string;
+      courseName: string;
+      branchName: string;
+      year: string | number;
+      semester: string | number;
+      subjectCode: string;
+      subjectName: string;
+      subjectType: string;
+      sectionName: string;
+      faculty: string;
+      status: string;
+      studentsUploaded: number;
+      totalStudents: number;
+      maxMarks: number | string;
+      uploadedDate: string;
+    };
+
+    const getUploadedRowsForNotif = (notif: (typeof targetNotifications)[0]): UploadedExportRow[] => {
+      const rows: UploadedExportRow[] = [];
+      const matchingSubs = reportData.subjects.filter((sub) =>
+        sub.matchingExams.some((m) => m.id === notif.id)
+      );
+
+      for (const sub of matchingSubs) {
+        const examMatch = sub.matchingExams.find((m) => m.id === notif.id);
+        const breakdown = sub.sectionBreakdown && sub.sectionBreakdown.length > 0 ? sub.sectionBreakdown : [];
+
+        if (breakdown.length > 0) {
+          for (const sec of breakdown) {
+            const secStatus = examMatch?.sectionStatuses?.[sec.sectionName] ?? sec;
+            if (secStatus.postingStatus !== "posted") continue;
+
+            const facultyNames =
+              sec.assignedFaculty.length > 0
+                ? sec.assignedFaculty
+                    .map((f) => (f.employeeCode ? `${f.displayName} (${f.employeeCode})` : f.displayName))
+                    .join(", ")
+                : "Unassigned";
+
+            const rawDate = secStatus.submission?.submittedAt || secStatus.submission?.updatedAt || "";
+            rows.push({
+              notificationName: notif.name,
+              examType: notif.type,
+              releasedOn: notif.publishedAt ? isoToDisplay(notif.publishedAt) : "Recorded",
+              collegeName: sub.collegeName,
+              courseName: sub.courseName,
+              branchName: sub.branchName,
+              year: sub.year ?? "-",
+              semester: sub.semester ?? "-",
+              subjectCode: sub.subjectCode,
+              subjectName: sub.subjectName,
+              subjectType: sub.subjectType || "Theory",
+              sectionName: sec.sectionName,
+              faculty: facultyNames,
+              status: secStatus.submission?.status || "submitted",
+              studentsUploaded: secStatus.submission?.studentCount ?? 0,
+              totalStudents: sec.studentCount ?? 0,
+              maxMarks: secStatus.submission?.maxMarks ?? "",
+              uploadedDate: rawDate ? isoToDisplay(rawDate.split("T")[0]) : "",
+            });
+          }
+        } else if ((examMatch?.postingStatus ?? sub.postingStatus) === "posted") {
+          const examSub = examMatch?.submission ?? sub.submission;
+          const facultyNames =
+            sub.assignedFaculty.length > 0
+              ? sub.assignedFaculty
+                  .map((f) => (f.employeeCode ? `${f.displayName} (${f.employeeCode})` : f.displayName))
+                  .join(", ")
+              : "Unassigned";
+          const rawDate = examSub?.submittedAt || examSub?.updatedAt || "";
+          rows.push({
+            notificationName: notif.name,
+            examType: notif.type,
+            releasedOn: notif.publishedAt ? isoToDisplay(notif.publishedAt) : "Recorded",
+            collegeName: sub.collegeName,
+            courseName: sub.courseName,
+            branchName: sub.branchName,
+            year: sub.year ?? "-",
+            semester: sub.semester ?? "-",
+            subjectCode: sub.subjectCode,
+            subjectName: sub.subjectName,
+            subjectType: sub.subjectType || "Theory",
+            sectionName: "All",
+            faculty: facultyNames,
+            status: examSub?.status || "submitted",
+            studentsUploaded: examSub?.studentCount ?? 0,
+            totalStudents: sub.studentCount ?? 0,
+            maxMarks: examSub?.maxMarks ?? "",
+            uploadedDate: rawDate ? isoToDisplay(rawDate.split("T")[0]) : "",
+          });
+        }
+      }
+      return rows;
+    };
+
+    const sheets: ExcelWorksheet[] = [];
+
+    // Sheet 1: Notification Summary
+    const summaryRows: ExcelRow[] = [
+      {
+        cells: [
+          {
+            value:
+              onlyExamId != null
+                ? `Uploaded Marks Report — ${targetNotifications[0].name}`
+                : "Exam Notification-Wise Uploaded Marks Summary",
+            styleId: "Title",
+            mergeAcross: 13,
+          },
+        ],
+      },
+      {
+        cells: [
+          {
+            value: `Exported up to: ${todayDisplay} • Scope: ${leadershipScopeLabel || "Portal"}`,
+            styleId: "Subtitle",
+            mergeAcross: 13,
+          },
+        ],
+      },
+      { cells: [] },
+      {
+        cells: [
+          { value: "#", styleId: "ColHeaderNavy" },
+          { value: "Exam Notification", styleId: "ColHeaderNavy" },
+          { value: "Category", styleId: "ColHeaderNavy" },
+          { value: "Type", styleId: "ColHeaderNavy" },
+          { value: "Course", styleId: "ColHeaderNavy" },
+          { value: "Branches", styleId: "ColHeaderNavy" },
+          { value: "Year", styleId: "ColHeaderNavy" },
+          { value: "Sem", styleId: "ColHeaderNavy" },
+          { value: "Batch", styleId: "ColHeaderNavy" },
+          { value: "Released On", styleId: "ColHeaderNavy" },
+          { value: "Total Subjects", styleId: "ColHeaderNavy" },
+          { value: "Uploaded / Posted", styleId: "ColHeaderNavy" },
+          { value: "Pending", styleId: "ColHeaderNavy" },
+          { value: "Completion %", styleId: "ColHeaderNavy" },
+        ],
+      },
+    ];
+
+    let sumTotalSubjects = 0;
+    let sumPosted = 0;
+    let sumPending = 0;
+
+    targetNotifications.forEach((n, idx) => {
+      const totalSub = n.subjectCount ?? 0;
+      const posted = n.postedCount ?? 0;
+      const pending = n.pendingCount ?? Math.max(0, totalSub - posted);
+      const pct = n.progressPercent ?? (totalSub > 0 ? Math.round((posted / totalSub) * 100) : 0);
+      sumTotalSubjects += totalSub;
+      sumPosted += posted;
+      sumPending += pending;
+
+      summaryRows.push({
+        cells: [
+          { value: idx + 1, styleId: "CellCenter" },
+          { value: n.name, styleId: "CellNormal" },
+          { value: n.examCategory || "INTERNAL", styleId: "CellCenter" },
+          { value: n.type || "-", styleId: "CellCenter" },
+          { value: n.course || "All Courses", styleId: "CellNormal" },
+          { value: n.branch || "All Branches", styleId: "CellNormal" },
+          { value: n.yearOfStudy ?? "-", styleId: "CellCenter" },
+          { value: n.semester ?? "-", styleId: "CellCenter" },
+          { value: n.batch || "-", styleId: "CellCenter" },
+          { value: n.publishedAt ? isoToDisplay(n.publishedAt) : "Recorded", styleId: "CellCenter" },
+          { value: totalSub, styleId: "CellCenter" },
+          { value: posted, styleId: posted > 0 ? "CellPresent" : "CellCenter" },
+          { value: pending, styleId: pending > 0 ? "KpiAmber" : "CellCenter" },
+          { value: `${pct}%`, styleId: "CellCenter" },
+        ],
+      });
+    });
+
+    const overallPct = sumTotalSubjects > 0 ? Math.round((sumPosted / sumTotalSubjects) * 100) : 0;
+    summaryRows.push({
+      cells: [
+        { value: "", styleId: "SubTotalRow" },
+        { value: "TOTAL", styleId: "SubTotalRow" },
+        { value: "", styleId: "SubTotalRow" },
+        { value: "", styleId: "SubTotalRow" },
+        { value: "", styleId: "SubTotalRow" },
+        { value: "", styleId: "SubTotalRow" },
+        { value: "", styleId: "SubTotalRow" },
+        { value: "", styleId: "SubTotalRow" },
+        { value: "", styleId: "SubTotalRow" },
+        { value: "", styleId: "SubTotalRow" },
+        { value: sumTotalSubjects, styleId: "SubTotalRow" },
+        { value: sumPosted, styleId: "SubTotalRow" },
+        { value: sumPending, styleId: "SubTotalRow" },
+        { value: `${overallPct}%`, styleId: "SubTotalRow" },
+      ],
+    });
+
+    sheets.push({
+      name: "Notification Summary",
+      columns: [
+        { width: 5 },
+        { width: 42 },
+        { width: 12 },
+        { width: 12 },
+        { width: 14 },
+        { width: 24 },
+        { width: 7 },
+        { width: 7 },
+        { width: 10 },
+        { width: 14 },
+        { width: 14 },
+        { width: 16 },
+        { width: 12 },
+        { width: 14 },
+      ],
+      rows: summaryRows,
+    });
+
+    // Collect all uploaded rows grouped by notification
+    const allUploadedRows: UploadedExportRow[] = [];
+    const perNotifData: Array<{ notif: (typeof targetNotifications)[0]; rows: UploadedExportRow[] }> = [];
+
+    for (const n of targetNotifications) {
+      const nRows = getUploadedRowsForNotif(n);
+      if (nRows.length > 0) {
+        allUploadedRows.push(...nRows);
+        perNotifData.push({ notif: n, rows: nRows });
+      }
+    }
+
+    // Sheet 2: Consolidated All Uploaded Exams
+    const consolidatedRows: ExcelRow[] = [
+      {
+        cells: [
+          {
+            value: `All Uploaded Internal Marks (Up to ${todayDisplay})`,
+            styleId: "Title",
+            mergeAcross: 18,
+          },
+        ],
+      },
+      {
+        cells: [
+          {
+            value: `Total Uploaded Subject-Sections: ${allUploadedRows.length} across ${perNotifData.length} exam notification(s)`,
+            styleId: "Subtitle",
+            mergeAcross: 18,
+          },
+        ],
+      },
+      { cells: [] },
+      {
+        cells: [
+          { value: "#", styleId: "ColHeaderEmerald" },
+          { value: "Exam Notification", styleId: "ColHeaderEmerald" },
+          { value: "Type", styleId: "ColHeaderEmerald" },
+          { value: "Released On", styleId: "ColHeaderEmerald" },
+          { value: "College", styleId: "ColHeaderEmerald" },
+          { value: "Course", styleId: "ColHeaderEmerald" },
+          { value: "Branch", styleId: "ColHeaderEmerald" },
+          { value: "Year", styleId: "ColHeaderEmerald" },
+          { value: "Sem", styleId: "ColHeaderEmerald" },
+          { value: "Subject Code", styleId: "ColHeaderEmerald" },
+          { value: "Subject Name", styleId: "ColHeaderEmerald" },
+          { value: "Subject Type", styleId: "ColHeaderEmerald" },
+          { value: "Section", styleId: "ColHeaderEmerald" },
+          { value: "Assigned Faculty", styleId: "ColHeaderEmerald" },
+          { value: "Status", styleId: "ColHeaderEmerald" },
+          { value: "Students Uploaded", styleId: "ColHeaderEmerald" },
+          { value: "Total Students", styleId: "ColHeaderEmerald" },
+          { value: "Max Marks", styleId: "ColHeaderEmerald" },
+          { value: "Uploaded Date", styleId: "ColHeaderEmerald" },
+        ],
+      },
+    ];
+
+    if (allUploadedRows.length === 0) {
+      consolidatedRows.push({
+        cells: [
+          {
+            value: "No uploaded marks submissions found up to today for the selected notifications.",
+            styleId: "Subtitle",
+            mergeAcross: 18,
+          },
+        ],
+      });
+    } else {
+      allUploadedRows.forEach((r, idx) => {
+        consolidatedRows.push({
+          cells: [
+            { value: idx + 1, styleId: "CellCenter" },
+            { value: r.notificationName, styleId: "CellNormal" },
+            { value: r.examType, styleId: "CellCenter" },
+            { value: r.releasedOn, styleId: "CellCenter" },
+            { value: r.collegeName, styleId: "CellNormal" },
+            { value: r.courseName, styleId: "CellCenter" },
+            { value: r.branchName, styleId: "CellNormal" },
+            { value: r.year, styleId: "CellCenter" },
+            { value: r.semester, styleId: "CellCenter" },
+            { value: r.subjectCode, styleId: "CellCenter" },
+            { value: r.subjectName, styleId: "CellNormal" },
+            { value: r.subjectType, styleId: "CellCenter" },
+            { value: r.sectionName, styleId: "CellCenter" },
+            { value: r.faculty, styleId: "CellNormal" },
+            { value: r.status.replace(/_/g, " ").toUpperCase(), styleId: "CellPresent" },
+            { value: r.studentsUploaded, styleId: "CellCenter" },
+            { value: r.totalStudents, styleId: "CellCenter" },
+            { value: r.maxMarks, styleId: "CellCenter" },
+            { value: r.uploadedDate || "-", styleId: "CellCenter" },
+          ],
+        });
+      });
+    }
+
+    sheets.push({
+      name: "All Uploaded Exams",
+      columns: [
+        { width: 5 },
+        { width: 38 },
+        { width: 12 },
+        { width: 13 },
+        { width: 22 },
+        { width: 12 },
+        { width: 18 },
+        { width: 7 },
+        { width: 7 },
+        { width: 14 },
+        { width: 30 },
+        { width: 12 },
+        { width: 9 },
+        { width: 28 },
+        { width: 16 },
+        { width: 16 },
+        { width: 14 },
+        { width: 11 },
+        { width: 14 },
+      ],
+      rows: consolidatedRows,
+    });
+
+    // Individual Notification-wise sheets (when multiple notifications or for each uploaded notification)
+    if (onlyExamId == null) {
+      for (const { notif, rows } of perNotifData) {
+        const nSheetRows: ExcelRow[] = [
+          {
+            cells: [{ value: notif.name, styleId: "Title", mergeAcross: 15 }],
+          },
+          {
+            cells: [
+              {
+                value: `Course: ${notif.course || "All"} • Year ${notif.yearOfStudy ?? "-"}, Sem ${notif.semester ?? "-"} • Released: ${notif.publishedAt ? isoToDisplay(notif.publishedAt) : "Recorded"} • Uploaded Sections: ${rows.length}`,
+                styleId: "Subtitle",
+                mergeAcross: 15,
+              },
+            ],
+          },
+          { cells: [] },
+          {
+            cells: [
+              { value: "#", styleId: "ColHeaderNavy" },
+              { value: "College", styleId: "ColHeaderNavy" },
+              { value: "Course", styleId: "ColHeaderNavy" },
+              { value: "Branch", styleId: "ColHeaderNavy" },
+              { value: "Year", styleId: "ColHeaderNavy" },
+              { value: "Sem", styleId: "ColHeaderNavy" },
+              { value: "Subject Code", styleId: "ColHeaderNavy" },
+              { value: "Subject Name", styleId: "ColHeaderNavy" },
+              { value: "Subject Type", styleId: "ColHeaderNavy" },
+              { value: "Section", styleId: "ColHeaderNavy" },
+              { value: "Assigned Faculty", styleId: "ColHeaderNavy" },
+              { value: "Status", styleId: "ColHeaderNavy" },
+              { value: "Students Uploaded", styleId: "ColHeaderNavy" },
+              { value: "Total Students", styleId: "ColHeaderNavy" },
+              { value: "Max Marks", styleId: "ColHeaderNavy" },
+              { value: "Uploaded Date", styleId: "ColHeaderNavy" },
+            ],
+          },
+        ];
+
+        rows.forEach((r, idx) => {
+          nSheetRows.push({
+            cells: [
+              { value: idx + 1, styleId: "CellCenter" },
+              { value: r.collegeName, styleId: "CellNormal" },
+              { value: r.courseName, styleId: "CellCenter" },
+              { value: r.branchName, styleId: "CellNormal" },
+              { value: r.year, styleId: "CellCenter" },
+              { value: r.semester, styleId: "CellCenter" },
+              { value: r.subjectCode, styleId: "CellCenter" },
+              { value: r.subjectName, styleId: "CellNormal" },
+              { value: r.subjectType, styleId: "CellCenter" },
+              { value: r.sectionName, styleId: "CellCenter" },
+              { value: r.faculty, styleId: "CellNormal" },
+              { value: r.status.replace(/_/g, " ").toUpperCase(), styleId: "CellPresent" },
+              { value: r.studentsUploaded, styleId: "CellCenter" },
+              { value: r.totalStudents, styleId: "CellCenter" },
+              { value: r.maxMarks, styleId: "CellCenter" },
+              { value: r.uploadedDate || "-", styleId: "CellCenter" },
+            ],
+          });
+        });
+
+        sheets.push({
+          name: notif.name,
+          columns: [
+            { width: 5 },
+            { width: 22 },
+            { width: 12 },
+            { width: 18 },
+            { width: 7 },
+            { width: 7 },
+            { width: 14 },
+            { width: 30 },
+            { width: 12 },
+            { width: 9 },
+            { width: 28 },
+            { width: 16 },
+            { width: 16 },
+            { width: 14 },
+            { width: 11 },
+            { width: 14 },
+          ],
+          rows: nSheetRows,
+        });
+      }
+    }
+
+    const baseFilename =
+      onlyExamId != null
+        ? `${targetNotifications[0].name.replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 50)}_Uploaded_${todayIso}`
+        : `Uploaded_Internal_Exams_${todayIso}`;
+
+    downloadExcelWorkbook(
+      {
+        author: "Pydah Academic Portal",
+        sheets,
+      },
+      baseFilename
+    );
   }
 
   // Handle Approver Action (Approve / Reject / Return)
@@ -2502,9 +3004,21 @@ export function FacultyInternalMarksView() {
                     : "Track released exam notifications, exam start and end dates, submission deadlines, and monitor which faculty members have posted vs pending internal marks."}
                 </p>
               </div>
-              <Button size="sm" variant="secondary" onClick={() => void loadData()} className="self-start sm:self-auto shrink-0">
-                Refresh Report
-              </Button>
+              <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => handleExportUploadedExamsExcel()}
+                  disabled={loading || !reportData || filteredReportNotifications.length === 0}
+                  className="gap-1.5"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                  Export Uploaded Excel
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => void loadData()}>
+                  Refresh Report
+                </Button>
+              </div>
             </div>
           )}
 
@@ -2570,6 +3084,15 @@ export function FacultyInternalMarksView() {
                     <span className="text-slate-300">•</span>
                     <span className="text-amber-700">{examPendingCount} Pending</span>
                   </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => handleExportUploadedExamsExcel(selectedExam.id)}
+                    className="h-7 text-xs gap-1"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                    Export Excel
+                  </Button>
                   <Button size="sm" variant="secondary" onClick={() => void loadData()} className="h-7 text-xs">
                     Refresh
                   </Button>

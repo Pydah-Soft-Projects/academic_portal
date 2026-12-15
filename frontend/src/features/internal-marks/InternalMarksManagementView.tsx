@@ -14,7 +14,15 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth/AuthProvider";
 import Link from "next/link";
-import { Shield, Sliders, History, Layers, Check, X, Plus, Trash2, Bell, ArrowLeft, Calendar, Search, ChevronRight, RefreshCw } from "lucide-react";
+import { Shield, Sliders, History, Layers, Check, X, Plus, Trash2, Bell, ArrowLeft, Calendar, Search, ChevronRight, RefreshCw, AlertTriangle } from "lucide-react";
+
+type NotificationPendingSubjectItem = {
+  branchName: string;
+  subjectCode: string;
+  subjectName: string;
+  facultyNames: string[];
+  submissionStatus: string;
+};
 
 type ExamNotificationAccessItem = {
   id: number;
@@ -38,6 +46,17 @@ type ExamNotificationAccessItem = {
   applicationEndDate: string | null;
   publishedAt: string | null;
   isAutoWindowOpen?: boolean;
+  daysCount?: number | null;
+  windowStartDate?: string | null;
+  windowEndDate?: string | null;
+  isEnabled?: boolean;
+  windowStatus?: "open" | "closed" | "upcoming" | "not_configured";
+  daysRemaining?: number | null;
+  daysClosedAgo?: number | null;
+  subjectCount?: number;
+  postedCount?: number;
+  pendingCount?: number;
+  pendingSubjects?: NotificationPendingSubjectItem[];
   components?: Array<{ id: string; name: string; code: string; maxMarks: number }>;
   componentWindows?: Record<string, { startDate: string | null; endDate: string | null }>;
   accessSummary: {
@@ -198,6 +217,34 @@ export function InternalMarksManagementView() {
     componentWindows: {},
     saving: false,
   });
+
+  const [examWindowModal, setExamWindowModal] = useState<{
+    open: boolean;
+    examId: number | null;
+    name: string;
+    startDate: string;
+    daysCount: string;
+    isEnabled: boolean;
+    saving: boolean;
+  }>({
+    open: false,
+    examId: null,
+    name: "",
+    startDate: "",
+    daysCount: "7",
+    isEnabled: true,
+    saving: false,
+  });
+
+  const [expandedClosedExamId, setExpandedClosedExamId] = useState<number | null>(null);
+
+  const closedPendingNotifications = useMemo(
+    () =>
+      examNotifications.filter(
+        (e) => e.windowStatus === "closed" && (e.pendingCount ?? 0) > 0,
+      ),
+    [examNotifications],
+  );
 
   // Data states
   const [hierarchy, setHierarchy] = useState<HierarchyItem[]>([]);
@@ -1049,8 +1096,13 @@ export function InternalMarksManagementView() {
               : "border-transparent text-slate-500 hover:text-slate-700"
             }`}
         >
-          <Shield className="h-4 w-4" />
-          Access Rules List ({accessRules.length})
+          <AlertTriangle className={`h-4 w-4 ${closedPendingNotifications.length > 0 ? "text-amber-600" : ""}`} />
+          <span>Closed Pendings & Warnings</span>
+          {closedPendingNotifications.length > 0 && (
+            <span className="rounded-full bg-amber-100 text-amber-800 border border-amber-300 px-1.5 py-0.2 text-[11px] font-bold">
+              {closedPendingNotifications.length}
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -1335,24 +1387,19 @@ export function InternalMarksManagementView() {
                 <tbody className="divide-y divide-border">
                   {filteredExamNotifications.map((exam) => {
                     const summary = exam.accessSummary;
+                    const winStatus = exam.windowStatus || (summary.isAnyAccessEnabled ? "open" : "not_configured");
                     const accessLabel =
-                      exam.id < 0
-                        ? summary.hasAutoWindowAccess
-                          ? "Open (Until End Date)"
-                          : exam.examinationEndDate
-                          ? "Closed"
-                          : "No End Date Set"
-                        : summary.hasCollegeAccess
-                        ? "College Access Active"
-                        : summary.activeCourseCount > 0
-                        ? "Course Access Active"
-                        : summary.activeBranchCount > 0
-                        ? `${summary.activeBranchCount} Branch(es) Active`
-                        : summary.activeIndividualCount > 0
-                        ? `${summary.activeIndividualCount} Faculty Active`
-                        : summary.hasAutoWindowAccess
-                        ? "Auto-Open (Period)"
-                        : "Inactive";
+                      winStatus === "open"
+                        ? exam.daysRemaining != null
+                          ? `Auto-Open · ${exam.daysRemaining}d left`
+                          : "Auto-Open (Period)"
+                        : winStatus === "closed"
+                        ? exam.daysClosedAgo != null
+                          ? `Closed · ${exam.daysClosedAgo}d ago`
+                          : "Closed"
+                        : winStatus === "upcoming"
+                        ? `Upcoming · in ${exam.daysRemaining ?? "?"}d`
+                        : "Days Not Configured";
                     return (
                       <tr key={exam.id} className="hover:bg-slate-50/70 transition">
                         <td className="px-4 py-3">
@@ -1462,15 +1509,35 @@ export function InternalMarksManagementView() {
                           )}
                         </td>
                         <td className="px-4 py-3">
-                          <span
-                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
-                              summary.isAnyAccessEnabled
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : "bg-slate-100 text-slate-600 border-slate-200"
-                            }`}
-                          >
-                            {accessLabel}
-                          </span>
+                          <div className="space-y-1">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
+                                winStatus === "open"
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : winStatus === "closed"
+                                  ? "bg-red-50 text-red-700 border-red-200"
+                                  : winStatus === "upcoming"
+                                  ? "bg-blue-50 text-blue-700 border-blue-200"
+                                  : "bg-slate-100 text-slate-600 border-slate-200"
+                              }`}
+                            >
+                              {accessLabel}
+                            </span>
+                            {exam.id > 0 && (exam.daysCount || exam.windowEndDate) && (
+                              <div className="text-[11px] text-slate-500">
+                                {exam.daysCount ? `${exam.daysCount} days` : "EMS window"}
+                                {exam.windowStartDate && exam.windowEndDate
+                                  ? ` (${isoToDisplay(exam.windowStartDate)} – ${isoToDisplay(exam.windowEndDate)})`
+                                  : ""}
+                              </div>
+                            )}
+                            {winStatus === "closed" && (exam.pendingCount ?? 0) > 0 && (
+                              <div className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                {exam.pendingCount} pending
+                              </div>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex items-center gap-1.5 justify-end">
@@ -1504,26 +1571,33 @@ export function InternalMarksManagementView() {
                               </Button>
                             )}
                             {canEdit && exam.id > 0 && (
-                              summary.isAnyAccessEnabled ? (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  disabled={savingRule}
-                                  onClick={() => void handleExamAccessToggle(exam, false)}
-                                  className="h-7 px-2.5 text-xs text-red-700 border-red-200 hover:bg-red-50"
-                                >
-                                  Disable
-                                </Button>
-                              ) : (
-                                <Button
-                                  size="sm"
-                                  disabled={savingRule}
-                                  onClick={() => void handleExamAccessToggle(exam, true)}
-                                  className="h-7 px-2.5 text-xs bg-green-600 hover:bg-green-700 text-white"
-                                >
-                                  Enable All
-                                </Button>
-                              )
+                              <Button
+                                size="sm"
+                                variant={winStatus === "open" ? "secondary" : "primary"}
+                                onClick={() => {
+                                  const defaultStart =
+                                    exam.windowStartDate ||
+                                    exam.examinationStartDate ||
+                                    exam.publishedAt ||
+                                    new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+                                  setExamWindowModal({
+                                    open: true,
+                                    examId: exam.id,
+                                    name: exam.name,
+                                    startDate: defaultStart,
+                                    daysCount: exam.daysCount ? String(exam.daysCount) : "7",
+                                    isEnabled: exam.isEnabled !== false,
+                                    saving: false,
+                                  });
+                                }}
+                                className="h-7 px-2.5 text-xs"
+                              >
+                                {winStatus === "closed"
+                                  ? "Extend Days"
+                                  : exam.daysCount
+                                  ? `Edit (${exam.daysCount}d)`
+                                  : "Set Days"}
+                              </Button>
                             )}
                             <Button
                               size="sm"
@@ -2493,95 +2567,145 @@ export function InternalMarksManagementView() {
         </div>
       )}
 
-      {/* Tab Content 2: Access Rules List (Active Rules Only) */}
+      {/* Tab Content 3: Closed-Period Pendings & Warnings */}
       {activeTab === "rules" && (
-        <Card className="p-4">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-semibold text-navy-900">Active Access Rules List</h3>
-              <p className="text-xs text-slate-500">
-                Displaying all currently active college-wise, course-wise, branch-wise, and individual faculty access rules.
-              </p>
-            </div>
-            <Button size="sm" onClick={() => void fetchData(true)}>Refresh</Button>
-          </div>
-          {loading ? (
-            <TableSkeleton columns={6} rows={5} showHeader />
-          ) : activeRulesList.length === 0 ? (
-            <EmptyState title="No active access rules" description="No active access rules found. Use the Hierarchy tab to enable access." />
-          ) : (
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs font-semibold text-slate-500 uppercase border-b border-border">
-                  <tr>
-                    <th className="px-4 py-3">Rule ID</th>
-                    <th className="px-4 py-3">Scope Level</th>
-                    <th className="px-4 py-3">College Name</th>
-                    <th className="px-4 py-3">Course / Branch</th>
-                    <th className="px-4 py-3">Subject / Batch</th>
-                    <th className="px-4 py-3">Faculty / Target</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Created At</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {activeRulesList.map((rule) => (
-                    <tr key={rule.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-mono text-xs font-semibold">#{rule.id}</td>
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-bold uppercase bg-brand-100 text-brand-800">
-                          {rule.accessLevel}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-900 text-xs">
-                        {rule.collegeName || "All Colleges"}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">
-                        {rule.courseName ? (
-                          <span>
-                            {rule.courseName} {rule.branchName ? `• ${rule.branchName}` : "• All Branches"}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">All Courses</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">
-                        {rule.subjectName ? (
-                          <div className="font-medium text-slate-900">
-                            {rule.subjectName} <span className="font-mono text-slate-400">({rule.subjectCode})</span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-500">{rule.academicYearLabel || "All Batches"}</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-xs">
-                        {rule.facultyName ? (
-                          <span className="font-semibold text-slate-900">{rule.facultyName}</span>
-                        ) : (
-                          <span className="text-slate-400 italic">Scope Level Rule</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className="inline-flex items-center rounded px-2 py-0.5 text-xs font-semibold bg-green-100 text-green-800">
-                          Active
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-xs text-slate-500">{rule.createdAt}</td>
-                      <td className="px-4 py-3 text-right">
-                        {canEdit && (
-                          <Button size="sm" variant="ghost" className="text-red-700 hover:bg-red-50" onClick={() => void handleDeleteRule(rule.id)}>
-                            Revoke / Remove
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+        <div className="space-y-4">
+          {closedPendingNotifications.length > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="text-xs text-amber-900">
+                <p className="font-bold text-sm">
+                  Warning: {closedPendingNotifications.length} notification(s) closed with pending marks
+                </p>
+                <p className="mt-0.5">
+                  Faculty automatic upload access has closed for these notifications, but some subjects have not been submitted yet. Review the pending subjects below or extend the days count if needed.
+                </p>
+              </div>
             </div>
           )}
-        </Card>
+
+          <Card className="p-4">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-semibold text-navy-900">Closed-Period Pending Submissions</h3>
+                <p className="text-xs text-slate-500">
+                  Strictly tracks EMS notifications and assignment cycles whose days period has ended while subjects remain unsubmitted.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => void fetchData(true)}>Refresh</Button>
+            </div>
+            {loading ? (
+              <TableSkeleton columns={6} rows={5} showHeader />
+            ) : closedPendingNotifications.length === 0 ? (
+              <EmptyState
+                title="No closed-period pending warnings"
+                description="All closed EMS notifications and assignment cycles have 0 pending subjects."
+              />
+            ) : (
+              <div className="space-y-3">
+                {closedPendingNotifications.map((notif) => {
+                  const isExpanded = expandedClosedExamId === notif.id;
+                  const pendingList = notif.pendingSubjects || [];
+                  return (
+                    <div key={notif.id} className="rounded-xl border border-amber-200 bg-white overflow-hidden">
+                      <div className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-amber-50/40">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                            <span className="font-bold text-sm text-navy-900">{notif.name}</span>
+                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold uppercase text-indigo-700 border border-indigo-200">
+                              {notif.examCategory}
+                            </span>
+                            <span className="rounded bg-red-100 text-red-800 px-2 py-0.5 text-[10px] font-bold border border-red-200">
+                              Closed {notif.daysClosedAgo != null ? `${notif.daysClosedAgo}d ago` : ""}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            {notif.college || "College"} · {notif.course || "Course"}
+                            {notif.yearOfStudy ? ` · Year ${notif.yearOfStudy}` : ""}
+                            {notif.semester ? `, Sem ${notif.semester}` : ""}
+                            {notif.batch ? ` · Batch ${notif.batch}` : ""}
+                            {notif.windowEndDate ? ` · Ended ${isoToDisplay(notif.windowEndDate)}` : ""}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap shrink-0">
+                          <span className="rounded-full bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 text-xs font-bold">
+                            {notif.pendingCount ?? pendingList.length} Pending / {notif.subjectCount ?? pendingList.length} Total
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setExpandedClosedExamId(isExpanded ? null : notif.id)}
+                            className="h-7 px-2.5 text-xs"
+                          >
+                            {isExpanded ? "Hide Pending List" : `View Pending (${pendingList.length})`}
+                          </Button>
+                          {canEdit && notif.id > 0 && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                const defaultStart =
+                                  notif.windowStartDate ||
+                                  notif.examinationStartDate ||
+                                  notif.publishedAt ||
+                                  new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+                                setExamWindowModal({
+                                  open: true,
+                                  examId: notif.id,
+                                  name: notif.name,
+                                  startDate: defaultStart,
+                                  daysCount: notif.daysCount ? String(notif.daysCount + 3) : "7",
+                                  isEnabled: true,
+                                  saving: false,
+                                });
+                              }}
+                              className="h-7 px-2.5 text-xs"
+                            >
+                              Extend Days
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      {isExpanded && pendingList.length > 0 && (
+                        <div className="border-t border-amber-200 overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead className="bg-slate-50 text-[11px] font-semibold uppercase text-slate-500 border-b border-border">
+                              <tr>
+                                <th className="px-4 py-2">Branch</th>
+                                <th className="px-4 py-2">Subject</th>
+                                <th className="px-4 py-2">Assigned Faculty</th>
+                                <th className="px-4 py-2">Status</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border">
+                              {pendingList.map((ps, idx) => (
+                                <tr key={`${ps.branchName}-${ps.subjectCode}-${idx}`} className="hover:bg-slate-50">
+                                  <td className="px-4 py-2 font-medium text-slate-700">{ps.branchName}</td>
+                                  <td className="px-4 py-2">
+                                    <span className="font-semibold text-navy-900">{ps.subjectName}</span>{" "}
+                                    <span className="font-mono text-slate-400">({ps.subjectCode})</span>
+                                  </td>
+                                  <td className="px-4 py-2 text-slate-700">
+                                    {ps.facultyNames.length > 0 ? ps.facultyNames.join(", ") : "Unassigned"}
+                                  </td>
+                                  <td className="px-4 py-2">
+                                    <span className="rounded bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold uppercase">
+                                      {ps.submissionStatus.replace(/_/g, " ")}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* Tab Content 3: Configurable Approval Workflows (Fully Editable) */}
@@ -3021,6 +3145,89 @@ export function InternalMarksManagementView() {
                 }}
               >
                 {windowModal.saving ? "Saving..." : "Save Dates"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* EMS Notification Access Days Window Modal */}
+      {examWindowModal.open && examWindowModal.examId && (
+        <Modal
+          onClose={() => setExamWindowModal((p) => ({ ...p, open: false }))}
+          title={`Auto Access Period — ${examWindowModal.name}`}
+        >
+          <div className="space-y-4">
+            <p className="text-xs text-slate-600">
+              Faculty automatically get upload access for all subjects under this EMS notification during the configured days period. Once the period closes, access locks automatically and any unsubmitted subjects appear in Closed Pendings & Warnings.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Start Date</label>
+                <input
+                  type="date"
+                  value={examWindowModal.startDate}
+                  onChange={(e) => setExamWindowModal((p) => ({ ...p, startDate: e.target.value }))}
+                  className="w-full rounded-md border border-border px-2.5 py-1.5 text-sm outline-none focus:border-brand-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Days Count</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={examWindowModal.daysCount}
+                  onChange={(e) => setExamWindowModal((p) => ({ ...p, daysCount: e.target.value }))}
+                  className="w-full rounded-md border border-border px-2.5 py-1.5 text-sm outline-none focus:border-brand-600"
+                />
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={examWindowModal.isEnabled}
+                onChange={(e) => setExamWindowModal((p) => ({ ...p, isEnabled: e.target.checked }))}
+              />
+              Enable automatic faculty upload access during this period
+            </label>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setExamWindowModal((p) => ({ ...p, open: false }))}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={examWindowModal.saving || !examWindowModal.startDate || Number(examWindowModal.daysCount) < 1}
+                onClick={async () => {
+                  setExamWindowModal((p) => ({ ...p, saving: true }));
+                  try {
+                    const res = await apiFetch("/internal-marks/exam-access-window", {
+                      method: "PUT",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        examId: examWindowModal.examId,
+                        startDate: examWindowModal.startDate,
+                        daysCount: Number(examWindowModal.daysCount),
+                        isEnabled: examWindowModal.isEnabled,
+                      }),
+                    });
+                    if (!res.ok) {
+                      const err = await res.json().catch(() => ({}));
+                      throw new Error(err.message || "Failed to save access period");
+                    }
+                    setExamWindowModal((p) => ({ ...p, open: false, saving: false }));
+                    await fetchData(true);
+                  } catch (e) {
+                    alert(e instanceof Error ? e.message : "Failed to save access period");
+                    setExamWindowModal((p) => ({ ...p, saving: false }));
+                  }
+                }}
+              >
+                {examWindowModal.saving ? "Saving..." : "Save Access Period"}
               </Button>
             </div>
           </div>

@@ -304,6 +304,21 @@ export async function ensureInternalMarksSchema() {
   }
 
   await executeAcademic(`
+    CREATE TABLE IF NOT EXISTS ap_exam_notification_access_configs (
+      id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+      exam_id INT NOT NULL,
+      start_date DATE NULL,
+      days_count INT NULL,
+      end_date DATE NULL,
+      is_enabled TINYINT(1) NOT NULL DEFAULT 1,
+      updated_by BIGINT UNSIGNED NULL,
+      created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_ap_exam_notif_cfg (exam_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  await executeAcademic(`
     CREATE TABLE IF NOT EXISTS ap_internal_marks_audit_logs (
       id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
       actor_user_id BIGINT UNSIGNED NOT NULL,
@@ -437,6 +452,206 @@ function isDateWithinPeriod(
   if (today > endDate) return false;
   if (startDate && today < startDate) return false;
   return true;
+}
+
+function addDaysIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+}
+
+function diffDaysIso(fromIso: string, toIso: string): number {
+  const [y1, m1, d1] = fromIso.split("-").map(Number);
+  const [y2, m2, d2] = toIso.split("-").map(Number);
+  const t1 = Date.UTC(y1, m1 - 1, d1);
+  const t2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.round((t2 - t1) / 86400000);
+}
+
+type ExamWindowConfigRow = {
+  exam_id: number;
+  start_date: string | null;
+  days_count: number | null;
+  end_date: string | null;
+  is_enabled: number;
+};
+
+type ResolvedExamWindow = {
+  startDate: string | null;
+  endDate: string | null;
+  daysCount: number | null;
+  isEnabled: boolean;
+  isOpen: boolean;
+  windowStatus: "open" | "closed" | "upcoming" | "not_configured";
+  daysRemaining: number | null;
+  daysClosedAgo: number | null;
+};
+
+function resolveExamNotificationWindow(
+  exam: {
+    status?: string | null;
+    applicationStartDate?: unknown;
+    examinationStartDate?: unknown;
+    publishedAt?: unknown;
+    applicationEndDate?: unknown;
+    examinationEndDate?: unknown;
+  },
+  config?: ExamWindowConfigRow | null,
+  today: string = todayIsoIst(),
+): ResolvedExamWindow {
+  const startDate =
+    (config?.start_date ? toIsoDateOnly(config.start_date) : null) ||
+    toIsoDateOnly(exam.applicationStartDate) ||
+    toIsoDateOnly(exam.examinationStartDate) ||
+    toIsoDateOnly(exam.publishedAt);
+
+  const daysCount =
+    config?.days_count != null && Number(config.days_count) > 0
+      ? Number(config.days_count)
+      : null;
+
+  let endDate: string | null = null;
+  if (daysCount != null && startDate) {
+    endDate = addDaysIso(startDate, daysCount - 1);
+  } else if (config?.end_date) {
+    endDate = toIsoDateOnly(config.end_date);
+  } else {
+    endDate = toIsoDateOnly(exam.applicationEndDate) || toIsoDateOnly(exam.examinationEndDate);
+  }
+
+  const isEnabled = config ? Number(config.is_enabled) === 1 : true;
+  const isPublished = !exam.status || exam.status === "published";
+
+  if (!endDate || !isEnabled || !isPublished) {
+    return {
+      startDate,
+      endDate,
+      daysCount,
+      isEnabled,
+      isOpen: false,
+      windowStatus: !isEnabled ? "closed" : "not_configured",
+      daysRemaining: null,
+      daysClosedAgo: null,
+    };
+  }
+
+  if (startDate && today < startDate) {
+    return {
+      startDate,
+      endDate,
+      daysCount,
+      isEnabled,
+      isOpen: false,
+      windowStatus: "upcoming",
+      daysRemaining: diffDaysIso(today, startDate),
+      daysClosedAgo: null,
+    };
+  }
+
+  if (today > endDate) {
+    return {
+      startDate,
+      endDate,
+      daysCount,
+      isEnabled,
+      isOpen: false,
+      windowStatus: "closed",
+      daysRemaining: 0,
+      daysClosedAgo: diffDaysIso(endDate, today),
+    };
+  }
+
+  return {
+    startDate,
+    endDate,
+    daysCount,
+    isEnabled,
+    isOpen: true,
+    windowStatus: "open",
+    daysRemaining: diffDaysIso(today, endDate) + 1,
+    daysClosedAgo: null,
+  };
+}
+
+export async function upsertExamNotificationAccessConfig(
+  actorUserId: number,
+  input: {
+    examId: number;
+    startDate?: string | null;
+    daysCount?: number | null;
+    isEnabled?: boolean;
+  },
+) {
+  await ensureInternalMarksSchema();
+  const examId = Number(input.examId);
+  if (!Number.isFinite(examId) || examId <= 0) {
+    throw Object.assign(new Error("Invalid EMS exam ID"), { status: 400 });
+  }
+
+  const examRows = await queryExam<
+    (RowDataPacket & {
+      id: number;
+      name: string;
+      applicationStartDate: string | null;
+      examinationStartDate: string | null;
+      publishedAt: string | null;
+    })[]
+  >(
+    `SELECT id, name,
+            DATE_FORMAT(applicationStartDate, '%Y-%m-%d') AS applicationStartDate,
+            DATE_FORMAT(examinationStartDate, '%Y-%m-%d') AS examinationStartDate,
+            DATE_FORMAT(publishedAt, '%Y-%m-%d') AS publishedAt
+     FROM exams WHERE id = ? LIMIT 1`,
+    [examId],
+  );
+  const exam = examRows[0];
+  if (!exam) {
+    throw Object.assign(new Error("EMS exam notification not found"), { status: 404 });
+  }
+
+  const startDate =
+    toIsoDateOnly(input.startDate) ||
+    toIsoDateOnly(exam.applicationStartDate) ||
+    toIsoDateOnly(exam.examinationStartDate) ||
+    toIsoDateOnly(exam.publishedAt) ||
+    todayIsoIst();
+
+  const daysCount =
+    input.daysCount != null && Number.isFinite(Number(input.daysCount)) && Number(input.daysCount) > 0
+      ? Math.round(Number(input.daysCount))
+      : null;
+
+  const endDate = daysCount != null && startDate ? addDaysIso(startDate, daysCount - 1) : null;
+  const isEnabled = input.isEnabled === false ? 0 : 1;
+
+  await executeAcademic(
+    `INSERT INTO ap_exam_notification_access_configs
+       (exam_id, start_date, days_count, end_date, is_enabled, updated_by)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       start_date = VALUES(start_date),
+       days_count = VALUES(days_count),
+       end_date = VALUES(end_date),
+       is_enabled = VALUES(is_enabled),
+       updated_by = VALUES(updated_by)`,
+    [examId, startDate, daysCount, endDate, isEnabled, actorUserId],
+  );
+
+  await logAudit({
+    actorUserId,
+    action: "UPDATE_EXAM_ACCESS_WINDOW",
+    entityType: "exam_notification",
+    entityId: examId,
+    details: { examName: exam.name, startDate, daysCount, endDate, isEnabled: isEnabled === 1 },
+  });
+
+  return {
+    examId,
+    startDate,
+    daysCount,
+    endDate,
+    isEnabled: isEnabled === 1,
+  };
 }
 
 export async function upsertAssignmentCycleWindow(
@@ -747,10 +962,28 @@ async function hasActiveAutoWindowAccess(params: {
     examParams,
   ).catch(() => []);
 
+  const examIds = examRows.map((e) => Number(e.id)).filter((id) => id > 0);
+  const cfgRows = examIds.length > 0
+    ? await queryAcademic<(RowDataPacket & ExamWindowConfigRow)[]>(
+        `SELECT exam_id,
+                DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
+                days_count,
+                DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+                is_enabled
+         FROM ap_exam_notification_access_configs
+         WHERE exam_id IN (${examIds.map(() => "?").join(",")})`,
+        examIds,
+      ).catch(() => [])
+    : [];
+  const cfgByExamId = new Map(cfgRows.map((c) => [Number(c.exam_id), c]));
+
   const openExams = examRows.filter((e) => {
-    const start = toIsoDateOnly(e.applicationStartDate) || toIsoDateOnly(e.examinationStartDate) || toIsoDateOnly(e.publishedAt);
-    const end = toIsoDateOnly(e.applicationEndDate) || toIsoDateOnly(e.examinationEndDate);
-    return isDateWithinPeriod(today, start, end);
+    const win = resolveExamNotificationWindow(
+      { ...e, status: "published" },
+      cfgByExamId.get(Number(e.id)) ?? null,
+      today,
+    );
+    return win.isOpen;
   });
 
   if (openExams.length > 0) {
@@ -803,7 +1036,7 @@ async function hasActiveAutoWindowAccess(params: {
   return false;
 }
 
-/** Precedence resolution logic: Individual > Branch > Course > College */
+/** Strict EMS-Notification-Driven Access Resolution (No manual fallback rules) */
 export async function resolveFacultySubjectAccess(
   collegeId: number,
   courseId: number,
@@ -819,127 +1052,25 @@ export async function resolveFacultySubjectAccess(
 }> {
   await ensureInternalMarksSchema();
 
-  // Non-mandatory Assignment cycles (examId < 0) are governed solely by their configured End Date window
-  if (examId != null && examId < 0) {
-    const autoOpen = await hasActiveAutoWindowAccess({
-      collegeId,
-      courseId,
-      branchId,
-      subjectId,
-      facultyStaffLinkId,
-      section,
-      examId,
-    });
-    return {
-      isEnabled: autoOpen,
-      accessLevel: autoOpen ? "college" : "none",
-      ruleId: null,
-    };
-  }
-
-  const rules = await queryAcademic<
-    (RowDataPacket & {
-      id: number;
-      access_level: AccessLevel;
-      is_enabled: number;
-      college_id: number | null;
-      course_id: number | null;
-      branch_id: number | null;
-      subject_id: number | null;
-      faculty_staff_link_id: number | null;
-    })[]
-  >(
-    `
-    SELECT id, access_level, is_enabled, college_id, course_id, branch_id, subject_id, faculty_staff_link_id
-    FROM ap_internal_marks_access
-    WHERE
-      (access_level = 'individual' AND subject_id = ? AND faculty_staff_link_id = ?)
-      OR (access_level = 'branch' AND college_id = ? AND course_id = ? AND branch_id = ?)
-      OR (access_level = 'course' AND college_id = ? AND course_id = ?)
-      OR (access_level = 'college' AND college_id = ?)
-    `,
-    [
-      subjectId,
-      facultyStaffLinkId,
-      collegeId,
-      courseId,
-      branchId,
-      collegeId,
-      courseId,
-      collegeId,
-    ]
-  );
-
-  // Level 4: Individual
-  const indRule = rules.find(
-    (r) =>
-      r.access_level === "individual" &&
-      Number(r.subject_id) === Number(subjectId) &&
-      Number(r.faculty_staff_link_id) === Number(facultyStaffLinkId)
-  );
-  if (indRule) {
-    return {
-      isEnabled: Number(indRule.is_enabled) === 1,
-      accessLevel: "individual",
-      ruleId: Number(indRule.id),
-    };
-  }
-
-  // Level 3: Branch
-  const branchRule = rules.find(
-    (r) =>
-      r.access_level === "branch" &&
-      Number(r.college_id) === Number(collegeId) &&
-      Number(r.course_id) === Number(courseId) &&
-      Number(r.branch_id) === Number(branchId)
-  );
-  if (branchRule) {
-    return {
-      isEnabled: Number(branchRule.is_enabled) === 1,
-      accessLevel: "branch",
-      ruleId: Number(branchRule.id),
-    };
-  }
-
-  // Level 2: Course
-  const courseRule = rules.find(
-    (r) =>
-      r.access_level === "course" &&
-      Number(r.college_id) === Number(collegeId) &&
-      Number(r.course_id) === Number(courseId)
-  );
-  if (courseRule) {
-    return {
-      isEnabled: Number(courseRule.is_enabled) === 1,
-      accessLevel: "course",
-      ruleId: Number(courseRule.id),
-    };
-  }
-
-  // Level 1: College
-  const collegeRule = rules.find(
-    (r) =>
-      r.access_level === "college" && Number(r.college_id) === Number(collegeId)
-  );
-  if (collegeRule) {
-    return {
-      isEnabled: Number(collegeRule.is_enabled) === 1,
-      accessLevel: "college",
-      ruleId: Number(collegeRule.id),
-    };
+  if (examId == null) {
+    return { isEnabled: false, accessLevel: "none", ruleId: null };
   }
 
   const autoOpen = await hasActiveAutoWindowAccess({
     collegeId,
     courseId,
     branchId,
+    subjectId,
+    facultyStaffLinkId,
+    section,
     examId,
   });
-  if (autoOpen) {
-    return { isEnabled: true, accessLevel: "college", ruleId: null };
-  }
 
-  return { isEnabled: false, accessLevel: "none", ruleId: null };
+  return {
+    isEnabled: autoOpen,
+    accessLevel: autoOpen ? "college" : "none",
+    ruleId: null,
+  };
 }
 
 /** Superadmin & HOD Hierarchy Listing */
@@ -981,6 +1112,105 @@ type NonMandatoryAssignmentItem = {
   componentWindows: ComponentWindowMap;
 };
 
+type RisCycleDef = {
+  id?: string;
+  name?: string;
+  code?: string;
+  combinationRule?: string;
+  scaledMaxMarks?: number;
+  mandatory?: boolean;
+  assessments?: Array<{ id?: string; name?: string; code?: string; maxMarks?: number }>;
+};
+
+function makeAssessmentCode(name: string, index: number): string {
+  const clean = name.trim();
+  const asgnMatch = clean.match(/^assignment\s*(\d+)$/i);
+  if (asgnMatch) return `ASGN${asgnMatch[1]}`;
+  const assessMatch = clean.match(/^assessment\s*(\d+)$/i);
+  if (assessMatch) return `ASSESS${assessMatch[1]}`;
+  const alnum = clean.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return alnum ? alnum.slice(0, 12) : `C${index + 1}`;
+}
+
+function extractRisCycles(ris: {
+  evaluationComponents?: string | Record<string, unknown> | null;
+  customFormula?: string | null;
+  remarks?: string | null;
+}): RisCycleDef[] {
+  let parsed: Record<string, unknown> | null = null;
+  if (typeof ris.evaluationComponents === "string") {
+    try {
+      parsed = JSON.parse(ris.evaluationComponents) as Record<string, unknown>;
+    } catch {
+      parsed = null;
+    }
+  } else if (typeof ris.evaluationComponents === "object" && ris.evaluationComponents) {
+    parsed = ris.evaluationComponents;
+  }
+
+  const cycles: RisCycleDef[] = Array.isArray(parsed?.cycles)
+    ? [...(parsed!.cycles as RisCycleDef[])]
+    : [];
+
+  const existingNames = new Set(
+    cycles
+      .map((c) => String(c.name || "").trim().toLowerCase().replace(/[^a-z0-9]/g, ""))
+      .filter(Boolean),
+  );
+
+  const formulaSource = ris.customFormula || ris.remarks || "";
+  if (formulaSource) {
+    const blockRegex = /([A-Za-z0-9 _-]+?):\s*\[([^\]]+)\]/g;
+    let match: RegExpExecArray | null;
+    while ((match = blockRegex.exec(formulaSource)) !== null) {
+      const rawName = match[1].trim();
+      const normName = rawName.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (!normName || existingNames.has(normName)) continue;
+
+      const inner = match[2].trim();
+      const colonIdx = inner.indexOf(":");
+      const ruleRaw = colonIdx >= 0 ? inner.slice(0, colonIdx).trim().toUpperCase() : "SUM";
+      const compsRaw = colonIdx >= 0 ? inner.slice(colonIdx + 1).trim() : inner;
+
+      const combinationRule = ruleRaw.includes("AVERAGE")
+        ? "AVERAGE"
+        : ruleRaw.includes("WEIGHTED")
+          ? "WEIGHTED"
+          : "SUM";
+
+      const assessments: Array<{ id: string; name: string; code: string; maxMarks: number }> = [];
+      const parts = compsRaw.split("+");
+      for (let i = 0; i < parts.length; i++) {
+        const compMatch = parts[i].trim().match(/^(.+?)\s*\((\d+(?:\.\d+)?)M\)$/i);
+        if (!compMatch) continue;
+        const compName = compMatch[1].trim();
+        const maxMarks = Number(compMatch[2]);
+        if (!Number.isFinite(maxMarks) || maxMarks <= 0) continue;
+        assessments.push({
+          id: `formula-c${cycles.length + 1}-${assessments.length + 1}`,
+          name: compName,
+          code: makeAssessmentCode(compName, assessments.length),
+          maxMarks,
+        });
+      }
+
+      if (assessments.length > 0) {
+        existingNames.add(normName);
+        cycles.push({
+          id: `formula-cycle-${cycles.length + 1}`,
+          name: rawName,
+          code: `CYCLE${cycles.length + 1}`,
+          combinationRule,
+          mandatory: false,
+          assessments,
+        });
+      }
+    }
+  }
+
+  return cycles;
+}
+
 async function listNonMandatoryAssignmentNotifications(): Promise<NonMandatoryAssignmentItem[]> {
   const risAutoRows = await queryExam<
     (RowDataPacket & {
@@ -992,12 +1222,16 @@ async function listNonMandatoryAssignmentNotifications(): Promise<NonMandatoryAs
       courseName: string | null;
       yearOfStudy: number | null;
       evaluationComponents: string | Record<string, unknown> | null;
+      customFormula: string | null;
+      remarks: string | null;
       updatedAt: string | null;
     })[]
   >(
-    `SELECT id, regulationId, regulationCode, subjectType, courseId, courseName, yearOfStudy, evaluationComponents, updatedAt
+    `SELECT id, regulationId, regulationCode, subjectType, courseId, courseName, yearOfStudy,
+            evaluationComponents, customFormula, remarks, updatedAt
      FROM regulation_internal_settings
-     WHERE status = 'ACTIVE' AND regulationId IS NOT NULL AND evaluationComponents IS NOT NULL
+     WHERE status = 'ACTIVE' AND regulationId IS NOT NULL
+       AND (evaluationComponents IS NOT NULL OR customFormula IS NOT NULL)
      ORDER BY id DESC`,
   ).catch(() => []);
 
@@ -1079,23 +1313,7 @@ async function listNonMandatoryAssignmentNotifications(): Promise<NonMandatoryAs
   const items: NonMandatoryAssignmentItem[] = [];
 
   for (const ris of risAutoRows) {
-    let parsed: Record<string, unknown> | null = null;
-    if (typeof ris.evaluationComponents === "string") {
-      try {
-        parsed = JSON.parse(ris.evaluationComponents) as Record<string, unknown>;
-      } catch {
-        parsed = null;
-      }
-    } else if (typeof ris.evaluationComponents === "object" && ris.evaluationComponents) {
-      parsed = ris.evaluationComponents;
-    }
-    const cycles = Array.isArray(parsed?.cycles)
-      ? (parsed!.cycles as Array<{
-          name?: string;
-          mandatory?: boolean;
-          assessments?: Array<{ id?: string; name?: string; code?: string; maxMarks?: number }>;
-        }>)
-      : [];
+    const cycles = extractRisCycles(ris);
 
     const matchingScopes = scopeRows.filter((sc) => {
       if (Number(sc.regulationId) !== Number(ris.regulationId)) return false;
@@ -1236,6 +1454,14 @@ async function listNonMandatoryAssignmentNotifications(): Promise<NonMandatoryAs
   return items;
 }
 
+export type NotificationPendingSubjectItem = {
+  branchName: string;
+  subjectCode: string;
+  subjectName: string;
+  facultyNames: string[];
+  submissionStatus: string;
+};
+
 export type ExamNotificationAccessItem = {
   id: number;
   name: string;
@@ -1258,6 +1484,17 @@ export type ExamNotificationAccessItem = {
   applicationEndDate: string | null;
   publishedAt: string | null;
   isAutoWindowOpen?: boolean;
+  daysCount?: number | null;
+  windowStartDate?: string | null;
+  windowEndDate?: string | null;
+  isEnabled?: boolean;
+  windowStatus?: "open" | "closed" | "upcoming" | "not_configured";
+  daysRemaining?: number | null;
+  daysClosedAgo?: number | null;
+  subjectCount?: number;
+  postedCount?: number;
+  pendingCount?: number;
+  pendingSubjects?: NotificationPendingSubjectItem[];
   components?: RegulationComponentDef[];
   componentWindows?: ComponentWindowMap;
   accessSummary: {
@@ -1276,7 +1513,7 @@ export async function listExamNotificationsForAccess(filters: {
 }): Promise<ExamNotificationAccessItem[]> {
   await ensureInternalMarksSchema();
 
-  const [examRows, colleges, courses, branches, regulations, accessRows] = await Promise.all([
+  const [examRows, colleges, courses, branches, regulations, cfgRows, report] = await Promise.all([
     queryExam<
       (RowDataPacket & {
         id: number;
@@ -1327,51 +1564,27 @@ export async function listExamNotificationsForAccess(filters: {
     queryExam<(RowDataPacket & { id: number; code: string })[]>(
       `SELECT id, code FROM regulations`,
     ),
-    queryAcademic<
-      (RowDataPacket & {
-        access_level: AccessLevel;
-        college_id: number | null;
-        course_id: number | null;
-        branch_id: number | null;
-        subject_id: number | null;
-        is_enabled: number;
-      })[]
-    >(
-      `SELECT access_level, college_id, course_id, branch_id, subject_id, is_enabled FROM ap_internal_marks_access WHERE is_enabled = 1`,
-    ),
+    queryAcademic<(RowDataPacket & ExamWindowConfigRow)[]>(
+      `SELECT exam_id,
+              DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
+              days_count,
+              DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+              is_enabled
+       FROM ap_exam_notification_access_configs`,
+    ).catch(() => []),
+    getInternalMarksPendingReport({
+      collegeId: filters.collegeId,
+      collegeIds: filters.collegeIds,
+    }).catch(() => null),
   ]);
+
+  const cfgByExamId = new Map(cfgRows.map((c) => [Number(c.exam_id), c]));
+  const reportNotifMap = new Map(
+    (report?.notifications || []).map((n) => [Number(n.id), n]),
+  );
 
   const regMap = new Map(regulations.map((r) => [Number(r.id), r.code]));
   const collegeByName = new Map(colleges.map((c) => [c.name.trim().toLowerCase(), Number(c.id)]));
-
-  const individualSubjectIds = Array.from(
-    new Set(
-      accessRows
-        .filter((r) => r.access_level === "individual" && r.subject_id != null)
-        .map((r) => Number(r.subject_id)),
-    ),
-  );
-  const subjectTermMap = new Map<number, Set<string>>();
-  if (individualSubjectIds.length > 0) {
-    const smeRows = await queryExam<
-      (RowDataPacket & {
-        subjectId: number;
-        yearOfStudy: number | null;
-        semester: number | null;
-        regulationId: number | null;
-      })[]
-    >(
-      `SELECT DISTINCT subjectId, yearOfStudy, semester, regulationId
-       FROM subject_mapping_entries
-       WHERE subjectId IN (${individualSubjectIds.map(() => "?").join(",")})`,
-      individualSubjectIds,
-    ).catch(() => []);
-    for (const s of smeRows) {
-      const sid = Number(s.subjectId);
-      if (!subjectTermMap.has(sid)) subjectTermMap.set(sid, new Set());
-      subjectTermMap.get(sid)!.add(`${s.yearOfStudy ?? ""}_${s.semester ?? ""}_${s.regulationId ?? ""}`);
-    }
-  }
 
   const allowedCollegeSet = new Set<number>();
   if (filters.collegeId) allowedCollegeSet.add(filters.collegeId);
@@ -1413,52 +1626,28 @@ export async function listExamNotificationsForAccess(filters: {
       )
       .map((b) => Number(b.id));
 
-    const matchingRules = accessRows.filter((r) => {
-      if (resolvedCollegeId != null && r.college_id != null && Number(r.college_id) !== resolvedCollegeId) {
-        return false;
-      }
-      if (r.access_level === "college") {
-        return resolvedCollegeId == null || Number(r.college_id) === resolvedCollegeId;
-      }
-      if (r.access_level === "course") {
-        return r.course_id != null && resolvedCourseIds.includes(Number(r.course_id));
-      }
-      if (r.access_level === "branch") {
-        if (r.branch_id != null && resolvedBranchIds.length > 0) {
-          return resolvedBranchIds.includes(Number(r.branch_id));
-        }
-        return r.course_id != null && resolvedCourseIds.includes(Number(r.course_id));
-      }
-      if (r.access_level === "individual") {
-        const matchesBranch =
-          r.branch_id != null && resolvedBranchIds.length > 0
-            ? resolvedBranchIds.includes(Number(r.branch_id))
-            : r.course_id != null && resolvedCourseIds.includes(Number(r.course_id));
-        if (!matchesBranch) return false;
-        if (r.subject_id != null && (e.yearOfStudy != null || e.semester != null || e.regulationId != null)) {
-          const keys = subjectTermMap.get(Number(r.subject_id));
-          if (!keys || keys.size === 0) return false;
-          const targetKey = `${e.yearOfStudy ?? ""}_${e.semester ?? ""}_${e.regulationId ?? ""}`;
-          return keys.has(targetKey);
-        }
-        return true;
-      }
-      return false;
-    });
-
-    const hasCollegeAccess = matchingRules.some((r) => r.access_level === "college");
-    const activeCourseCount = new Set(
-      matchingRules.filter((r) => r.access_level === "course" && r.course_id != null).map((r) => Number(r.course_id)),
-    ).size;
-    const activeBranchCount = new Set(
-      matchingRules.filter((r) => r.access_level === "branch" && r.branch_id != null).map((r) => Number(r.branch_id)),
-    ).size;
-    const activeIndividualCount = matchingRules.filter((r) => r.access_level === "individual").length;
-
     const today = todayIsoIst();
-    const winStart = toIsoDateOnly(e.applicationStartDate) || toIsoDateOnly(e.examinationStartDate) || toIsoDateOnly(e.publishedAt);
-    const winEnd = toIsoDateOnly(e.applicationEndDate) || toIsoDateOnly(e.examinationEndDate);
-    const isAutoWindowOpen = e.status === "published" && isDateWithinPeriod(today, winStart, winEnd);
+    const win = resolveExamNotificationWindow(
+      e,
+      cfgByExamId.get(Number(e.id)) ?? null,
+      today,
+    );
+    const repNotif = reportNotifMap.get(Number(e.id));
+    const pendingSubjects: NotificationPendingSubjectItem[] = (report?.subjects || [])
+      .filter((s) => {
+        const match = s.matchingExams.find((me) => Number(me.id) === Number(e.id));
+        return match && match.postingStatus !== "posted";
+      })
+      .map((s) => {
+        const match = s.matchingExams.find((me) => Number(me.id) === Number(e.id));
+        return {
+          branchName: s.branchName,
+          subjectCode: s.subjectCode,
+          subjectName: s.subjectName,
+          facultyNames: s.assignedFaculty.map((f) => f.displayName),
+          submissionStatus: match?.submission?.status || "not_started",
+        };
+      });
 
     results.push({
       id: Number(e.id),
@@ -1481,15 +1670,25 @@ export async function listExamNotificationsForAccess(filters: {
       examinationEndDate: toIsoDateOnly(e.examinationEndDate),
       applicationEndDate: toIsoDateOnly(e.applicationEndDate),
       publishedAt: toIsoDateOnly(e.publishedAt),
-      isAutoWindowOpen,
+      isAutoWindowOpen: win.isOpen,
+      daysCount: win.daysCount,
+      windowStartDate: win.startDate,
+      windowEndDate: win.endDate,
+      isEnabled: win.isEnabled,
+      windowStatus: win.windowStatus,
+      daysRemaining: win.daysRemaining,
+      daysClosedAgo: win.daysClosedAgo,
+      subjectCount: repNotif?.subjectCount ?? pendingSubjects.length,
+      postedCount: repNotif?.postedCount ?? 0,
+      pendingCount: repNotif?.pendingCount ?? pendingSubjects.length,
+      pendingSubjects,
       accessSummary: {
-        hasCollegeAccess,
-        activeCourseCount,
-        activeBranchCount,
-        activeIndividualCount,
-        hasAutoWindowAccess: isAutoWindowOpen,
-        isAnyAccessEnabled:
-          isAutoWindowOpen || hasCollegeAccess || activeCourseCount > 0 || activeBranchCount > 0 || activeIndividualCount > 0,
+        hasCollegeAccess: win.isOpen,
+        activeCourseCount: 0,
+        activeBranchCount: 0,
+        activeIndividualCount: 0,
+        hasAutoWindowAccess: win.isOpen,
+        isAnyAccessEnabled: win.isOpen,
       },
     });
   }
@@ -1501,7 +1700,31 @@ export async function listExamNotificationsForAccess(filters: {
     if (allowedCollegeSet.size > 0 && a.collegeId != null && !allowedCollegeSet.has(a.collegeId)) {
       continue;
     }
-    const isAutoWindowOpen = isDateWithinPeriod(todayStr, a.startDate, a.endDate);
+    const win = resolveExamNotificationWindow(
+      {
+        status: "published",
+        applicationStartDate: a.startDate,
+        applicationEndDate: a.endDate,
+      },
+      null,
+      todayStr,
+    );
+    const repNotif = reportNotifMap.get(Number(a.id));
+    const pendingSubjects: NotificationPendingSubjectItem[] = (report?.subjects || [])
+      .filter((s) => {
+        const match = s.matchingExams.find((me) => Number(me.id) === Number(a.id));
+        return match && match.postingStatus !== "posted";
+      })
+      .map((s) => {
+        const match = s.matchingExams.find((me) => Number(me.id) === Number(a.id));
+        return {
+          branchName: s.branchName,
+          subjectCode: s.subjectCode,
+          subjectName: s.subjectName,
+          facultyNames: s.assignedFaculty.map((f) => f.displayName),
+          submissionStatus: match?.submission?.status || "not_started",
+        };
+      });
     results.push({
       id: a.id,
       name: a.name,
@@ -1523,16 +1746,27 @@ export async function listExamNotificationsForAccess(filters: {
       examinationEndDate: a.endDate,
       applicationEndDate: a.endDate,
       publishedAt: a.publishedAt,
-      isAutoWindowOpen,
+      isAutoWindowOpen: win.isOpen,
+      daysCount: win.daysCount,
+      windowStartDate: win.startDate,
+      windowEndDate: win.endDate,
+      isEnabled: win.isEnabled,
+      windowStatus: win.windowStatus,
+      daysRemaining: win.daysRemaining,
+      daysClosedAgo: win.daysClosedAgo,
+      subjectCount: repNotif?.subjectCount ?? pendingSubjects.length,
+      postedCount: repNotif?.postedCount ?? 0,
+      pendingCount: repNotif?.pendingCount ?? pendingSubjects.length,
+      pendingSubjects,
       components: a.components,
       componentWindows: a.componentWindows,
       accessSummary: {
-        hasCollegeAccess: false,
+        hasCollegeAccess: win.isOpen,
         activeCourseCount: 0,
         activeBranchCount: 0,
         activeIndividualCount: 0,
-        hasAutoWindowAccess: isAutoWindowOpen,
-        isAnyAccessEnabled: isAutoWindowOpen,
+        hasAutoWindowAccess: win.isOpen,
+        isAnyAccessEnabled: win.isOpen,
       },
     });
   }
@@ -2529,7 +2763,7 @@ export async function getFacultyAssignedSubjects(
              examinationStartDate, examinationEndDate, applicationEndDate, status
       FROM exams
       WHERE (examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%')))
-        AND status IN ('published', 'approved', 'draft')
+        AND status = 'published'
       ORDER BY id DESC
       `
     ).catch(() => []),
@@ -2782,14 +3016,6 @@ export async function getFacultyAssignedSubjects(
       .filter((s): s is string => Boolean(s));
     const uniqueSections = [...new Set(rawSections)].sort();
 
-    const acc = await resolveFacultySubjectAccess(
-      item.collegeId,
-      item.courseId,
-      item.branchId,
-      item.subjectId,
-      staffLinkId
-    );
-
     const defaultMaxMarks =
       item.internalMarks != null && Number(item.internalMarks) > 0
         ? Number(item.internalMarks)
@@ -2802,12 +3028,24 @@ export async function getFacultyAssignedSubjects(
       item.semester
     );
 
+    if (matchingExams.length === 0) {
+      continue;
+    }
+
     // Each section is presented INDIVIDUALLY so faculty can view and post marks per section
     const sectionsToIterate: (string | null)[] = uniqueSections.length > 0 ? uniqueSections : [null];
-    const examsToIterate = matchingExams.length > 0 ? matchingExams : [null];
 
     for (const sec of sectionsToIterate) {
-      for (const examNotification of examsToIterate) {
+      for (const examNotification of matchingExams) {
+        const acc = await resolveFacultySubjectAccess(
+          item.collegeId,
+          item.courseId,
+          item.branchId,
+          item.subjectId,
+          staffLinkId,
+          examNotification.id,
+          sec,
+        );
         const sub = submissions.find(
           (s) =>
             Number(s.subject_id) === Number(item.subjectId) &&
@@ -2953,14 +3191,6 @@ export async function getFacultyAssignedSubjects(
           .filter((s): s is string => Boolean(s));
         const uniqueSections = [...new Set(rawSections)].sort();
 
-        const acc = await resolveFacultySubjectAccess(
-          bObj.collegeId,
-          bObj.courseId,
-          bObj.branchId,
-          sObj.id,
-          staffLinkId
-        );
-
         const defaultMaxMarks =
           sObj.internalMarks != null && Number(sObj.internalMarks) > 0
             ? Number(sObj.internalMarks)
@@ -2977,11 +3207,23 @@ export async function getFacultyAssignedSubjects(
           resolvedSem
         );
 
+        if (matchingExams.length === 0) {
+          continue;
+        }
+
         const sectionsToIterate: (string | null)[] = uniqueSections.length > 0 ? uniqueSections : [null];
-        const examsToIterate = matchingExams.length > 0 ? matchingExams : [null];
 
         for (const sec of sectionsToIterate) {
-          for (const examNotification of examsToIterate) {
+          for (const examNotification of matchingExams) {
+            const acc = await resolveFacultySubjectAccess(
+              bObj.collegeId,
+              bObj.courseId,
+              bObj.branchId,
+              sObj.id,
+              staffLinkId,
+              examNotification.id,
+              sec,
+            );
             const sub = submissions.find(
               (s) =>
                 Number(s.subject_id) === Number(sObj.id) &&
@@ -3267,34 +3509,17 @@ async function resolveRegulationComponentsForExam(params: {
       (RowDataPacket & {
         regulationCode: string | null;
         evaluationComponents: string | Record<string, unknown> | null;
+        customFormula: string | null;
+        remarks: string | null;
       })[]
     >(
-      `SELECT regulationCode, evaluationComponents FROM regulation_internal_settings WHERE id = ? LIMIT 1`,
+      `SELECT regulationCode, evaluationComponents, customFormula, remarks FROM regulation_internal_settings WHERE id = ? LIMIT 1`,
       [risId],
     ).catch(() => []);
 
     const ris = risRows[0];
-    if (ris?.evaluationComponents) {
-      let parsed: Record<string, unknown> | null = null;
-      if (typeof ris.evaluationComponents === "string") {
-        try {
-          parsed = JSON.parse(ris.evaluationComponents) as Record<string, unknown>;
-        } catch {
-          parsed = null;
-        }
-      } else if (typeof ris.evaluationComponents === "object") {
-        parsed = ris.evaluationComponents;
-      }
-
-      const cycles = Array.isArray(parsed?.cycles)
-        ? (parsed!.cycles as Array<{
-            id?: string;
-            name?: string;
-            code?: string;
-            combinationRule?: string;
-            assessments?: Array<{ id?: string; name?: string; code?: string; maxMarks?: number }>;
-          }>)
-        : [];
+    if (ris) {
+      const cycles = extractRisCycles(ris);
       const targetCycle = cycles[cycleIdx];
       if (targetCycle) {
         const assessments = Array.isArray(targetCycle.assessments)
@@ -3732,6 +3957,19 @@ export async function getStudentsForMarksEntry(params: {
     paramsStud.push(targetYear);
   }
 
+  // Filter by semester if specified
+  if (params.semester != null && Number.isFinite(Number(params.semester))) {
+    whereStud.push("s.current_semester = ?");
+    paramsStud.push(Number(params.semester));
+  }
+
+  // Filter by batch if specified
+  const targetBatch = params.batch ? params.batch.trim() : "";
+  if (targetBatch) {
+    whereStud.push("TRIM(COALESCE(s.batch, '')) = ?");
+    paramsStud.push(targetBatch);
+  }
+
   // Active student status filter (exclude discontinued, cancelled, graduated)
   whereStud.push(
     "(s.student_status IS NULL OR TRIM(s.student_status) NOT IN ('Discontinued', 'Admission Cancelled', 'Course Completed'))"
@@ -3788,8 +4026,8 @@ export async function getStudentsForMarksEntry(params: {
     paramsStud
   );
 
-  // Fallback: only for unsectioned requests when no students matched
-  if (studentRows.length === 0 && targetYear && !normSec) {
+  // Fallback: only for unsectioned requests when no students matched (respecting batch/semester if provided)
+  if (studentRows.length === 0 && targetYear && !normSec && !targetBatch && params.semester == null) {
     studentRows = await queryStudent<
       (RowDataPacket & {
         id: number;
@@ -4620,9 +4858,23 @@ export async function getInternalMarksSubmissions(filters: {
     params.push(filters.status);
   }
 
-  const rows = await queryAcademic<
+  const [validEmsExams, validAssignRows] = await Promise.all([
+    queryExam<(RowDataPacket & { id: number })[]>(
+      `SELECT id FROM exams WHERE (examCategory = 'INTERNAL' OR (examCategory IS NULL AND (name LIKE '%Mid%' OR name LIKE '%Internal%'))) AND status IN ('published', 'approved', 'draft')`
+    ).catch(() => []),
+    queryAcademic<(RowDataPacket & { synthetic_exam_id: number })[]>(
+      `SELECT synthetic_exam_id FROM ap_assignment_cycle_windows WHERE synthetic_exam_id IS NOT NULL`
+    ).catch(() => []),
+  ]);
+  const validExamIdSet = new Set<number>([
+    ...validEmsExams.map((e) => Number(e.id)),
+    ...validAssignRows.map((a) => Number(a.synthetic_exam_id)),
+  ]);
+
+  const rawRows = await queryAcademic<
     (RowDataPacket & {
       id: number;
+      exam_id: number | null;
       college_id: number;
       course_id: number;
       branch_id: number;
@@ -4645,6 +4897,7 @@ export async function getInternalMarksSubmissions(filters: {
     `
     SELECT
       s.id,
+      s.exam_id,
       s.college_id,
       s.course_id,
       s.branch_id,
@@ -4670,6 +4923,9 @@ export async function getInternalMarksSubmissions(filters: {
     `,
     params
   );
+
+  const rows = rawRows.filter((r) => r.exam_id != null && validExamIdSet.has(Number(r.exam_id)));
+  if (rows.length === 0) return [];
 
   // Load Subject names and College/Course/Branch names
   const [colleges, courses, branches] = await Promise.all([
@@ -5407,6 +5663,29 @@ export type PendingReportSubjectItem = {
     examCategory: string;
     startDate: string | null;
     endDate: string | null;
+    postingStatus?: "pending" | "posted";
+    submission?: {
+      id: number;
+      status: string;
+      maxMarks: number;
+      updatedAt: string;
+      submittedAt: string | null;
+      studentCount: number;
+    } | null;
+    sectionStatuses?: Record<
+      string,
+      {
+        postingStatus: "pending" | "posted";
+        submission: {
+          id: number;
+          status: string;
+          maxMarks: number;
+          updatedAt: string;
+          submittedAt: string | null;
+          studentCount: number;
+        } | null;
+      }
+    >;
   }>;
 };
 
@@ -5493,7 +5772,7 @@ export async function getInternalMarksPendingReport(filters: {
       id: a.id,
       name: a.name,
       type: "portal-auto",
-      examCategory: "INTERNAL",
+      examCategory: "ASSIGNMENT",
       college: a.collegeName,
       course: a.courseName,
       branch: null,
@@ -5732,15 +6011,60 @@ export async function getInternalMarksPendingReport(filters: {
     `
   );
 
-  const subMap = new Map<string, typeof subRows[0]>();
+  const POSTED_STATUSES = new Set(["submitted", "pending_approval", "approved", "forwarded_to_ems"]);
+
+  const subByExamMap = new Map<string, typeof subRows[0]>();
+  const subAnyMap = new Map<string, typeof subRows[0]>();
   for (const s of subRows) {
-    const key = targetExam
-      ? `${s.college_id}-${s.course_id}-${s.branch_id}-${s.subject_id}-${s.exam_id || "null"}`
-      : `${s.college_id}-${s.course_id}-${s.branch_id}-${s.subject_id}`;
-    if (!subMap.has(key) || (targetExam && Number(s.exam_id) === Number(targetExam.id))) {
-      subMap.set(key, s);
+    const examKey = `${s.college_id}-${s.course_id}-${s.branch_id}-${s.subject_id}-${s.exam_id ?? "null"}`;
+    if (!subByExamMap.has(examKey)) {
+      subByExamMap.set(examKey, s);
+    }
+    const anyKey = `${s.college_id}-${s.course_id}-${s.branch_id}-${s.subject_id}`;
+    if (!subAnyMap.has(anyKey)) {
+      subAnyMap.set(anyKey, s);
     }
   }
+
+  const findSubForExam = (
+    collegeId: number,
+    courseId: number,
+    branchId: number,
+    subjectId: number,
+    examId: number,
+    matchingCount: number
+  ) => {
+    const exact = subByExamMap.get(`${collegeId}-${courseId}-${branchId}-${subjectId}-${examId}`);
+    if (exact) return exact;
+    if (examId > 0 && matchingCount === 1) {
+      return subByExamMap.get(`${collegeId}-${courseId}-${branchId}-${subjectId}-null`);
+    }
+    return undefined;
+  };
+
+  const findSubForSectionAndExam = (
+    collegeId: number,
+    courseId: number,
+    branchId: number,
+    subjectId: number,
+    sec: string,
+    finalSectionsCount: number,
+    examId: number | null,
+    matchingCount: number
+  ) =>
+    subRows.find(
+      (subItem) =>
+        Number(subItem.college_id) === Number(collegeId) &&
+        Number(subItem.course_id) === Number(courseId) &&
+        Number(subItem.branch_id) === Number(branchId) &&
+        Number(subItem.subject_id) === Number(subjectId) &&
+        (examId != null
+          ? Number(subItem.exam_id) === Number(examId) ||
+            (subItem.exam_id == null && examId > 0 && matchingCount === 1)
+          : true) &&
+        ((subItem.section_name && String(subItem.section_name).trim().toUpperCase() === sec) ||
+          (!subItem.section_name && (sec === "A" || finalSectionsCount === 1)))
+    );
 
   // Count student entries for submitted packages
   const entryCountRows = await queryAcademic<
@@ -5813,13 +6137,6 @@ export async function getInternalMarksPendingReport(filters: {
     if (assignedFac.length === 0) {
       continue;
     }
-    const sub = subMap.get(subKey);
-
-    const isPosted =
-      sub != null &&
-      ["submitted", "pending_approval", "approved", "forwarded_to_ems"].includes(
-        sub.status
-      );
 
     // Find matching exams for this subject (strictly match course, term, and branch)
     const matching = notifications.filter((ex) => {
@@ -5867,6 +6184,12 @@ export async function getInternalMarksPendingReport(filters: {
       }
     }
 
+    const sub = targetExam
+      ? findSubForExam(s.collegeId, s.courseId, s.branchId, s.subjectId, targetExam.id, matching.length)
+      : subAnyMap.get(subKey);
+
+    const isPosted = sub != null && POSTED_STATUSES.has(sub.status);
+
     const postingStatus: "pending" | "posted" = isPosted ? "posted" : "pending";
 
     // Status filter
@@ -5910,22 +6233,18 @@ export async function getInternalMarksPendingReport(filters: {
       }
       const finalFac = uniqueFac.length > 0 ? uniqueFac : assignedFac;
 
-      const subForSec = subRows.find(
-        (subItem) =>
-          Number(subItem.college_id) === Number(s.collegeId) &&
-          Number(subItem.course_id) === Number(s.courseId) &&
-          Number(subItem.branch_id) === Number(s.branchId) &&
-          Number(subItem.subject_id) === Number(s.subjectId) &&
-          (targetExam ? (Number(subItem.exam_id) === Number(targetExam.id) || (subItem.exam_id == null && matching.length === 1)) : true) &&
-          ((subItem.section_name && String(subItem.section_name).trim().toUpperCase() === sec) ||
-            (!subItem.section_name && (sec === "A" || finalSections.length === 1)))
+      const subForSec = findSubForSectionAndExam(
+        s.collegeId,
+        s.courseId,
+        s.branchId,
+        s.subjectId,
+        sec,
+        finalSections.length,
+        targetExam ? targetExam.id : null,
+        matching.length
       );
 
-      const isSecPosted =
-        subForSec != null &&
-        ["submitted", "pending_approval", "approved", "forwarded_to_ems"].includes(
-          subForSec.status
-        );
+      const isSecPosted = subForSec != null && POSTED_STATUSES.has(subForSec.status);
 
       let secStudentCount = sectionCountMap.get(`${s.branchId}-${resolvedYear}-${sec.toUpperCase()}`) || 0;
       if (!secStudentCount && finalSections.length === 1) {
@@ -5983,13 +6302,69 @@ export async function getInternalMarksPendingReport(filters: {
             studentCount: entryCountMap.get(Number(sub.id)) || 0,
           }
         : null,
-      matchingExams: matching.map((m) => ({
-        id: m.id,
-        name: m.name,
-        examCategory: m.examCategory,
-        startDate: m.examinationStartDate,
-        endDate: m.examinationEndDate,
-      })),
+      matchingExams: matching.map((m) => {
+        const examSub = findSubForExam(s.collegeId, s.courseId, s.branchId, s.subjectId, m.id, matching.length);
+        const isExamPosted = examSub != null && POSTED_STATUSES.has(examSub.status);
+        const sectionStatuses: Record<
+          string,
+          {
+            postingStatus: "pending" | "posted";
+            submission: {
+              id: number;
+              status: string;
+              maxMarks: number;
+              updatedAt: string;
+              submittedAt: string | null;
+              studentCount: number;
+            } | null;
+          }
+        > = {};
+        for (const sec of finalSections) {
+          const secSub = findSubForSectionAndExam(
+            s.collegeId,
+            s.courseId,
+            s.branchId,
+            s.subjectId,
+            sec,
+            finalSections.length,
+            m.id,
+            matching.length
+          );
+          const isExamSecPosted = secSub != null && POSTED_STATUSES.has(secSub.status);
+          sectionStatuses[sec] = {
+            postingStatus: isExamSecPosted ? "posted" : "pending",
+            submission: secSub
+              ? {
+                  id: Number(secSub.id),
+                  status: secSub.status,
+                  maxMarks: Number(secSub.max_marks),
+                  updatedAt: String(secSub.updated_at),
+                  submittedAt: secSub.submitted_at ? String(secSub.submitted_at) : null,
+                  studentCount: entryCountMap.get(Number(secSub.id)) || 0,
+                }
+              : null,
+          };
+        }
+        return {
+          id: m.id,
+          name: m.name,
+          examCategory: m.examCategory,
+          startDate: m.examinationStartDate,
+          endDate: m.examinationEndDate,
+          postingStatus: (isExamPosted ? "posted" : "pending") as "pending" | "posted",
+          submission: examSub
+            ? {
+                id: Number(examSub.id),
+                status: examSub.status,
+                maxMarks: Number(examSub.max_marks),
+                updatedAt: String(examSub.updated_at),
+                submittedAt: examSub.submitted_at ? String(examSub.submitted_at) : null,
+                studentCount: entryCountMap.get(Number(examSub.id)) || 0,
+              }
+            : null,
+          sectionStatuses,
+        };
+      }),
     });
   }
 
@@ -6004,7 +6379,10 @@ export async function getInternalMarksPendingReport(filters: {
       item.matchingExams.some((me) => me.id === n.id)
     );
     n.subjectCount = matchingSubs.length;
-    n.postedCount = matchingSubs.filter((s) => s.postingStatus === "posted").length;
+    n.postedCount = matchingSubs.filter((item) => {
+      const me = item.matchingExams.find((m) => m.id === n.id);
+      return me?.postingStatus === "posted";
+    }).length;
     n.pendingCount = n.subjectCount - n.postedCount;
     n.progressPercent = n.subjectCount > 0 ? Math.round((n.postedCount / n.subjectCount) * 100) : 0;
   }
