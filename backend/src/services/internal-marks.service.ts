@@ -3947,27 +3947,36 @@ export async function getStudentsForMarksEntry(params: {
     }
   }
 
+  // Resolve target batch from explicit param, EMS exam, or assignment cycle window
+  let targetBatch = params.batch ? params.batch.trim() : "";
+  if (!targetBatch && examId != null && examId > 0) {
+    const ebRows = await queryExam<(RowDataPacket & { batch: string | null })[]>(
+      `SELECT batch FROM exams WHERE id = ? LIMIT 1`,
+      [examId],
+    ).catch(() => []);
+    if (ebRows[0]?.batch) targetBatch = String(ebRows[0].batch).trim();
+  } else if (!targetBatch && examId != null && examId < 0) {
+    const awRows = await queryAcademic<(RowDataPacket & { batch: string | null })[]>(
+      `SELECT batch FROM ap_assignment_cycle_windows WHERE synthetic_exam_id = ? LIMIT 1`,
+      [examId],
+    ).catch(() => []);
+    if (awRows[0]?.batch) targetBatch = String(awRows[0].batch).trim();
+  }
+
   // 5. Query students from student database
   const whereStud: string[] = ["s.college_id = ?", "s.course_id = ?", "s.branch_id = ?"];
   const paramsStud: unknown[] = [params.collegeId, params.courseId, params.branchId];
 
-  // Filter by year of study
-  if (targetYear) {
+  // When batch is known, filter strictly by batch across all semesters/years so promoted students are still included
+  const batchTokens = targetBatch
+    ? targetBatch.split(",").map((b) => b.trim()).filter(Boolean)
+    : [];
+  if (batchTokens.length > 0) {
+    whereStud.push(`TRIM(COALESCE(s.batch, '')) IN (${batchTokens.map(() => "?").join(",")})`);
+    paramsStud.push(...batchTokens);
+  } else if (targetYear) {
     whereStud.push("s.current_year = ?");
     paramsStud.push(targetYear);
-  }
-
-  // Filter by semester if specified
-  if (params.semester != null && Number.isFinite(Number(params.semester))) {
-    whereStud.push("s.current_semester = ?");
-    paramsStud.push(Number(params.semester));
-  }
-
-  // Filter by batch if specified
-  const targetBatch = params.batch ? params.batch.trim() : "";
-  if (targetBatch) {
-    whereStud.push("TRIM(COALESCE(s.batch, '')) = ?");
-    paramsStud.push(targetBatch);
   }
 
   // Active student status filter (exclude discontinued, cancelled, graduated)
