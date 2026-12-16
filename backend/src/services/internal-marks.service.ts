@@ -2770,6 +2770,8 @@ export async function getFacultyAssignedSubjects(
     listNonMandatoryAssignmentNotifications().catch(() => []),
   ]);
 
+  const activeExamSubjectsMap = await fetchExamSubjectsMap(activeExams.map((e) => Number(e.id)));
+
   function getMatchingAssignmentCycles(
     collegeId: number | null,
     courseId: number | null,
@@ -2794,10 +2796,17 @@ export async function getFacultyAssignedSubjects(
     courseName: string | null,
     branchName: string | null,
     year: number | null,
-    sem: number | null
+    sem: number | null,
+    subjectId?: number | null
   ) {
     if (!activeExams || activeExams.length === 0) return [];
     const matches = activeExams.filter((e) => {
+      if (subjectId != null) {
+        const allowedSubjectIds = activeExamSubjectsMap.get(Number(e.id));
+        if (allowedSubjectIds && allowedSubjectIds.size > 0 && !allowedSubjectIds.has(Number(subjectId))) {
+          return false;
+        }
+      }
       if (year != null && e.yearOfStudy != null && Number(e.yearOfStudy) !== Number(year)) {
         return false;
       }
@@ -3025,7 +3034,8 @@ export async function getFacultyAssignedSubjects(
       item.courseName,
       item.branchName,
       item.yearOfStudy,
-      item.semester
+      item.semester,
+      item.subjectId
     );
 
     if (matchingExams.length === 0) {
@@ -3051,7 +3061,7 @@ export async function getFacultyAssignedSubjects(
             Number(s.subject_id) === Number(item.subjectId) &&
             Number(s.branch_id) === Number(item.branchId) &&
             ((!s.section_name && !sec) || s.section_name === sec) &&
-            (examNotification ? (Number(s.exam_id) === Number(examNotification.id) || (s.exam_id == null && matchingExams.length === 1)) : true)
+            (examNotification ? Number(s.exam_id) === Number(examNotification.id) : true)
         );
 
         let finalMaxMarks = sub ? Number(sub.max_marks) : defaultMaxMarks;
@@ -3204,7 +3214,8 @@ export async function getFacultyAssignedSubjects(
           bObj.courseName,
           bObj.branchName,
           resolvedYear,
-          resolvedSem
+          resolvedSem,
+          sObj.subjectId
         );
 
         if (matchingExams.length === 0) {
@@ -3229,7 +3240,7 @@ export async function getFacultyAssignedSubjects(
                 Number(s.subject_id) === Number(sObj.id) &&
                 Number(s.branch_id) === Number(bObj.branchId) &&
                 ((!s.section_name && !sec) || s.section_name === sec) &&
-                (examNotification ? (Number(s.exam_id) === Number(examNotification.id) || (s.exam_id == null && matchingExams.length === 1)) : true)
+                (examNotification ? Number(s.exam_id) === Number(examNotification.id) : true)
             );
 
             let finalMaxMarks = sub ? Number(sub.max_marks) : defaultMaxMarks;
@@ -3777,7 +3788,7 @@ export async function getStudentsForMarksEntry(params: {
         OR (? IS NULL AND section_name IS NULL)
         ${isSecAOrSingle ? "OR section_name IS NULL" : ""}
       )
-      ${params.examId ? "AND (exam_id = ? OR exam_id IS NULL)" : ""}
+      ${params.examId ? "AND exam_id = ?" : ""}
     ORDER BY 
       CASE 
         WHEN ? IS NOT NULL AND exam_id = ? THEN 0
@@ -3812,23 +3823,6 @@ export async function getStudentsForMarksEntry(params: {
   let status: InternalMarksStatus = subRowsDb[0] ? subRowsDb[0].status : "draft";
   let examId: number | null = params.examId ?? (subRowsDb[0]?.exam_id ? Number(subRowsDb[0].exam_id) : null);
 
-  // If no direct submission was found for this section (e.g. Section C), check if there is a legacy unsectioned submission
-  // so we can pre-populate any marks already entered for these students without adopting the legacy submission ID/status
-  let legacySubmissionId: number | null = null;
-  if (!submissionId && normSec) {
-    const legRows = await queryAcademic<
-      (RowDataPacket & { id: number })[]
-    >(
-      `SELECT id FROM ap_internal_marks_submissions
-       WHERE college_id = ? AND course_id = ? AND branch_id = ? AND subject_id = ? AND section_name IS NULL
-       ORDER BY id DESC LIMIT 1`,
-      [params.collegeId, params.courseId, params.branchId, params.subjectId]
-    );
-    if (legRows[0]) {
-      legacySubmissionId = Number(legRows[0].id);
-    }
-  }
-
   const defaultMaxMarks =
     subjectMeta.internalMarks != null && Number(subjectMeta.internalMarks) > 0
       ? Number(subjectMeta.internalMarks)
@@ -3846,8 +3840,8 @@ export async function getStudentsForMarksEntry(params: {
     }
   }
 
-  // 4. Fetch existing entries if submission exists (or from legacy submission)
-  const subIdForEntries = submissionId || legacySubmissionId;
+  // 4. Fetch existing entries if submission exists for this notification
+  const subIdForEntries = submissionId;
   let existingEntries = new Map<
     number,
     {
@@ -5698,6 +5692,33 @@ export type PendingReportSubjectItem = {
   }>;
 };
 
+async function fetchExamSubjectsMap(examIds: number[]): Promise<Map<number, Set<number>>> {
+  const map = new Map<number, Set<number>>();
+  const positiveIds = [...new Set(examIds.filter((id) => Number.isFinite(id) && id > 0))];
+  if (positiveIds.length === 0) return map;
+  try {
+    const placeholders = positiveIds.map(() => "?").join(",");
+    const rows = await queryExam<(RowDataPacket & { examId: number; subjectId: number })[]>(
+      `SELECT examId, subjectId FROM exam_subjects WHERE examId IN (${placeholders})`,
+      positiveIds
+    );
+    for (const r of rows) {
+      const eId = Number(r.examId);
+      const sId = Number(r.subjectId);
+      if (!Number.isFinite(eId) || !Number.isFinite(sId)) continue;
+      let set = map.get(eId);
+      if (!set) {
+        set = new Set<number>();
+        map.set(eId, set);
+      }
+      set.add(sId);
+    }
+  } catch {
+    // Fallback gracefully if exam_subjects is unavailable
+  }
+  return map;
+}
+
 export async function getInternalMarksPendingReport(filters: {
   collegeId?: number;
   collegeIds?: number[];
@@ -5774,6 +5795,8 @@ export async function getInternalMarksPendingReport(filters: {
     publishedAt: e.publishedAt ? String(e.publishedAt).split("T")[0] : null,
     regulationId: e.regulationId != null ? Number(e.regulationId) : null,
   }));
+
+  const examSubjectsMap = await fetchExamSubjectsMap(examRows.map((e) => Number(e.id)));
 
   const assignItems = await listNonMandatoryAssignmentNotifications();
   for (const a of assignItems) {
@@ -6041,14 +6064,9 @@ export async function getInternalMarksPendingReport(filters: {
     branchId: number,
     subjectId: number,
     examId: number,
-    matchingCount: number
+    _matchingCount: number
   ) => {
-    const exact = subByExamMap.get(`${collegeId}-${courseId}-${branchId}-${subjectId}-${examId}`);
-    if (exact) return exact;
-    if (examId > 0 && matchingCount === 1) {
-      return subByExamMap.get(`${collegeId}-${courseId}-${branchId}-${subjectId}-null`);
-    }
-    return undefined;
+    return subByExamMap.get(`${collegeId}-${courseId}-${branchId}-${subjectId}-${examId}`);
   };
 
   const findSubForSectionAndExam = (
@@ -6059,7 +6077,7 @@ export async function getInternalMarksPendingReport(filters: {
     sec: string,
     finalSectionsCount: number,
     examId: number | null,
-    matchingCount: number
+    _matchingCount: number
   ) =>
     subRows.find(
       (subItem) =>
@@ -6067,10 +6085,7 @@ export async function getInternalMarksPendingReport(filters: {
         Number(subItem.course_id) === Number(courseId) &&
         Number(subItem.branch_id) === Number(branchId) &&
         Number(subItem.subject_id) === Number(subjectId) &&
-        (examId != null
-          ? Number(subItem.exam_id) === Number(examId) ||
-            (subItem.exam_id == null && examId > 0 && matchingCount === 1)
-          : true) &&
+        (examId != null ? Number(subItem.exam_id) === Number(examId) : true) &&
         ((subItem.section_name && String(subItem.section_name).trim().toUpperCase() === sec) ||
           (!subItem.section_name && (sec === "A" || finalSectionsCount === 1)))
     );
@@ -6155,6 +6170,11 @@ export async function getInternalMarksPendingReport(filters: {
         }
         const targetType = ((ex as any).subjectType || "theory").trim().toLowerCase();
         if (String(s.subjectType || "").trim().toLowerCase() !== targetType) {
+          return false;
+        }
+      } else {
+        const allowedSubjectIds = examSubjectsMap.get(ex.id);
+        if (allowedSubjectIds && allowedSubjectIds.size > 0 && !allowedSubjectIds.has(Number(s.subjectId))) {
           return false;
         }
       }

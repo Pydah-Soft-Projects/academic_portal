@@ -120,6 +120,7 @@ export function InternalMarksEntryModal({
       {
         marks: string;
         componentMarks: Record<string, string>;
+        componentAbsent: Record<string, boolean>;
         remarks: string;
         attendanceStatus: AttendanceStatus;
       }
@@ -307,6 +308,7 @@ export function InternalMarksEntryModal({
           {
             marks: string;
             componentMarks: Record<string, string>;
+            componentAbsent: Record<string, boolean>;
             remarks: string;
             attendanceStatus: AttendanceStatus;
           }
@@ -319,13 +321,17 @@ export function InternalMarksEntryModal({
             ? "present"
             : (st.attendanceStatus as AttendanceStatus) || "present";
           const compMap: Record<string, string> = {};
+          const compAbsMap: Record<string, boolean> = {};
           for (const comp of loadedComponents) {
+            const isCompAb = Boolean(st.componentMarks?.[`__ab_${comp.code}`]) || status === "absent";
+            compAbsMap[comp.code] = isCompAb;
             const rawVal = st.componentMarks?.[comp.code] ?? st.componentMarks?.[comp.id];
-            compMap[comp.code] = status === "present" && rawVal != null ? String(rawVal) : "";
+            compMap[comp.code] = status === "present" && !isCompAb && rawVal != null ? String(rawVal) : "";
           }
           initialMarks[st.studentDbId] = {
             marks: status === "present" && st.marksObtained != null ? String(st.marksObtained) : "",
             componentMarks: compMap,
+            componentAbsent: compAbsMap,
             remarks: st.remarks || "",
             attendanceStatus: status,
           };
@@ -346,6 +352,7 @@ export function InternalMarksEntryModal({
       const current = prev[studentDbId] || {
         marks: "",
         componentMarks: {},
+        componentAbsent: {},
         remarks: "",
         attendanceStatus: "present",
       };
@@ -362,6 +369,7 @@ export function InternalMarksEntryModal({
           attendanceStatus: status,
           marks: status === "present" ? current.marks : "",
           componentMarks: status === "present" ? current.componentMarks : clearedComponents,
+          componentAbsent: status === "present" ? {} : current.componentAbsent,
         },
       };
     });
@@ -384,15 +392,69 @@ export function InternalMarksEntryModal({
         const current = next[st.studentDbId] || {
           marks: "",
           componentMarks: {},
+          componentAbsent: {},
           remarks: "",
           attendanceStatus: "present",
         };
         next[st.studentDbId] = {
           ...current,
+          componentAbsent: {},
           attendanceStatus: "present",
         };
       }
       return next;
+    });
+  }
+
+  function handleToggleComponentAbsent(studentDbId: number, comp: RegulationComponent) {
+    setMarksState((prev) => {
+      const current = prev[studentDbId] || {
+        marks: "",
+        componentMarks: {},
+        componentAbsent: {},
+        remarks: "",
+        attendanceStatus: "present" as AttendanceStatus,
+      };
+      const nextAbsent = !Boolean(current.componentAbsent?.[comp.code]);
+      const nextCompAbsent = { ...(current.componentAbsent || {}), [comp.code]: nextAbsent };
+      const nextCompMarks = {
+        ...(current.componentMarks || {}),
+        [comp.code]: nextAbsent ? "" : current.componentMarks?.[comp.code] ?? "",
+      };
+
+      let hasAny = false;
+      const numericVals: number[] = [];
+      for (const c of components) {
+        if (nextCompAbsent[c.code]) continue;
+        const raw = nextCompMarks[c.code] ?? "";
+        if (raw === "") continue;
+        const numVal = Number(raw);
+        if (Number.isFinite(numVal) && numVal >= 0 && numVal <= c.maxMarks) {
+          hasAny = true;
+          numericVals.push(numVal);
+        }
+      }
+
+      let computedTotal = "";
+      if (hasAny) {
+        const rawSum = numericVals.reduce((s, v) => s + v, 0);
+        const total =
+          combinationRule === "AVERAGE" && numericVals.length > 0
+            ? rawSum / numericVals.length
+            : rawSum;
+        computedTotal = String(Math.round(total * 100) / 100);
+      }
+
+      return {
+        ...prev,
+        [studentDbId]: {
+          ...current,
+          attendanceStatus: "present",
+          componentAbsent: nextCompAbsent,
+          componentMarks: nextCompMarks,
+          marks: computedTotal,
+        },
+      };
     });
   }
 
@@ -401,6 +463,7 @@ export function InternalMarksEntryModal({
       const current = prev[studentDbId] || {
         marks: "",
         componentMarks: {},
+        componentAbsent: {},
         remarks: "",
         attendanceStatus: "present" as AttendanceStatus,
       };
@@ -501,6 +564,7 @@ export function InternalMarksEntryModal({
     for (const st of students) {
       const entry = marksState[st.studentDbId];
       for (const comp of openAssignmentComponents) {
+        if (entry?.componentAbsent?.[comp.code]) continue;
         const val = entry?.componentMarks?.[comp.code];
         if (val === undefined || val === null || String(val).trim() === "") {
           missingErrors[st.studentDbId] = `Required: ${comp.name}`;
@@ -543,8 +607,12 @@ export function InternalMarksEntryModal({
         if (components.length >= 1 && attStatus === "present") {
           componentMarksPayload = {};
           for (const comp of components) {
+            const isCompAb = Boolean(entryState?.componentAbsent?.[comp.code]);
             const cVal = entryState?.componentMarks?.[comp.code];
-            componentMarksPayload[comp.code] = cVal !== "" && cVal != null ? Number(cVal) : null;
+            componentMarksPayload[comp.code] = !isCompAb && cVal !== "" && cVal != null ? Number(cVal) : null;
+            if (isCompAb) {
+              componentMarksPayload[`__ab_${comp.code}`] = 1;
+            }
           }
         }
         return {
@@ -1066,36 +1134,54 @@ export function InternalMarksEntryModal({
                                     {mobileComponents.map((comp) => {
                                       const compEditable = isComponentEditable(comp.code);
                                       const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                                      const isCompAbsent = Boolean(state.componentAbsent?.[comp.code]);
                                       return (
                                         <div key={comp.code} className="flex flex-col gap-0.5">
                                           <span className="text-[10px] font-semibold text-slate-500 leading-none">
                                             {comp.code} <span className="text-[9px] text-slate-400">/{comp.maxMarks}</span>
                                           </span>
-                                          <input
-                                            type="number"
-                                            step="0.5"
-                                            min="0"
-                                            max={comp.maxMarks}
-                                            inputMode="decimal"
-                                            disabled={!compEditable}
-                                            placeholder={isAssignmentMode && !compEditable ? "—" : "0"}
-                                            title={
-                                              isAssignmentMode && !cw?.isOpen
-                                                ? cw?.endDate
-                                                  ? `${comp.name} closed after ${cw.endDate}`
-                                                  : `${comp.name} blocked — no end date set`
-                                                : `${comp.name} (Max ${comp.maxMarks})`
-                                            }
-                                            className={`h-8 w-full rounded border text-center font-bold text-xs outline-none focus:ring-1 focus:ring-brand-500 ${
-                                              !compEditable
-                                                ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
-                                                : "border-border bg-white text-slate-900"
-                                            }`}
-                                            value={state.componentMarks?.[comp.code] ?? ""}
-                                            onChange={(e) =>
-                                              handleComponentMarkChange(st.studentDbId, comp, e.target.value)
-                                            }
-                                          />
+                                          <div className="flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              disabled={!compEditable}
+                                              onClick={() => handleToggleComponentAbsent(st.studentDbId, comp)}
+                                              title={isCompAbsent ? `Marked Absent for ${comp.name} — click to mark Present` : `Marked Present for ${comp.name} — click to mark Absent`}
+                                              className={`h-8 w-7 shrink-0 rounded border text-[11px] font-bold transition ${
+                                                isCompAbsent
+                                                  ? "border-rose-300 bg-rose-50 text-rose-700"
+                                                  : "border-emerald-300 bg-emerald-50 text-emerald-700"
+                                              } ${!compEditable ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:opacity-80"}`}
+                                            >
+                                              {isCompAbsent ? "A" : "P"}
+                                            </button>
+                                            <input
+                                              type="number"
+                                              step="0.5"
+                                              min="0"
+                                              max={comp.maxMarks}
+                                              inputMode="decimal"
+                                              disabled={!compEditable || isCompAbsent}
+                                              placeholder={isCompAbsent ? "AB" : isAssignmentMode && !compEditable ? "—" : "0"}
+                                              title={
+                                                isCompAbsent
+                                                  ? `${comp.name}: Absent`
+                                                  : isAssignmentMode && !cw?.isOpen
+                                                  ? cw?.endDate
+                                                    ? `${comp.name} closed after ${cw.endDate}`
+                                                    : `${comp.name} blocked — no end date set`
+                                                  : `${comp.name} (Max ${comp.maxMarks})`
+                                              }
+                                              className={`h-8 w-full rounded border text-center font-bold text-xs outline-none focus:ring-1 focus:ring-brand-500 ${
+                                                !compEditable || isCompAbsent
+                                                  ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                                                  : "border-border bg-white text-slate-900"
+                                              }`}
+                                              value={isCompAbsent ? "" : state.componentMarks?.[comp.code] ?? ""}
+                                              onChange={(e) =>
+                                                handleComponentMarkChange(st.studentDbId, comp, e.target.value)
+                                              }
+                                            />
+                                          </div>
                                         </div>
                                       );
                                     })}
@@ -1290,36 +1376,54 @@ export function InternalMarksEntryModal({
                                 {components.map((comp) => {
                                   const compEditable = isComponentEditable(comp.code);
                                   const cw = isAssignmentMode ? componentWindows[comp.code] : undefined;
+                                  const isCompAbsent = Boolean(state.componentAbsent?.[comp.code]);
                                   return (
                                     <td key={comp.code} className="px-3 py-2">
                                       {isPresent ? (
-                                        <input
-                                          type="number"
-                                          step="0.5"
-                                          min="0"
-                                          max={comp.maxMarks}
-                                          inputMode="decimal"
-                                          disabled={!compEditable}
-                                          placeholder={isAssignmentMode && !compEditable ? "—" : "0.0"}
-                                          title={
-                                            isAssignmentMode && !cw?.isOpen
-                                              ? cw?.endDate
-                                                ? `${comp.name} closed after ${cw.endDate}`
-                                                : `${comp.name} blocked — no end date set`
-                                              : undefined
-                                          }
-                                          className={`w-20 rounded border px-2 py-1 text-center font-bold outline-none focus:border-brand-600 ${
-                                            errText
-                                              ? "border-red-500 bg-red-50 text-red-900"
-                                              : !compEditable
-                                              ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
-                                              : "border-border bg-white text-slate-900"
-                                          }`}
-                                          value={state.componentMarks?.[comp.code] ?? ""}
-                                          onChange={(e) =>
-                                            handleComponentMarkChange(st.studentDbId, comp, e.target.value)
-                                          }
-                                        />
+                                        <div className="inline-flex items-center gap-1">
+                                          <button
+                                            type="button"
+                                            disabled={!compEditable}
+                                            onClick={() => handleToggleComponentAbsent(st.studentDbId, comp)}
+                                            title={isCompAbsent ? `Marked Absent for ${comp.name} — click to mark Present` : `Marked Present for ${comp.name} — click to mark Absent`}
+                                            className={`h-7 w-7 shrink-0 rounded border text-xs font-bold transition ${
+                                              isCompAbsent
+                                                ? "border-rose-300 bg-rose-50 text-rose-700"
+                                                : "border-emerald-300 bg-emerald-50 text-emerald-700"
+                                            } ${!compEditable ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:opacity-80"}`}
+                                          >
+                                            {isCompAbsent ? "A" : "P"}
+                                          </button>
+                                          <input
+                                            type="number"
+                                            step="0.5"
+                                            min="0"
+                                            max={comp.maxMarks}
+                                            inputMode="decimal"
+                                            disabled={!compEditable || isCompAbsent}
+                                            placeholder={isCompAbsent ? "AB" : isAssignmentMode && !compEditable ? "—" : "0.0"}
+                                            title={
+                                              isCompAbsent
+                                                ? `${comp.name}: Absent`
+                                                : isAssignmentMode && !cw?.isOpen
+                                                ? cw?.endDate
+                                                  ? `${comp.name} closed after ${cw.endDate}`
+                                                  : `${comp.name} blocked — no end date set`
+                                                : undefined
+                                            }
+                                            className={`w-16 rounded border px-1.5 py-1 text-center font-bold outline-none focus:border-brand-600 ${
+                                              errText
+                                                ? "border-red-500 bg-red-50 text-red-900"
+                                                : !compEditable || isCompAbsent
+                                                ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                                                : "border-border bg-white text-slate-900"
+                                            }`}
+                                            value={isCompAbsent ? "" : state.componentMarks?.[comp.code] ?? ""}
+                                            onChange={(e) =>
+                                              handleComponentMarkChange(st.studentDbId, comp, e.target.value)
+                                            }
+                                          />
+                                        </div>
                                       ) : (
                                         <span className="text-slate-400 font-mono">—</span>
                                       )}
