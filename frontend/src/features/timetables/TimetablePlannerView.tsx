@@ -1701,7 +1701,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
   const hasLocalChanges =
     baselineSignature != null && currentSignature !== baselineSignature;
   const isPublished = planner?.context.status === "published";
-  const isAlreadyPublished = isPublished || (planner?.context.versionNo != null && planner.context.versionNo >= 1);
+  const isAlreadyPublished = isPublished || (planner?.context.versionNo != null && planner.context.versionNo > 1);
   const publishBlocked = isPublished && !hasLocalChanges;
   const canTriggerPublish = canPublish || (isHod && canEdit);
 
