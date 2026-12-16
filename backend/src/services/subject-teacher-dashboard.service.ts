@@ -314,6 +314,8 @@ export async function getSubjectTeacherDashboardData(
           year_of_study: number | null;
           semester_number: number | null;
           academic_year_label: string | null;
+          college_id: number;
+          course_id: number;
           branch_id: number;
           slot_type: string | null;
           entry_count: number;
@@ -329,6 +331,8 @@ export async function getSubjectTeacherDashboardData(
           tp.year_of_study,
           tp.semester_number,
           tp.academic_year_label,
+          tp.college_id,
+          tp.course_id,
           tp.branch_id,
           MAX(ts.slot_type) AS slot_type,
           COUNT(te.id) AS entry_count
@@ -336,58 +340,12 @@ export async function getSubjectTeacherDashboardData(
         INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
         LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(te.timing_slot_id, te.period_slot_id)
         WHERE ${planWhere.join(" AND ")}
-        GROUP BY te.subject_id, te.subject_code, te.subject_name, tp.section_name, tp.batch, tp.year_of_study, tp.semester_number, tp.academic_year_label, tp.branch_id
+        GROUP BY te.subject_id, te.subject_code, te.subject_name, tp.section_name, tp.batch, tp.year_of_study, tp.semester_number, tp.academic_year_label, tp.college_id, tp.course_id, tp.branch_id
         ORDER BY te.subject_name ASC, tp.section_name ASC
         `,
         planParams,
       )
     : [];
-
-  // Fallback if specific academic_year_label format did not match any rows
-  if (rawAssignedSubjects.length === 0 && staffLinkId && options.academicYear && options.academicYear !== "all") {
-    const fallbackWhere = [
-      "te.faculty_staff_link_id = ?",
-      "te.subject_id IS NOT NULL",
-      "tp.status = 'published'",
-    ];
-    const fallbackParams: unknown[] = [staffLinkId];
-    if (semFilter !== null) {
-      if (semFilter === 1) {
-        fallbackWhere.push("(tp.semester_number % 2 = 1 OR tp.semester_number = 1)");
-      } else if (semFilter === 2) {
-        fallbackWhere.push("(tp.semester_number % 2 = 0 OR tp.semester_number = 2)");
-      } else {
-        fallbackWhere.push("tp.semester_number = ?");
-        fallbackParams.push(semFilter);
-      }
-    }
-    const fallbackRows = await queryAcademic<typeof rawAssignedSubjects>(
-      `
-      SELECT
-        te.subject_id,
-        te.subject_code,
-        te.subject_name,
-        tp.section_name,
-        tp.batch,
-        tp.year_of_study,
-        tp.semester_number,
-        tp.academic_year_label,
-        tp.branch_id,
-        MAX(ts.slot_type) AS slot_type,
-        COUNT(te.id) AS entry_count
-      FROM ap_timetable_entries te
-      INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
-      LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(te.timing_slot_id, te.period_slot_id)
-      WHERE ${fallbackWhere.join(" AND ")}
-      GROUP BY te.subject_id, te.subject_code, te.subject_name, tp.section_name, tp.batch, tp.year_of_study, tp.semester_number, tp.academic_year_label, tp.branch_id
-      ORDER BY te.subject_name ASC, tp.section_name ASC
-      `,
-      fallbackParams,
-    );
-    if (fallbackRows.length > 0) {
-      rawAssignedSubjects = fallbackRows;
-    }
-  }
 
   // Also load any published subjects taught by this staff in other semesters / academic years for "Old / Previously Taught" clarity
   const allPublishedForStaff = staffLinkId
@@ -402,6 +360,8 @@ export async function getSubjectTeacherDashboardData(
           tp.year_of_study,
           tp.semester_number,
           tp.academic_year_label,
+          tp.college_id,
+          tp.course_id,
           tp.branch_id,
           MAX(ts.slot_type) AS slot_type,
           COUNT(te.id) AS entry_count
@@ -411,7 +371,7 @@ export async function getSubjectTeacherDashboardData(
         WHERE te.faculty_staff_link_id = ?
           AND te.subject_id IS NOT NULL
           AND tp.status = 'published'
-        GROUP BY te.subject_id, te.subject_code, te.subject_name, tp.section_name, tp.batch, tp.year_of_study, tp.semester_number, tp.academic_year_label, tp.branch_id
+        GROUP BY te.subject_id, te.subject_code, te.subject_name, tp.section_name, tp.batch, tp.year_of_study, tp.semester_number, tp.academic_year_label, tp.college_id, tp.course_id, tp.branch_id
         ORDER BY tp.academic_year_label DESC, tp.semester_number DESC, te.subject_name ASC
         `,
         [staffLinkId],
@@ -451,8 +411,33 @@ export async function getSubjectTeacherDashboardData(
   const assignedSubjects: ClassifiedAssignedSubject[] = [];
   const oldSubjects: ClassifiedAssignedSubject[] = [];
   const studentIdSet = new Set<number>();
+  const todayStr = todayIso();
+  const semWindowCache = new Map<string, Awaited<ReturnType<typeof resolveSemesterWindow>>>();
 
   for (const s of rawAssignedSubjects) {
+    // Check if the subject's semester date window is active today
+    let outsideSemWindowReason: string | null = null;
+    if (s.course_id && s.year_of_study && s.semester_number) {
+      const winKey = `${s.college_id}|${s.course_id}|${s.batch ?? ""}|${s.year_of_study}|${s.semester_number}`;
+      let win = semWindowCache.get(winKey);
+      if (win === undefined) {
+        win = await resolveSemesterWindow({
+          collegeId: s.college_id,
+          courseId: s.course_id,
+          batch: s.batch,
+          yearOfStudy: s.year_of_study,
+          semesterNumber: s.semester_number,
+        }).catch(() => null);
+        semWindowCache.set(winKey, win);
+      }
+      if (win && (todayStr < win.startDate || todayStr > win.endDate)) {
+        outsideSemWindowReason =
+          todayStr > win.endDate
+            ? `Semester ended ${win.endDate}`
+            : `Semester starts ${win.startDate}`;
+      }
+    }
+
     const exactWhere = ["branch_id = ?"];
     const exactParams: unknown[] = [s.branch_id];
     if (s.batch) {
@@ -482,6 +467,19 @@ export async function getSubjectTeacherDashboardData(
       exactParams,
     );
     const detainedCount = Number(detainedRows[0]?.cnt ?? 0);
+
+    if (outsideSemWindowReason) {
+      oldSubjects.push({
+        ...s,
+        studentCount: regularIds.length,
+        detainedCount,
+        subjectStatus: "old",
+        statusReason: outsideSemWindowReason,
+        currentBatchYear: s.year_of_study,
+        currentBatchSemester: s.semester_number,
+      });
+      continue;
+    }
 
     if (regularIds.length > 0) {
       assignedSubjects.push({

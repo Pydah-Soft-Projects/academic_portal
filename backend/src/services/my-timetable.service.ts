@@ -12,6 +12,7 @@ import {
 } from "./timing.service.js";
 import { ensureSessionsForDate } from "./class-sessions.service.js";
 import { getMyTimetableDateOverrides } from "./faculty-substitution.service.js";
+import { resolveSemesterWindow } from "./student-academic-dates.service.js";
 
 const WEEK_DAYS: DayCode[] = ["MON", "TUE", "WED", "THUR", "FRI", "SAT"];
 
@@ -182,23 +183,49 @@ const COMPLETED_STUDENT_STATUS_SQL =
 
 async function filterActiveSemesterAssignments<
   T extends {
+    collegeId: number;
+    courseId: number;
     branchId: number;
     batch: string;
     year: number | null;
     semester: number | null;
     section: string | null;
   },
->(assignments: T[]): Promise<T[]> {
+>(assignments: T[], referenceDate?: string): Promise<T[]> {
   if (!assignments.length) return assignments;
+
+  const now = new Date();
+  const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const targetDate = (referenceDate || "").slice(0, 10) || todayLocal;
+  const semWindowCache = new Map<string, Awaited<ReturnType<typeof resolveSemesterWindow>>>();
 
   const statusCache = new Map<string, boolean>();
   const active: T[] = [];
 
   for (const item of assignments) {
-    const key = `${item.branchId}|${item.batch ?? ""}|${item.year ?? ""}|${item.semester ?? ""}|${item.section ?? ""}`;
+    const key = `${item.collegeId}|${item.courseId}|${item.branchId}|${item.batch ?? ""}|${item.year ?? ""}|${item.semester ?? ""}|${item.section ?? ""}`;
     if (statusCache.has(key)) {
       if (statusCache.get(key)) active.push(item);
       continue;
+    }
+
+    if (item.courseId && item.year && item.semester) {
+      const winKey = `${item.collegeId}|${item.courseId}|${item.batch ?? ""}|${item.year}|${item.semester}`;
+      let win = semWindowCache.get(winKey);
+      if (win === undefined) {
+        win = await resolveSemesterWindow({
+          collegeId: item.collegeId,
+          courseId: item.courseId,
+          batch: item.batch,
+          yearOfStudy: item.year,
+          semesterNumber: item.semester,
+        }).catch(() => null);
+        semWindowCache.set(winKey, win);
+      }
+      if (win && (targetDate < win.startDate || targetDate > win.endDate)) {
+        statusCache.set(key, false);
+        continue;
+      }
     }
 
     if (!item.branchId || !item.year || !item.semester) {

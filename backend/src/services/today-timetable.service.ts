@@ -2,6 +2,7 @@ import type { RowDataPacket } from "mysql2";
 import { executeAcademic, queryAcademic, queryStudent } from "../db/pools.js";
 import { getTimetablePlanner } from "./timetables.service.js";
 import { ensureSessionsForDate } from "./class-sessions.service.js";
+import { resolveSemesterWindow } from "./student-academic-dates.service.js";
 
 export type DailyTimetableFilter = {
   collegeId: number;
@@ -925,7 +926,7 @@ export async function getAllBatchesDailyTimetableData(filters: {
     params.push(filters.semester);
   }
 
-  conds.push("status NOT IN ('superseded', 'archived')");
+  conds.push("status = 'published'");
 
   const planRows = await queryAcademic<
     (RowDataPacket & {
@@ -1036,8 +1037,37 @@ export async function getAllBatchesDailyTimetableData(filters: {
     }
   }
 
+  // Filter cohorts by configured semester date windows for the target date
+  const now = new Date();
+  const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const targetDate = (filters.timetableDate || "").slice(0, 10) || todayLocal;
+  const semWindowCache = new Map<string, Awaited<ReturnType<typeof resolveSemesterWindow>>>();
+
+  const activeCohorts: CohortKey[] = [];
+  for (const cohort of cohortsMap.values()) {
+    const cohortCourseId = cohort.courseId || resolvedCourseId;
+    if (cohortCourseId && cohort.year && cohort.semester) {
+      const winKey = `${cohort.collegeId}|${cohortCourseId}|${cohort.batch}|${cohort.year}|${cohort.semester}`;
+      let win = semWindowCache.get(winKey);
+      if (win === undefined) {
+        win = await resolveSemesterWindow({
+          collegeId: cohort.collegeId,
+          courseId: cohortCourseId,
+          batch: cohort.batch,
+          yearOfStudy: cohort.year,
+          semesterNumber: cohort.semester,
+        }).catch(() => null);
+        semWindowCache.set(winKey, win);
+      }
+      if (win && (targetDate < win.startDate || targetDate > win.endDate)) {
+        continue;
+      }
+    }
+    activeCohorts.push(cohort);
+  }
+
   // Convert to array and sort: college first, then branch, then 4th year, 3rd, 2nd, 1st
-  const sortedCohorts = Array.from(cohortsMap.values()).sort((a, b) => {
+  const sortedCohorts = activeCohorts.sort((a, b) => {
     if (a.collegeId !== b.collegeId) return a.collegeId - b.collegeId;
     if (a.branchId !== b.branchId) return a.branchId - b.branchId;
     if (b.year !== a.year) return b.year - a.year;
