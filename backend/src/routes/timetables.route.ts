@@ -487,25 +487,32 @@ timetablesRouter.post("/:planId/review", requirePermission("timetable.edit"), as
   }
 });
 
-timetablesRouter.post("/:planId/publish", requirePermission("timetable.publish"), async (req: AuthedRequest, res, next) => {
+timetablesRouter.post("/:planId/publish", requirePermission("timetable.publish", "timetable.edit"), async (req: AuthedRequest, res, next) => {
   try {
     await assertPlanInScope(req, Number(req.params.planId));
 
     const authz = getAuthz(req);
+    const hasPublishPerm = authz.permissions.includes("timetable.publish");
+    const isHod = authz.roleKeys.includes("hod");
+    if (!hasPublishPerm && !isHod) {
+      res.status(403).json({ message: "Forbidden" });
+      return;
+    }
+
     const isApprover =
       authz.roleKeys.includes("principal") ||
       authz.roleKeys.includes("vice_principal") ||
       authz.roleKeys.includes("super_admin");
 
     // If caller is an HOD without high-level approver role and force is not provided,
-    // verify if the plan has already been published
+    // verify if the plan has already been published (version_no > 1 means a prior published version exists)
     if (!isApprover && !req.body?.force) {
       const planRows = await queryAcademic<{ id: number; status: string; version_no: number | null }[]>(
         `SELECT id, status, version_no FROM ap_timetable_plans WHERE id = ? LIMIT 1`,
         [Number(req.params.planId)],
       );
       const currentPlan = planRows[0];
-      if (currentPlan && (currentPlan.status === "published" || (currentPlan.version_no != null && currentPlan.version_no >= 1))) {
+      if (currentPlan && (currentPlan.status === "published" || (currentPlan.version_no != null && currentPlan.version_no > 1))) {
         res.status(403).json({
           message: "Publishing changes to an already published master timetable requires Principal approval. Please submit a Time Table Request.",
           requiresPrincipalApproval: true,
