@@ -133,7 +133,7 @@ export function AttendanceTodayView() {
   const teachingStaffOnly = isTeachingStaffOnly(authorization);
 
   const [date, setDate] = useState<string>(todayIso);
-  const [viewScope, setViewScope] = useState<"mine" | "all">("all");
+  const [viewScope, setViewScope] = useState<"mine" | "all">(isSuperAdmin ? "all" : "mine");
   const [hasInitializedScope, setHasInitializedScope] = useState(false);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "posted">("all");
@@ -284,21 +284,13 @@ export function AttendanceTodayView() {
     filters.section,
   ]);
 
-  // Automatically default scope
+  // Automatically default scope: only Super Admin defaults to "all"; HODs and staff default to "mine"
   useEffect(() => {
     if (payload && !hasInitializedScope) {
-      if (isSuperAdmin) {
-        setViewScope("all");
-      } else if (!teachingStaffOnly && (payload.mySessionsCount ?? 0) === 0) {
-        setViewScope("all");
-      } else if (teachingStaffOnly || (payload.mySessionsCount ?? 0) > 0) {
-        setViewScope("mine");
-      } else {
-        setViewScope("all");
-      }
+      setViewScope(isSuperAdmin ? "all" : "mine");
       setHasInitializedScope(true);
     }
-  }, [payload, hasInitializedScope, teachingStaffOnly, isSuperAdmin]);
+  }, [payload, hasInitializedScope, isSuperAdmin]);
 
   const prevDay = () => {
     const d = fromYMD(date);

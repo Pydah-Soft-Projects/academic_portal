@@ -4778,7 +4778,9 @@ export async function getTimetableOverview(
     if (!colBreakdown) continue;
 
     const hasSections = branchHasSectionsMap.get(row.branch_id) ?? true;
-    const sec = hasSections ? (row.section_name || "A").trim().toUpperCase() : "";
+    const rawSec = (row.section_name || "").trim();
+    if (hasSections && !rawSec) continue;
+    const sec = hasSections ? rawSec.toUpperCase() : "";
     const batch = (row.batch || "").trim().toUpperCase();
     const key = `${row.college_id}:${row.course_id}:${row.branch_id}:${batch}:${row.semester}:${sec}`;
     const altKey = `${row.college_id}:${row.course_id}:${row.branch_id}:${batch}:${row.semester}:*`;
@@ -4822,14 +4824,13 @@ export async function getTimetableOverview(
 
     const classesList = colBreakdown.get(ysKey)!.classes;
 
-    const existingClassIndex = !hasSections
-      ? classesList.findIndex(
-        (c) =>
-          c.branchId === Number(row.branch_id) &&
-          c.batch === row.batch &&
-          c.semester === Number(row.semester)
-      )
-      : -1;
+    const existingClassIndex = classesList.findIndex(
+      (c) =>
+        c.branchId === Number(row.branch_id) &&
+        c.batch.trim().toUpperCase() === batch &&
+        c.semester === Number(row.semester) &&
+        c.section.trim().toUpperCase() === sec
+    );
 
     if (existingClassIndex >= 0) {
       const existing = classesList[existingClassIndex];

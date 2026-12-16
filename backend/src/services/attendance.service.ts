@@ -539,6 +539,16 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
       ? filters.currentStaffLinkId
       : filters.facultyStaffLinkId ?? filters.includeFacultyStaffLinkId;
   const rawSessions = rows
+    .filter((row) => {
+      const semRange = semesterDateRanges.get(Number(row.plan_id));
+      if (semRange?.startDate && semRange?.endDate) {
+        const sessionDateStr = String(row.session_date || date).slice(0, 10);
+        if (sessionDateStr < semRange.startDate || sessionDateStr > semRange.endDate) {
+          return false;
+        }
+      }
+      return true;
+    })
     .map((row) => {
       const holiday = holidays.some((item) =>
         holidayAppliesToScope(item, holidayScopeFromRow(row)),

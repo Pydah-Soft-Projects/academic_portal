@@ -190,7 +190,24 @@ type SectionStudent = {
 
 type PeriodMode = "subject" | "special";
 
-const SPECIAL_PERIOD_SUGGESTIONS = ["CRT", "Games", "Library", "Seminar", "Mentor", "Self Study"];
+const SPECIAL_PERIOD_SUGGESTIONS = ["Library", "Sports"];
+
+const SUBJECT_SPECIAL_CLASSES = [
+  { value: "__special__Aptitude", label: "Aptitude" },
+  { value: "__special__Soft Skills", label: "Soft Skills" },
+] as const;
+
+function resolveSpecialSubjectLabel(subjectId: string): string | null {
+  const found = SUBJECT_SPECIAL_CLASSES.find((s) => s.value === subjectId);
+  return found ? found.label : null;
+}
+
+function toSpecialSubjectValue(customLabel: string | null | undefined): string | null {
+  const norm = (customLabel || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (norm === "aptitude" || norm === "crt") return "__special__Aptitude";
+  if (norm === "softskills" || norm === "softskill") return "__special__Soft Skills";
+  return null;
+}
 const BATCH_SUGGESTIONS = ["Batch 1", "Batch 2"];
 
 function assignmentSignature(assignments: LocalAssignment[]): string {
@@ -563,7 +580,15 @@ function AllocationEditorCard({
             onChange({
               mode: "special",
               subjectId: "",
+              customLabel:
+                alloc.customLabel === "Library" || alloc.customLabel === "Sports"
+                  ? alloc.customLabel
+                  : "Library",
               entryType: "other",
+              hrmsEmployeeId: "",
+              facultyName: "",
+              facultySearch: "",
+              facultyOpen: false,
             })
           }
         >
@@ -573,24 +598,18 @@ function AllocationEditorCard({
 
       <div className="grid gap-3 sm:grid-cols-2">
         {alloc.mode === "special" ? (
-          <label className="block text-sm sm:col-span-2">
-            <span className="mb-1.5 block font-medium text-slate-700">Period name</span>
-            <input
-              className={fieldClass}
-              placeholder="e.g. CRT, Games, Library"
-              value={alloc.customLabel}
-              onChange={(e) => onChange({ customLabel: e.target.value })}
-            />
-            <div className="mt-2 flex flex-wrap gap-1.5">
+          <div className="block text-sm sm:col-span-2">
+            <span className="mb-1.5 block font-medium text-slate-700">Period Type</span>
+            <div className="grid grid-cols-2 gap-2">
               {SPECIAL_PERIOD_SUGGESTIONS.map((label) => (
                 <button
                   key={label}
                   type="button"
                   className={cn(
-                    "rounded-md border px-2 py-1 text-xs transition-colors",
+                    "rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
                     alloc.customLabel.trim().toLowerCase() === label.toLowerCase()
-                      ? "border-navy-800 bg-navy-900 text-white"
-                      : "border-border bg-white text-slate-600 hover:border-slate-300",
+                      ? "border-navy-800 bg-navy-900 text-white shadow-xs"
+                      : "border-border bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50",
                   )}
                   onClick={() => onChange({ customLabel: label })}
                 >
@@ -598,7 +617,7 @@ function AllocationEditorCard({
                 </button>
               ))}
             </div>
-          </label>
+          </div>
         ) : (
           <label className="block text-sm sm:col-span-2">
             <span className="mb-1.5 block font-medium text-slate-700">Subject</span>
@@ -607,6 +626,16 @@ function AllocationEditorCard({
               value={alloc.subjectId}
               onChange={(e) => {
                 const subjectId = e.target.value;
+                const specialLabel = resolveSpecialSubjectLabel(subjectId);
+                if (specialLabel) {
+                  onChange({
+                    subjectId,
+                    entryType: "other",
+                    facultySearch: "",
+                    facultyOpen: false,
+                  });
+                  return;
+                }
                 const subject = planner.subjects.find((s) => String(s.id) === subjectId);
                 const entryType = subject ? mapEmsTypeToEntryType(subject.type) : alloc.entryType;
                 const inferredFaculty = subjectId
@@ -632,12 +661,21 @@ function AllocationEditorCard({
               }}
             >
               <option value="">Select subject</option>
-              {planner.subjects.map((subject) => (
-                <option key={subject.id} value={subject.id}>
-                  {subject.code} — {subject.name}
-                  {subject.type ? ` (${subject.type})` : ""}
-                </option>
-              ))}
+              <optgroup label="Curriculum Subjects">
+                {planner.subjects.map((subject) => (
+                  <option key={subject.id} value={subject.id}>
+                    {subject.code} — {subject.name}
+                    {subject.type ? ` (${subject.type})` : ""}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Special Classes (Faculty Required)">
+                {SUBJECT_SPECIAL_CLASSES.map((sp) => (
+                  <option key={sp.value} value={sp.value}>
+                    {sp.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
           </label>
         )}
@@ -716,10 +754,11 @@ function AllocationEditorCard({
         )}
       </div>
 
-      {/* Faculty picker */}
+      {/* Faculty picker (only for Subject class mode; Library/Sports special periods require no faculty) */}
+      {alloc.mode === "subject" ? (
       <div className="block text-sm">
         <span className="mb-1.5 block font-medium text-slate-700">
-          Faculty {alloc.mode === "special" ? <span className="font-normal text-slate-400">(optional)</span> : null}
+          Faculty <span className="text-red-500">*</span>
         </span>
 
         {selectedFaculty && !alloc.facultyOpen ? (
@@ -818,7 +857,6 @@ function AllocationEditorCard({
             {alloc.facultySearch.trim().length < 2 ? (
               <p className="border-t border-border px-3 py-3 text-xs text-slate-500">
                 Search by name, emp no, department, division, or designation.
-                {alloc.mode === "special" ? " Faculty is optional for free/special periods." : ""}
               </p>
             ) : filteredFaculty.length === 0 ? (
               <p className="border-t border-border px-3 py-3 text-sm text-slate-500">No matching staff</p>
@@ -868,6 +906,11 @@ function AllocationEditorCard({
           </div>
         )}
       </div>
+      ) : (
+        <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          No faculty selection needed for Library / Sports periods.
+        </p>
+      )}
 
       {/* Live student count badge for this batch */}
       {isSplit ? (
@@ -1846,11 +1889,12 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
             rotationPattern: rawPattern ?? "1,2,1,2",
           };
         }
+        const specialSubjectVal = !src.subjectId ? toSpecialSubjectValue(src.customLabel) : null;
         return {
           key: `${src.subjectId || src.customLabel || defaultBatch}-${Math.random().toString(36).substring(2, 6)}`,
-          mode: Boolean(src.customLabel) && !src.subjectId ? "special" : "subject",
-          subjectId: src.subjectId ? String(src.subjectId) : "",
-          customLabel: src.customLabel || "",
+          mode: Boolean(src.customLabel) && !src.subjectId && !specialSubjectVal ? "special" : "subject",
+          subjectId: src.subjectId ? String(src.subjectId) : (specialSubjectVal || ""),
+          customLabel: specialSubjectVal ? "" : (src.customLabel || ""),
           hrmsEmployeeId: src.hrmsEmployeeId || "",
           facultyName: src.facultyName || "",
           originalFacultyHrmsId: src.hrmsEmployeeId || "",
@@ -1873,28 +1917,31 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
       setSlotAllocations([makeAlloc(b1Source, "Batch 1"), makeAlloc(b2Source, "Batch 2")]);
     } else {
       setSlotAllocations(
-        existingList.map((item, idx) => ({
-          key: `${item.subjectId || item.customLabel || idx}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
-          mode: Boolean(item.customLabel) && !item.subjectId ? "special" : "subject",
-          subjectId: item.subjectId ? String(item.subjectId) : "",
-          customLabel: item.customLabel || "",
-          hrmsEmployeeId: item.hrmsEmployeeId || "",
-          facultyName: item.facultyName || "",
-          originalFacultyHrmsId: item.hrmsEmployeeId || "",
-          originalFacultyName: item.facultyName || "",
-          originalSubjectId: item.subjectId ? String(item.subjectId) : "",
-          reasonCategory: item.reasonCategory || "",
-          changeRemarks: item.changeRemarks || "",
-          roomLabel: item.roomLabel || "",
-          batchLabel: item.batchLabel || "",
-          entryType: item.entryType || "theory",
-          facultySearch: "",
-          facultyOpen: false,
-          studentIds: item.studentIds ?? undefined,
-          studentCount: item.studentCount ?? undefined,
-          weeklyRotation: Boolean(item.weeklyRotation),
-          rotationPattern: item.rotationPattern ?? null,
-        })),
+        existingList.map((item, idx) => {
+          const specialSubjectVal = !item.subjectId ? toSpecialSubjectValue(item.customLabel) : null;
+          return {
+            key: `${item.subjectId || item.customLabel || idx}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+            mode: Boolean(item.customLabel) && !item.subjectId && !specialSubjectVal ? "special" : "subject",
+            subjectId: item.subjectId ? String(item.subjectId) : (specialSubjectVal || ""),
+            customLabel: specialSubjectVal ? "" : (item.customLabel || ""),
+            hrmsEmployeeId: item.hrmsEmployeeId || "",
+            facultyName: item.facultyName || "",
+            originalFacultyHrmsId: item.hrmsEmployeeId || "",
+            originalFacultyName: item.facultyName || "",
+            originalSubjectId: item.subjectId ? String(item.subjectId) : (specialSubjectVal || ""),
+            reasonCategory: item.reasonCategory || "",
+            changeRemarks: item.changeRemarks || "",
+            roomLabel: item.roomLabel || "",
+            batchLabel: item.batchLabel || "",
+            entryType: item.entryType || "theory",
+            facultySearch: "",
+            facultyOpen: false,
+            studentIds: item.studentIds ?? undefined,
+            studentCount: item.studentCount ?? undefined,
+            weeklyRotation: Boolean(item.weeklyRotation),
+            rotationPattern: item.rotationPattern ?? null,
+          };
+        }),
       );
     }
   };
@@ -2012,13 +2059,10 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
 
       if (alloc.mode === "special") {
         const customLabel = alloc.customLabel.trim();
-        if (!customLabel) {
-          setError(`Period #${i + 1}: Free/Special period name is required (e.g. CRT, Games, Library).`);
+        if (!SPECIAL_PERIOD_SUGGESTIONS.some((s) => s.toLowerCase() === customLabel.toLowerCase())) {
+          setError(`Period #${i + 1}: Please select Library or Sports.`);
           return;
         }
-        const faculty = alloc.hrmsEmployeeId
-          ? planner.faculty.find((f) => f.hrmsEmployeeId === alloc.hrmsEmployeeId)
-          : null;
 
         newItems.push({
           dayOfWeek: dayCode,
@@ -2028,8 +2072,8 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
           subjectName: "",
           subjectTypeSnapshot: null,
           entryType: "other",
-          hrmsEmployeeId: faculty?.hrmsEmployeeId ?? (alloc.hrmsEmployeeId.trim() || ""),
-          facultyName: faculty?.name ?? (alloc.facultyName.trim() || ""),
+          hrmsEmployeeId: "",
+          facultyName: "",
           roomLabel: alloc.roomLabel.trim(),
           batchLabel: bLabel,
           customLabel,
@@ -2039,35 +2083,30 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
           rotationPattern: isSplit && weeklyRotation ? rotationPattern.join(",") : null,
         });
       } else {
-        const subject = planner.subjects.find((s) => String(s.id) === alloc.subjectId);
+        const specialLabel = resolveSpecialSubjectLabel(alloc.subjectId);
+        const subject = specialLabel
+          ? null
+          : planner.subjects.find((s) => String(s.id) === alloc.subjectId);
         const faculty = planner.faculty.find((f) => f.hrmsEmployeeId === alloc.hrmsEmployeeId);
 
-        if (!subject || !faculty) {
+        if ((!specialLabel && !subject) || !faculty) {
           setError(`Period #${i + 1}: Both Subject and Faculty are required.`);
           return;
         }
 
-        // If shifting from an existing faculty, preserve any entered reason & remarks
-        const isShift = Boolean(
-          alloc.originalFacultyHrmsId &&
-          faculty.hrmsEmployeeId &&
-          alloc.originalFacultyHrmsId.trim() !== faculty.hrmsEmployeeId.trim() &&
-          (!alloc.originalSubjectId || alloc.originalSubjectId === String(subject.id))
-        );
-
         newItems.push({
           dayOfWeek: dayCode,
           timingSlotId: selected.slotId,
-          subjectId: subject.id,
-          subjectCode: subject.code,
-          subjectName: subject.name,
-          subjectTypeSnapshot: subject.type ?? null,
+          subjectId: subject ? subject.id : null,
+          subjectCode: subject ? subject.code : "",
+          subjectName: subject ? subject.name : "",
+          subjectTypeSnapshot: subject ? (subject.type ?? null) : null,
           entryType: alloc.entryType,
           hrmsEmployeeId: faculty.hrmsEmployeeId,
           facultyName: faculty.name,
           roomLabel: alloc.roomLabel.trim(),
           batchLabel: bLabel,
-          customLabel: "",
+          customLabel: specialLabel || "",
           studentIds: assignedStudentIds,
           studentCount: assignedStudentCount,
           weeklyRotation: isSplit ? weeklyRotation : false,
