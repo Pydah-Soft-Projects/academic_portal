@@ -131,6 +131,23 @@ export function AcademicFilterBar({
   const isGlobalScope = authorization?.scope?.isGlobal ?? true;
   const showAllColleges = isGlobalScope && (masters?.colleges.length ?? 0) > 1;
 
+  const visibleAcademicYears = useMemo(() => {
+    const allYears = masters?.academicYears ?? [];
+    if (allYears.length === 0) return [];
+    const activeLabel = allYears.find((y) => y.isActive)?.label || filters.academicYear || "";
+    const activeMatch = String(activeLabel).match(/(\d{4})/);
+    const activeStart = activeMatch ? Number(activeMatch[1]) : new Date().getFullYear();
+    const minStart = activeStart - 4;
+    const maxStart = activeStart + 4;
+    const filtered = allYears.filter((y) => {
+      const m = String(y.label || "").match(/(\d{4})/);
+      if (!m) return true;
+      const sy = Number(m[1]);
+      return (sy >= minStart && sy <= maxStart) || y.label === filters.academicYear;
+    });
+    return filtered.length > 0 ? filtered : allYears;
+  }, [masters?.academicYears, filters.academicYear]);
+
   const coursesForCollege = useMemo(() => {
     if (!masters) return [];
     let list =
@@ -386,12 +403,12 @@ export function AcademicFilterBar({
                   disabled={loading || !masters}
                   onChange={(e) => setFilters({ academicYear: e.target.value })}
                 >
-                  {(masters?.academicYears ?? []).length === 0 ? (
+                  {visibleAcademicYears.length === 0 ? (
                     <option value={filters.academicYear || "2026-2027"}>
                       {filters.academicYear || "2026-2027"}
                     </option>
                   ) : (
-                    (masters?.academicYears ?? []).map((year) => (
+                    visibleAcademicYears.map((year) => (
                       <option key={year.id} value={year.label}>
                         {year.label}
                       </option>
@@ -665,12 +682,12 @@ export function AcademicFilterBar({
             disabled={loading || !masters}
             onChange={(e) => setFilters({ academicYear: e.target.value })}
           >
-            {(masters?.academicYears ?? []).length === 0 ? (
+            {visibleAcademicYears.length === 0 ? (
               <option value={filters.academicYear || "2026-2027"}>
                 {filters.academicYear || "2026-2027"}
               </option>
             ) : (
-              (masters?.academicYears ?? []).map((year) => (
+              visibleAcademicYears.map((year) => (
                 <option key={year.id} value={year.label}>
                   {year.label}
                 </option>
