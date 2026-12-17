@@ -48,7 +48,10 @@ staffRouter.get(
   requirePermission("faculty.view", "workload.view"),
   async (req: AuthedRequest, res, next) => {
     try {
+      const authz = getAuthz(req);
       const collegeNames = await scopedCollegeNames(req);
+      const collegeIds = authz.scope.isGlobal ? undefined : (authz.scope.collegeIds ?? undefined);
+      const branchIds = authz.scope.isGlobal ? undefined : (authz.scope.branchIds ?? undefined);
       const data = await getStaffOverview({
         date: str(req.query.date),
         search: str(req.query.search || req.query.q),
@@ -58,6 +61,8 @@ staffRouter.get(
         status: str(req.query.status),
         hasSlots: (str(req.query.hasSlots) ?? "all") as "all" | "yes" | "no",
         collegeNames,
+        collegeIds,
+        branchIds,
         page: num(req.query.page),
         pageSize: num(req.query.pageSize),
       });

@@ -127,6 +127,8 @@ export type StaffOverviewFilters = {
   status?: string;
   hasSlots?: "all" | "yes" | "no";
   collegeNames?: string[];
+  collegeIds?: number[];
+  branchIds?: number[];
   page?: number;
   pageSize?: number;
 };
@@ -351,6 +353,8 @@ async function loadDailyStaffOverviewPool(
   selectedDate: string,
   dayCode: string,
   collegeNames?: string[],
+  collegeIds?: number[],
+  branchIds?: number[],
 ): Promise<{
   allItems: StaffOverviewItem[];
   colleges: string[];
@@ -361,16 +365,92 @@ async function loadDailyStaffOverviewPool(
   // 1. Load base staff list
   const baseStaff = await loadBaseStaffRows();
 
-  // Filter by college scope if present
+  // Filter by college scope if present (non-global users)
   let scopedStaff = baseStaff;
-  if (collegeNames?.length) {
-    const allowed = new Set(
-      collegeNames.map((n) => n.trim().toLowerCase()).filter(Boolean),
+  if (collegeNames !== undefined || collegeIds !== undefined) {
+    const allowedNames = new Set(
+      (collegeNames ?? []).map((n) => n.trim().toLowerCase()).filter(Boolean),
     );
-    scopedStaff = scopedStaff.filter((r) => {
-      const college = r.college.trim().toLowerCase();
-      return college && college !== "—" && allowed.has(college);
-    });
+    const collegeStaffIds = new Set<number>();
+    if (collegeIds && collegeIds.length > 0) {
+      const cPlaceholders = collegeIds.map(() => "?").join(",");
+      const cStaffRows = await queryAcademic<(RowDataPacket & { staff_id: number })[]>(
+        `SELECT DISTINCT te.faculty_staff_link_id AS staff_id
+         FROM ap_timetable_entries te
+         JOIN ap_timetable_plans p ON p.id = te.plan_id
+         WHERE p.college_id IN (${cPlaceholders}) AND te.faculty_staff_link_id IS NOT NULL
+         UNION
+         SELECT DISTINCT cs.faculty_staff_link_id AS staff_id
+         FROM ap_class_sessions cs
+         WHERE cs.college_id IN (${cPlaceholders}) AND cs.faculty_staff_link_id IS NOT NULL`,
+        [...collegeIds, ...collegeIds],
+      ).catch(() => []);
+      for (const r of cStaffRows) collegeStaffIds.add(Number(r.staff_id));
+    }
+
+    if (allowedNames.size === 0 && collegeStaffIds.size === 0) {
+      scopedStaff = [];
+    } else {
+      scopedStaff = scopedStaff.filter((r) => {
+        const college = r.college.trim().toLowerCase();
+        const division = r.division.trim().toLowerCase();
+        if (college && college !== "—" && allowedNames.has(college)) return true;
+        if (division && division !== "—" && allowedNames.has(division)) return true;
+        if (r.staffLinkId != null && collegeStaffIds.has(r.staffLinkId)) return true;
+        return false;
+      });
+    }
+  }
+
+  // Filter by branch / department scope if present (e.g. HOD restricted to specific branches)
+  if (branchIds !== undefined) {
+    if (branchIds.length === 0) {
+      scopedStaff = [];
+    } else {
+      const bPlaceholders = branchIds.map(() => "?").join(",");
+      const [branchMetaRows, branchStaffRows] = await Promise.all([
+        queryStudent<(RowDataPacket & { id: number; name: string; code: string | null })[]>(
+          `SELECT id, name, code FROM course_branches WHERE id IN (${bPlaceholders})`,
+          branchIds,
+        ).catch(() => []),
+        queryAcademic<(RowDataPacket & { staff_id: number })[]>(
+          `SELECT DISTINCT te.faculty_staff_link_id AS staff_id
+           FROM ap_timetable_entries te
+           JOIN ap_timetable_plans p ON p.id = te.plan_id
+           WHERE p.branch_id IN (${bPlaceholders}) AND te.faculty_staff_link_id IS NOT NULL
+           UNION
+           SELECT DISTINCT cs.faculty_staff_link_id AS staff_id
+           FROM ap_class_sessions cs
+           WHERE cs.branch_id IN (${bPlaceholders}) AND cs.faculty_staff_link_id IS NOT NULL
+           UNION
+           SELECT DISTINCT fa.faculty_staff_link_id AS staff_id
+           FROM ap_faculty_assignments fa
+           WHERE fa.branch_id IN (${bPlaceholders}) AND fa.faculty_staff_link_id IS NOT NULL`,
+          [...branchIds, ...branchIds, ...branchIds],
+        ).catch(() => []),
+      ]);
+
+      const branchStaffIds = new Set(branchStaffRows.map((r) => Number(r.staff_id)));
+      const branchTokens = new Set<string>();
+      for (const b of branchMetaRows) {
+        const bName = String(b.name || "").trim().toLowerCase();
+        const bCode = String(b.code || "").trim().toLowerCase();
+        if (bName) branchTokens.add(bName);
+        if (bCode) branchTokens.add(bCode);
+      }
+
+      scopedStaff = scopedStaff.filter((r) => {
+        if (r.staffLinkId != null && branchStaffIds.has(r.staffLinkId)) return true;
+        const dept = r.department.trim().toLowerCase();
+        if (!dept || dept === "—") return false;
+        for (const tok of branchTokens) {
+          if (dept === tok || (tok.length >= 2 && (dept.includes(tok) || tok.includes(dept)))) {
+            return true;
+          }
+        }
+        return false;
+      });
+    }
   }
 
   const [dayA, dayB] = dayCodeQueryPair(dayCode);
@@ -1119,7 +1199,13 @@ export async function getStaffOverview(filters: StaffOverviewFilters = {}) {
   const pageSize = Math.min(100, Math.max(1, Number(filters.pageSize) || 25));
 
   const { allItems, divisions, departments, designations } =
-    await loadDailyStaffOverviewPool(selectedDate, dayCode, filters.collegeNames);
+    await loadDailyStaffOverviewPool(
+      selectedDate,
+      dayCode,
+      filters.collegeNames,
+      filters.collegeIds,
+      filters.branchIds,
+    );
 
   // 1. Calculate overall global KPIs across all items (entire college scope)
   const globalTotalStaff = allItems.length;
