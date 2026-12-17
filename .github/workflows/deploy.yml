@@ -117,9 +117,9 @@ jobs:
           if [ ! -d node_modules ] || [ "${CURRENT_HASH}" != "${PREV_HASH}" ]; then
             echo "==> Installing backend dependencies (lockfile changed or node_modules missing)..."
             if [ -f package-lock.json ]; then
-              npm ci --omit=dev
+              npm i --omit=dev
             else
-              npm install --omit=dev
+              npm i --omit=dev
             fi
             echo "${CURRENT_HASH}" > "${LOCK_HASH_FILE}"
           else
@@ -139,9 +139,9 @@ jobs:
           if [ ! -d node_modules ] || [ "${FE_CURRENT_HASH}" != "${FE_PREV_HASH}" ]; then
             echo "==> Installing frontend dependencies (lockfile changed or node_modules missing)..."
             if [ -f package-lock.json ]; then
-              npm ci --omit=dev
+              npm i --omit=dev
             else
-              npm install --omit=dev
+              npm i --omit=dev
             fi
             echo "${FE_CURRENT_HASH}" > "${FE_LOCK_HASH_FILE}"
           else
