@@ -98,7 +98,7 @@ function requiredPermissionsForPath(pathname: string): string[] | null {
     return ["dashboard.view", "faculty.view", "my_timetable.view", "workload.view"];
   }
   if (pathname.startsWith("/class-teacher-assignment")) {
-    return ["timetable.view", "mentoring.view", "students.view"];
+    return ["timetable.view", "timetable.edit", "workload.view"];
   }
 
   return bestMatch?.permissions ?? null;

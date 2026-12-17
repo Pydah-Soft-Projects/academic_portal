@@ -498,24 +498,14 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
                   "flex h-[40px] w-[40px] items-center justify-center rounded-full overflow-hidden text-[14px] font-bold shadow-xs transition hover:opacity-90",
                   canOpenProfile ? "cursor-pointer" : "cursor-default",
                 )}
-                style={
-                  user?.profilePhoto
-                    ? undefined
-                    : {
-                      backgroundColor: "var(--primary-light, #EAF4FB)",
-                      color: "var(--primary, #123B63)",
-                    }
-                }
+                style={{
+                  backgroundColor: "var(--primary-light, #EAF4FB)",
+                  color: "var(--primary, #123B63)",
+                }}
                 title={`${user?.name || "User"} (${roleLabel || user?.email || user?.username || "Staff"})`}
                 aria-label="Profile"
               >
-                {user?.profilePhoto ? (
-                  <img
-                    src={user.profilePhoto}
-                    alt={user?.name || "Profile"}
-                    className="h-full w-full object-cover"
-                  />
-                ) : user?.name ? (
+                {user?.name ? (
                   user.name.trim().charAt(0).toUpperCase()
                 ) : (
                   <UserRound size={18} strokeWidth={2} />
@@ -547,22 +537,12 @@ export function Sidebar({ open, collapsed, onClose, onToggleCollapsed }: Props) 
               >
                 <span
                   className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-full text-[14px] font-bold overflow-hidden"
-                  style={
-                    user?.profilePhoto
-                      ? undefined
-                      : {
-                        backgroundColor: "var(--primary-light, #EAF4FB)",
-                        color: "var(--primary, #123B63)",
-                      }
-                  }
+                  style={{
+                    backgroundColor: "var(--primary-light, #EAF4FB)",
+                    color: "var(--primary, #123B63)",
+                  }}
                 >
-                  {user?.profilePhoto ? (
-                    <img
-                      src={user.profilePhoto}
-                      alt={user?.name || "Profile"}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : user?.name ? (
+                  {user?.name ? (
                     user.name.trim().charAt(0).toUpperCase()
                   ) : (
                     <UserRound size={18} strokeWidth={2} />

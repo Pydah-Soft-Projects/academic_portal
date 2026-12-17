@@ -334,7 +334,10 @@ export async function getSubjectTeacherDashboardData(
           tp.college_id,
           tp.course_id,
           tp.branch_id,
-          MAX(ts.slot_type) AS slot_type,
+          CASE
+            WHEN MAX(CASE WHEN LOWER(COALESCE(te.subject_type_snapshot, '')) = 'lab' OR te.entry_type = 'lab' THEN 1 ELSE 0 END) = 1 THEN 'lab'
+            ELSE COALESCE(MAX(ts.slot_type), 'theory')
+          END AS slot_type,
           COUNT(te.id) AS entry_count
         FROM ap_timetable_entries te
         INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
@@ -363,7 +366,10 @@ export async function getSubjectTeacherDashboardData(
           tp.college_id,
           tp.course_id,
           tp.branch_id,
-          MAX(ts.slot_type) AS slot_type,
+          CASE
+            WHEN MAX(CASE WHEN LOWER(COALESCE(te.subject_type_snapshot, '')) = 'lab' OR te.entry_type = 'lab' THEN 1 ELSE 0 END) = 1 THEN 'lab'
+            ELSE COALESCE(MAX(ts.slot_type), 'theory')
+          END AS slot_type,
           COUNT(te.id) AS entry_count
         FROM ap_timetable_entries te
         INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id

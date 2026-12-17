@@ -243,7 +243,7 @@ async function loadPublishedAssignments(filters: WorkloadFilters, facultyStaffLi
     : "";
   const queryParams = facultyStaffLinkId ? [...params, facultyStaffLinkId] : params;
 
-  return queryAcademic<AssignmentRow[]>(
+  const rows = await queryAcademic<AssignmentRow[]>(
     `
     SELECT
       sl.id AS staff_link_id,
@@ -288,6 +288,37 @@ async function loadPublishedAssignments(filters: WorkloadFilters, facultyStaffLi
     `,
     queryParams,
   );
+
+  if (rows.length === 0) return rows;
+
+  const planScopeMap = new Map<number, PlanDateScope>();
+  for (const row of rows) {
+    const planId = Number(row.plan_id);
+    if (!planScopeMap.has(planId)) {
+      planScopeMap.set(planId, {
+        id: planId,
+        college_id: Number(row.college_id),
+        course_id: Number(row.course_id),
+        academic_year_label: row.academic_year_label,
+        batch: row.batch ?? null,
+        year_of_study: row.year_of_study ?? null,
+        semester_number: row.semester_number ?? null,
+      });
+    }
+  }
+
+  const dateRanges = await loadSemesterDateRangesForPlans([...planScopeMap.values()]);
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+  }).format(new Date());
+
+  return rows.filter((row) => {
+    const range = dateRanges.get(Number(row.plan_id));
+    if (!range) return true;
+    if (range.startDate && today < range.startDate) return false;
+    if (range.endDate && today > range.endDate) return false;
+    return true;
+  });
 }
 
 function mapAssignment(row: AssignmentRow, catalog?: CatalogMaps) {

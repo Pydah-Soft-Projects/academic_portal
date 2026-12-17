@@ -103,7 +103,7 @@ export function MySubjectsView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [subjectScope, setSubjectScope] = useState<"all" | "active" | "old">("all");
+  const [subjectScope, setSubjectScope] = useState<"all" | "active" | "old">("active");
   const [typeFilter, setTypeFilter] = useState<"all" | "theory" | "lab">("all");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [selectedAttendanceSubject, setSelectedAttendanceSubject] = useState<SubjectItem | null>(null);

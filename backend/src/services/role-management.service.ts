@@ -217,9 +217,75 @@ export async function ensureMaterialsPermissions() {
   }
 }
 
+let lessonPlanPermissionsEnsured = false;
+export async function ensureLessonPlanPermissions() {
+  if (lessonPlanPermissionsEnsured) return;
+  try {
+    const existing = await queryAcademic<(RowDataPacket & { permission_key: string })[]>(
+      `SELECT permission_key FROM ap_permissions WHERE permission_key IN ('lesson_plan.view', 'lesson_plan.edit')`,
+    );
+    const existingSet = new Set(existing.map((r) => String(r.permission_key)));
+
+    const meta = [
+      {
+        key: "lesson_plan.view",
+        module: "academics",
+        action: "view",
+        displayName: "View Lesson Plans",
+        description: "Access the Lesson Planning page and view subject lesson plans",
+      },
+      {
+        key: "lesson_plan.edit",
+        module: "academics",
+        action: "edit",
+        displayName: "Create & Edit Lesson Plans",
+        description: "Create, update, and delete unit/experiment lesson plans for assigned subjects",
+      },
+    ];
+
+    for (const m of meta) {
+      await executeAcademic(
+        `INSERT INTO ap_permissions (permission_key, module, action, display_name, description, is_active)
+         VALUES (?, ?, ?, ?, ?, 1)
+         ON DUPLICATE KEY UPDATE display_name = VALUES(display_name), description = VALUES(description), is_active = 1`,
+        [m.key, m.module, m.action, m.displayName, m.description],
+      );
+    }
+
+    const newlyAddedKeys = meta.map((m) => m.key).filter((k) => !existingSet.has(k));
+    if (newlyAddedKeys.length > 0) {
+      const defaultRoles = ["super_admin", "principal", "vice_principal", "hod", "class_teacher", "staff"];
+      for (const roleKey of defaultRoles) {
+        const roles = await queryAcademic<RoleRow[]>(
+          `SELECT id FROM ap_roles WHERE role_key = ? LIMIT 1`,
+          [roleKey],
+        );
+        if (!roles[0]) continue;
+        const roleId = roles[0].id;
+        for (const pKey of newlyAddedKeys) {
+          const perms = await queryAcademic<{ id: number }[]>(
+            `SELECT id FROM ap_permissions WHERE permission_key = ? LIMIT 1`,
+            [pKey],
+          );
+          if (!perms[0]) continue;
+          await executeAcademic(
+            `INSERT IGNORE INTO ap_role_permissions (role_id, permission_id) VALUES (?, ?)`,
+            [roleId, perms[0].id],
+          );
+        }
+      }
+    }
+
+    lessonPlanPermissionsEnsured = true;
+  } catch {
+    // best-effort
+  }
+}
+
 export async function listPermissionsCatalog(): Promise<PermissionDto[]> {
   await ensureTimetableRequestPermissions();
   await ensureMaterialsPermissions();
+  await ensureLessonPlanPermissions();
   const rows = await queryAcademic<
     (RowDataPacket & {
       id: number;

@@ -22,6 +22,7 @@ import {
   MessageSquare,
   FileSpreadsheet,
   FolderUp,
+  ListChecks,
 } from "lucide-react";
 
 export type NavItem = {
@@ -77,7 +78,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Class Teacher Assignment",
         href: "/class-teacher-assignment",
         icon: UserCheck,
-        permissions: ["timetable.view", "mentoring.view", "students.view"],
+        permissions: ["timetable.view", "timetable.edit", "workload.view"],
       },
     ],
   },
@@ -96,6 +97,24 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/materials",
         icon: FolderUp,
         permissions: ["materials.view", "materials.upload"],
+      },
+      {
+        label: "Lesson Planning",
+        href: "/lesson-planning",
+        icon: ListChecks,
+        permissions: [
+          "lesson_plan.view",
+          "lesson_plan.edit",
+          "my_timetable.view",
+          "dashboard.view",
+          "timetable.view",
+          "combined_timetable.view",
+          "faculty.view",
+          "workload.view",
+          "reports.view",
+          "settings.view",
+          "attendance_analytics.view",
+        ],
       },
       {
         label: "My Achievements",
@@ -315,13 +334,13 @@ export const TEACHING_STAFF_NAV_HREFS = new Set([
   "/staff",
   "/my-subjects",
   "/materials",
+  "/lesson-planning",
   "/my-timetable",
   "/attendance-posting",
   "/subject-attendance",
   "/internal-marks",
   "/requests",
   "/timetable-requests",
-  "/class-teacher-assignment",
   "/mentoring-risks",
   "/staff/me",
 ]);
