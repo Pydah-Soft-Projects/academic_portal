@@ -44,6 +44,8 @@ export type TimetableOverviewClass = {
   planId: number | null;
   versionNo: number | null;
   updatedAt: string | null;
+  attentionCount?: number;
+  needsAttention?: boolean;
   classTeacher?: {
     facultyStaffLinkId: number;
     facultyName: string;
@@ -60,6 +62,7 @@ export type TimetableOverviewYearSem = {
   published: number;
   drafted: number;
   pending: number;
+  attentionNeeded?: number;
   classes: TimetableOverviewClass[];
 };
 
@@ -71,6 +74,7 @@ export type TimetableOverviewCollege = {
   publishedCount: number;
   draftedCount: number;
   pendingCount: number;
+  attentionNeededCount?: number;
   yearSemBreakdown: TimetableOverviewYearSem[];
 };
 
@@ -83,6 +87,7 @@ export type TimetableOverviewData = {
     totalPublished: number;
     totalDrafted: number;
     totalPending: number;
+    totalAttentionNeeded?: number;
   };
 };
 
@@ -123,7 +128,7 @@ export function CollegeTimetablesOverview({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "published" | "drafted" | "pending">("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "published" | "drafted" | "pending" | "attention">("all");
   const [expandedYearSems, setExpandedYearSems] = useState<Set<string>>(new Set());
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [assignSection, setAssignSection] = useState<TargetSectionScope | null>(null);
@@ -246,12 +251,14 @@ export function CollegeTimetablesOverview({
             const pub = validClasses.filter((c) => c.status === "published").length;
             const draft = validClasses.filter((c) => c.status === "drafted").length;
             const pend = validClasses.filter((c) => c.status === "pending").length;
+            const attn = validClasses.filter((c) => Boolean(c.needsAttention)).length;
             return {
               ...ys,
               total: validClasses.length,
               published: pub,
               drafted: draft,
               pending: pend,
+              attentionNeeded: attn,
               classes: validClasses,
             };
           })
@@ -261,6 +268,7 @@ export function CollegeTimetablesOverview({
         const pubCount = validYearSems.reduce((acc, ys) => acc + ys.published, 0);
         const draftCount = validYearSems.reduce((acc, ys) => acc + ys.drafted, 0);
         const pendCount = validYearSems.reduce((acc, ys) => acc + ys.pending, 0);
+        const attnCount = validYearSems.reduce((acc, ys) => acc + (ys.attentionNeeded || 0), 0);
 
         return {
           ...col,
@@ -268,6 +276,7 @@ export function CollegeTimetablesOverview({
           publishedCount: pubCount,
           draftedCount: draftCount,
           pendingCount: pendCount,
+          attentionNeededCount: attnCount,
           yearSemBreakdown: validYearSems,
         };
       })
@@ -294,12 +303,14 @@ export function CollegeTimetablesOverview({
     const totalPublished = sanitizedColleges.reduce((acc, c) => acc + c.publishedCount, 0);
     const totalDrafted = sanitizedColleges.reduce((acc, c) => acc + c.draftedCount, 0);
     const totalPending = sanitizedColleges.reduce((acc, c) => acc + c.pendingCount, 0);
+    const totalAttentionNeeded = sanitizedColleges.reduce((acc, c) => acc + (c.attentionNeededCount || 0), 0);
     return {
       totalColleges,
       totalClasses,
       totalPublished,
       totalDrafted,
       totalPending,
+      totalAttentionNeeded,
     };
   }, [sanitizedColleges]);
 
@@ -316,7 +327,9 @@ export function CollegeTimetablesOverview({
         const displayYearSems = col.yearSemBreakdown
           .map((ys) => {
             const matchingClasses = ys.classes.filter((c) => {
-              if (statusFilter !== "all" && c.status !== statusFilter) {
+              if (statusFilter === "attention") {
+                if (!c.needsAttention) return false;
+              } else if (statusFilter !== "all" && c.status !== statusFilter) {
                 return false;
               }
               if (q && !colMatchesSearch) {
@@ -412,7 +425,7 @@ export function CollegeTimetablesOverview({
       {/* KPI Stat Cards & Overall Progress */}
       <div className="rounded-xl border border-slate-200 bg-gradient-to-br from-white via-slate-50/50 to-indigo-50/20 p-4 shadow-sm">
         {/* 4 Interactive Metric Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {/* Card 1: Total Colleges & Classes */}
           <button
             type="button"
@@ -591,6 +604,51 @@ export function CollegeTimetablesOverview({
               )}
             </div>
           </button>
+
+          {/* Card 5: Attention Needed */}
+          <button
+            type="button"
+            onClick={() => setStatusFilter((prev) => (prev === "attention" ? "all" : "attention"))}
+            aria-pressed={statusFilter === "attention"}
+            className={`group relative text-left rounded-lg border p-3.5 shadow-xs transition-all duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-600 ${
+              statusFilter === "attention"
+                ? "border-orange-600 bg-orange-50/90 ring-2 ring-orange-500/40 shadow-md -translate-y-0.5"
+                : "border-orange-200/80 bg-orange-50/30 hover:bg-orange-50/70 hover:border-orange-400 hover:shadow-md hover:-translate-y-0.5"
+            }`}
+          >
+            <div className="flex items-center justify-between text-orange-700">
+              <span className="text-xs font-semibold uppercase tracking-wider group-hover:text-orange-900 transition-colors">
+                Attention Needed
+              </span>
+              <div
+                className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
+                  statusFilter === "attention"
+                    ? "bg-orange-200 text-orange-900"
+                    : "bg-orange-100/70 text-orange-600 group-hover:bg-orange-200/70"
+                }`}
+              >
+                <AlertCircle className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="mt-2 flex items-baseline gap-2">
+              <span className="text-2xl font-extrabold text-orange-900">{summary.totalAttentionNeeded}</span>
+              <span className="text-xs font-semibold text-orange-700 bg-orange-100/90 px-1.5 py-0.5 rounded">
+                timetables
+              </span>
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-orange-800">
+              <span>Legacy / invalid special periods</span>
+              {statusFilter === "attention" ? (
+                <span className="inline-flex items-center gap-1 font-bold text-orange-900 bg-orange-200/90 px-1.5 py-0.5 rounded text-[10px]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-orange-600 animate-pulse" /> Active Filter
+                </span>
+              ) : (
+                <span className="text-[10px] text-orange-600/80 group-hover:text-orange-800 transition-colors font-medium">
+                  Click to filter
+                </span>
+              )}
+            </div>
+          </button>
         </div>
 
         {/* Global Progress Strip */}
@@ -675,6 +733,17 @@ export function CollegeTimetablesOverview({
             }`}
           >
             Needs Config ({summary.totalPending})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter((prev) => (prev === "attention" ? "all" : "attention"))}
+            className={`rounded-md px-2.5 py-1 font-medium transition cursor-pointer ${
+              statusFilter === "attention"
+                ? "bg-white text-orange-800 shadow-xs font-bold"
+                : "text-slate-600 hover:text-orange-700"
+            }`}
+          >
+            Attention Needed ({summary.totalAttentionNeeded})
           </button>
         </div>
 
@@ -1256,19 +1325,30 @@ export function CollegeTimetablesOverview({
                                                       )}
                                                     </td>
                                                     <td className="py-2.5 px-3 text-center">
-                                                      {cls.status === "published" ? (
-                                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                                                          <CheckCircle2 className="h-3 w-3 text-emerald-600" /> Published
-                                                        </span>
-                                                      ) : cls.status === "drafted" ? (
-                                                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                                                          <Clock className="h-3 w-3 text-amber-600" /> Drafted
-                                                        </span>
-                                                      ) : (
-                                                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
-                                                          <AlertCircle className="h-3 w-3 text-rose-600" /> Needs Config
-                                                        </span>
-                                                      )}
+                                                      <div className="inline-flex flex-wrap items-center justify-center gap-1">
+                                                        {cls.status === "published" ? (
+                                                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                                                            <CheckCircle2 className="h-3 w-3 text-emerald-600" /> Published
+                                                          </span>
+                                                        ) : cls.status === "drafted" ? (
+                                                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                                                            <Clock className="h-3 w-3 text-amber-600" /> Drafted
+                                                          </span>
+                                                        ) : (
+                                                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800">
+                                                            <AlertCircle className="h-3 w-3 text-rose-600" /> Needs Config
+                                                          </span>
+                                                        )}
+                                                        {cls.needsAttention ? (
+                                                          <span
+                                                            className="inline-flex items-center gap-1 rounded-full bg-orange-100 border border-orange-300 px-2 py-0.5 text-[10px] font-bold text-orange-900"
+                                                            title={`${cls.attentionCount || 1} special period slot(s) need attention`}
+                                                          >
+                                                            <AlertCircle className="h-3 w-3 text-orange-600" />
+                                                            Attention ({cls.attentionCount || 1})
+                                                          </span>
+                                                        ) : null}
+                                                      </div>
                                                     </td>
                                                     <td className="py-2.5 px-3 text-right">
                                                       {onSelectClass ? (

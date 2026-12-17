@@ -3473,6 +3473,13 @@ export function FacultyInternalMarksView() {
                                                           ? ` (${sec.submission.studentCount} students)`
                                                           : ""}
                                                       </span>
+                                                    ) : sec.submission?.status === "returned" ? (
+                                                      <span className="text-amber-700 font-medium flex items-center gap-1">
+                                                        <RotateCcw className="h-3 w-3" /> Returned for Edit
+                                                        {sec.submission.studentCount > 0
+                                                          ? ` (${sec.submission.studentCount} students)`
+                                                          : ""}
+                                                      </span>
                                                     ) : sec.submission?.status === "draft" ? (
                                                       <span className="text-blue-700 font-medium flex items-center gap-1">
                                                         <Clock className="h-3 w-3" /> Draft saved
@@ -3493,6 +3500,27 @@ export function FacultyInternalMarksView() {
                                               </div>
 
                                               <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+                                                {isSecPosted &&
+                                                  sec.submission &&
+                                                  sec.submission.status !== "forwarded_to_ems" && (
+                                                    <Button
+                                                      size="sm"
+                                                      variant="secondary"
+                                                      className="h-7 text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
+                                                      onClick={() =>
+                                                        setApprovalDialog({
+                                                          open: true,
+                                                          submissionId: sec.submission!.id,
+                                                          action: "return",
+                                                          comments: "",
+                                                          busy: false,
+                                                        })
+                                                      }
+                                                    >
+                                                      <RotateCcw className="h-3.5 w-3.5 mr-1" />
+                                                      Send Back for Edit
+                                                    </Button>
+                                                  )}
                                                 <Button
                                                   size="sm"
                                                   variant={isSecPosted ? "secondary" : "primary"}

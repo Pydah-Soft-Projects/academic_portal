@@ -594,7 +594,15 @@ internalMarksRouter.post(
       }
 
       const authz = getAuthz(req);
-      const canAccessApprovals =
+      const submissionId = Number(req.params.id);
+      const { action, comments } = req.body;
+
+      if (!submissionId || !["approve", "reject", "return", "forward_to_ems"].includes(action)) {
+        res.status(400).json({ message: "Valid submission ID and action (approve, reject, return, forward_to_ems) are required" });
+        return;
+      }
+
+      const isApprover =
         authz.scope.isGlobal ||
         authz.roleKeys.some((k) =>
           [
@@ -606,20 +614,17 @@ internalMarksRouter.post(
             "vice-principal",
           ].includes(k.toLowerCase())
         );
+      const isHod = authz.roleKeys.some((k) => k.toLowerCase() === "hod");
 
-      if (!canAccessApprovals) {
+      // HODs can return submitted marks back to staff for editing within their branch scope;
+      // approving, rejecting, and forwarding to EMS remain restricted to Principal / Vice Principal / Admin.
+      if (!isApprover && !(isHod && action === "return")) {
         res.status(403).json({
           message:
-            "Approving, returning, or rejecting submissions is restricted to Principal, Vice Principal, and Administrators.",
+            action === "return"
+              ? "Returning submissions is restricted to HOD, Principal, Vice Principal, and Administrators."
+              : "Approving, rejecting, or forwarding submissions is restricted to Principal, Vice Principal, and Administrators.",
         });
-        return;
-      }
-
-      const submissionId = Number(req.params.id);
-      const { action, comments } = req.body;
-
-      if (!submissionId || !["approve", "reject", "return", "forward_to_ems"].includes(action)) {
-        res.status(400).json({ message: "Valid submission ID and action (approve, reject, return, forward_to_ems) are required" });
         return;
       }
 

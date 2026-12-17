@@ -3941,27 +3941,37 @@ export async function getStudentsForMarksEntry(params: {
     }
   }
 
-  // Resolve target batch from explicit param, EMS exam, or assignment cycle window
+  // Resolve target batch & semester from explicit param, EMS exam, or assignment cycle window
   let targetBatch = params.batch ? params.batch.trim() : "";
-  if (!targetBatch && examId != null && examId > 0) {
-    const ebRows = await queryExam<(RowDataPacket & { batch: string | null })[]>(
-      `SELECT batch FROM exams WHERE id = ? LIMIT 1`,
+  let targetSemester = params.semester ?? null;
+  if ((!targetBatch || !targetSemester) && examId != null && examId > 0) {
+    const ebRows = await queryExam<(RowDataPacket & { batch: string | null; semester: number | null })[]>(
+      `SELECT batch, semester FROM exams WHERE id = ? LIMIT 1`,
       [examId],
     ).catch(() => []);
-    if (ebRows[0]?.batch) targetBatch = String(ebRows[0].batch).trim();
+    if (!targetBatch && ebRows[0]?.batch) targetBatch = String(ebRows[0].batch).trim();
+    if (!targetSemester && ebRows[0]?.semester != null) targetSemester = Number(ebRows[0].semester);
   } else if (!targetBatch && examId != null && examId < 0) {
-    const awRows = await queryAcademic<(RowDataPacket & { batch: string | null })[]>(
+    const awRows = await queryAcademic<(RowDataPacket & { batch: string | null; semester: number | null })[]>(
       `SELECT batch FROM ap_assignment_cycle_windows WHERE synthetic_exam_id = ? LIMIT 1`,
       [examId],
     ).catch(() => []);
     if (awRows[0]?.batch) targetBatch = String(awRows[0].batch).trim();
+  }
+  if (!targetSemester) {
+    const smeSemRows = await queryExam<(RowDataPacket & { semester: number | null })[]>(
+      `SELECT semester FROM subject_mapping_entries WHERE collegeId = ? AND courseId = ? AND branchId = ? AND subjectId = ? AND semester IS NOT NULL LIMIT 1`,
+      [params.collegeId, params.courseId, params.branchId, params.subjectId],
+    ).catch(() => []);
+    if (smeSemRows[0]?.semester != null) targetSemester = Number(smeSemRows[0].semester);
   }
 
   // 5. Query students from student database
   const whereStud: string[] = ["s.college_id = ?", "s.course_id = ?", "s.branch_id = ?"];
   const paramsStud: unknown[] = [params.collegeId, params.courseId, params.branchId];
 
-  // When batch is known, filter strictly by batch across all semesters/years so promoted students are still included
+  // When batch is known, filter by batch so promoted students are still included,
+  // while excluding students detained in earlier semesters (below targetYear/targetSemester).
   const batchTokens = targetBatch
     ? targetBatch.split(",").map((b) => b.trim()).filter(Boolean)
     : [];
@@ -3970,6 +3980,16 @@ export async function getStudentsForMarksEntry(params: {
     paramsStud.push(...batchTokens);
   } else if (targetYear) {
     whereStud.push("s.current_year = ?");
+    paramsStud.push(targetYear);
+  }
+
+  if (targetYear && targetSemester) {
+    whereStud.push(
+      "(s.current_year IS NULL OR s.current_semester IS NULL OR (s.current_year * 10 + s.current_semester) >= ?)"
+    );
+    paramsStud.push(targetYear * 10 + targetSemester);
+  } else if (targetYear) {
+    whereStud.push("(s.current_year IS NULL OR s.current_year >= ?)");
     paramsStud.push(targetYear);
   }
 
@@ -4097,10 +4117,13 @@ export async function getStudentsForMarksEntry(params: {
           student_name: string | null;
           section: string | null;
           section_name: string | null;
+          current_year: number | null;
+          current_semester: number | null;
         })[]
       >(
         `
         SELECT s.id, s.admission_number, s.pin_no, s.student_name, s.section,
+               s.current_year, s.current_semester,
                COALESCE(TRIM(ss.section_name), TRIM(s.section)) AS section_name
         FROM students s
         LEFT JOIN student_sections ss ON ss.student_id = s.id
@@ -4109,13 +4132,18 @@ export async function getStudentsForMarksEntry(params: {
         missingIds
       ).catch(() => []);
 
-      const studentSecMap = new Map<number, { sec: string | null; name: string; adm: string; pin: string | null }>();
+      const studentSecMap = new Map<
+        number,
+        { sec: string | null; name: string; adm: string; pin: string | null; year: number | null; sem: number | null }
+      >();
       for (const es of extraStudents) {
         studentSecMap.set(Number(es.id), {
           sec: normalizeSectionParam(es.section_name || es.section),
           name: es.student_name || "Unknown",
           adm: es.admission_number || "",
           pin: es.pin_no || null,
+          year: es.current_year != null ? Number(es.current_year) : null,
+          sem: es.current_semester != null ? Number(es.current_semester) : null,
         });
       }
 
@@ -4124,6 +4152,18 @@ export async function getStudentsForMarksEntry(params: {
         if (!existingStudentIds.has(sId)) {
           const info = studentSecMap.get(sId);
           const studentActualSec = info ? info.sec : null;
+
+          // Exclude students detained/currently in an earlier semester than the exam
+          if (
+            info &&
+            targetYear &&
+            targetSemester &&
+            info.year != null &&
+            info.sem != null &&
+            info.year * 10 + info.sem < targetYear * 10 + targetSemester
+          ) {
+            continue;
+          }
 
           // Never leak students from another section into the requested section roster!
           if (normSec && studentActualSec && studentActualSec !== normSec) {
@@ -5089,7 +5129,14 @@ export async function processApprovalAction(
   const sub = subs[0];
   if (!sub) throw Object.assign(new Error("Submission not found"), { status: 404 });
 
-  if (sub.status !== "pending_approval" && sub.status !== "submitted") {
+  const canReturn =
+    data.action === "return" &&
+    (sub.status === "pending_approval" || sub.status === "submitted" || sub.status === "approved");
+  const canApproveOrReject =
+    data.action !== "return" &&
+    (sub.status === "pending_approval" || sub.status === "submitted");
+
+  if (!canReturn && !canApproveOrReject) {
     throw Object.assign(
       new Error(`Cannot perform action on submission with status: ${sub.status}`),
       { status: 400 }
@@ -5130,6 +5177,7 @@ export async function processApprovalAction(
     newStatus = "rejected";
   } else if (data.action === "return") {
     newStatus = "returned";
+    newLevel = 0;
   }
 
   await executeAcademic(

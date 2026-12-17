@@ -9,6 +9,7 @@ import {
 } from "../authz/require-permission.js";
 import { queryAcademic } from "../db/pools.js";
 import {
+  checkFacultySlotClash,
   cloneCombinedTimetable,
   combineTimetableSections,
   copyTimetablePlan,
@@ -408,6 +409,33 @@ timetablesRouter.get("/subjects", requirePermission("timetable.view"), async (re
 timetablesRouter.get("/faculty", requirePermission("timetable.view", "faculty.view"), async (_req, res, next) => {
   try {
     res.json({ data: await listFacultyOptions() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+timetablesRouter.get("/faculty-clash-check", requirePermission("timetable.view", "timetable.edit"), async (req: AuthedRequest, res, next) => {
+  try {
+    const hrmsEmployeeId = str(req.query.hrmsEmployeeId) || "";
+    const dayOfWeek = str(req.query.dayOfWeek) || "";
+    const timingSlotId = num(req.query.timingSlotId) || 0;
+    const collegeId = num(req.query.collegeId) || 0;
+    const academicYear = str(req.query.academicYear) || "";
+    const result = await checkFacultySlotClash({
+      hrmsEmployeeId,
+      dayOfWeek,
+      timingSlotId,
+      collegeId,
+      courseId: num(req.query.courseId),
+      branchId: num(req.query.branchId),
+      academicYear,
+      batch: str(req.query.batch),
+      year: num(req.query.year),
+      semester: num(req.query.semester),
+      section: str(req.query.section) ?? null,
+      excludePlanId: num(req.query.excludePlanId) ?? null,
+    });
+    res.json(result);
   } catch (error) {
     next(error);
   }

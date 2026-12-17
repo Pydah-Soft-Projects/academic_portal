@@ -208,6 +208,30 @@ function toSpecialSubjectValue(customLabel: string | null | undefined): string |
   if (norm === "softskills" || norm === "softskill") return "__special__Soft Skills";
   return null;
 }
+
+function getSpecialSlotConflict(item: {
+  subjectId?: number | null;
+  customLabel?: string | null;
+  hrmsEmployeeId?: string | null;
+  facultyName?: string | null;
+}): string | null {
+  if (item.subjectId || !item.customLabel) return null;
+  const raw = item.customLabel.trim();
+  if (!raw) return null;
+  const norm = raw.toLowerCase().replace(/\s+/g, "");
+  const hasFaculty = Boolean(item.hrmsEmployeeId?.trim() || item.facultyName?.trim());
+
+  if (norm === "library" || norm === "sports") {
+    return hasFaculty ? `Remove faculty from "${raw}" (no faculty needed for Library / Sports)` : null;
+  }
+  if (norm === "aptitude" || norm === "softskills" || norm === "softskill") {
+    return !hasFaculty ? `Assign faculty for "${raw}"` : null;
+  }
+  if (norm === "crt") {
+    return `Update legacy "CRT" slot to "Aptitude" (with faculty)`;
+  }
+  return `Invalid special period "${raw}" — update to Library/Sports (no faculty) or a Subject / Aptitude / Soft Skills (with faculty)`;
+}
 const BATCH_SUGGESTIONS = ["Batch 1", "Batch 2"];
 
 function assignmentSignature(assignments: LocalAssignment[]): string {
@@ -419,6 +443,72 @@ function AllocationEditorCard({
   selectedPeriodLabels?: string[];
   dayLabel?: string;
 }) {
+  const [slotClashes, setSlotClashes] = useState<
+    Array<{
+      branchName: string;
+      year: number | null;
+      semester: number | null;
+      section: string | null;
+      subjectName: string;
+      startTime: string;
+      endTime: string;
+    }>
+  >([]);
+
+  useEffect(() => {
+    const hrmsId = alloc.hrmsEmployeeId.trim();
+    if (alloc.mode !== "subject" || !hrmsId || !dayCode || !slotId || !planner.context?.collegeId) {
+      setSlotClashes([]);
+      return;
+    }
+    let cancelled = false;
+    const slotIdsToCheck = selectedPeriodSlotIds.length > 0 ? selectedPeriodSlotIds : [slotId];
+    const checkAll = async () => {
+      try {
+        const allClashes: typeof slotClashes = [];
+        for (const sid of slotIdsToCheck) {
+          const qs = new URLSearchParams({
+            hrmsEmployeeId: hrmsId,
+            dayOfWeek: dayCode,
+            timingSlotId: String(sid),
+            collegeId: String(planner.context.collegeId),
+            academicYear: planner.context.academicYear || "",
+          });
+          if (planner.context.courseId) qs.set("courseId", String(planner.context.courseId));
+          if (planner.context.branchId) qs.set("branchId", String(planner.context.branchId));
+          if (planner.context.batch) qs.set("batch", planner.context.batch);
+          if (planner.context.year != null) qs.set("year", String(planner.context.year));
+          if (planner.context.semester != null) qs.set("semester", String(planner.context.semester));
+          if (planner.context.section && planner.context.section !== "—") {
+            qs.set("section", planner.context.section);
+          }
+          if (planner.context.planId) qs.set("excludePlanId", String(planner.context.planId));
+          const res = await apiFetch(`/timetables/faculty-clash-check?${qs.toString()}`);
+          if (res.ok) {
+            const json = (await res.json()) as { clashes?: typeof slotClashes };
+            if (Array.isArray(json.clashes)) {
+              allClashes.push(...json.clashes);
+            }
+          }
+        }
+        if (!cancelled) setSlotClashes(allClashes);
+      } catch {
+        if (!cancelled) setSlotClashes([]);
+      }
+    };
+    void checkAll();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    alloc.mode,
+    alloc.hrmsEmployeeId,
+    dayCode,
+    slotId,
+    selectedPeriodSlotIds,
+    planner.context,
+  ]);
+
   const filteredFaculty = useMemo(() => {
     const list = planner.faculty ?? [];
     const q = alloc.facultySearch.trim().toLowerCase();
@@ -762,6 +852,7 @@ function AllocationEditorCard({
         </span>
 
         {selectedFaculty && !alloc.facultyOpen ? (
+          <>
           <div className="flex items-start justify-between gap-2 rounded-lg border border-navy-200 bg-navy-50/60 px-3 py-2.5">
             <div className="min-w-0 flex-1">
               <p className="font-medium text-navy-900">{selectedFaculty.name}</p>
@@ -839,6 +930,24 @@ function AllocationEditorCard({
               Change
             </button>
           </div>
+          {slotClashes.length > 0 ? (
+            <div className="mt-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">
+              <p className="font-bold flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 text-red-600 shrink-0" />
+                Faculty Clash Detected in This Slot
+              </p>
+              <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                {slotClashes.map((c, cIdx) => (
+                  <li key={cIdx}>
+                    Already assigned to <strong>{c.branchName}</strong>
+                    {c.year && c.semester ? ` Y${c.year} S${c.semester}` : ""}
+                    {c.section ? ` (Sec ${c.section})` : ""} — {c.subjectName} ({c.startTime}–{c.endTime})
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          </>
         ) : (
           <div className="rounded-lg border border-border bg-white">
             <div className="p-2">
@@ -1743,6 +1852,33 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
   }, [baselineAssignments, assignments, planner?.slotsByDay]);
   const hasLocalChanges =
     baselineSignature != null && currentSignature !== baselineSignature;
+
+  const specialSlotConflicts = useMemo(() => {
+    const conflicts: Array<{
+      day: string;
+      slotId: number;
+      slotLabel: string;
+      customLabel: string;
+      reason: string;
+    }> = [];
+    for (const a of assignments) {
+      const reason = getSpecialSlotConflict(a);
+      if (!reason) continue;
+      const dayLabel =
+        Object.entries(DAY_LABEL_TO_CODE).find(([, c]) => c === a.dayOfWeek)?.[0] ?? a.dayOfWeek;
+      const slot =
+        (planner?.slotsByDay?.[dayLabel] ?? []).find((s) => s.id === a.timingSlotId) ||
+        Object.values(planner?.slotsByDay || {}).flat().find((s) => s.id === a.timingSlotId);
+      conflicts.push({
+        day: dayLabel,
+        slotId: a.timingSlotId,
+        slotLabel: slot ? timingSlotDisplayLabel(slot) : `Slot ${a.timingSlotId}`,
+        customLabel: a.customLabel || "Special",
+        reason,
+      });
+    }
+    return conflicts;
+  }, [assignments, planner?.slotsByDay]);
   const isPublished = planner?.context.status === "published";
   const isAlreadyPublished = isPublished || (planner?.context.versionNo != null && planner.context.versionNo > 1);
   const publishBlocked = isPublished && !hasLocalChanges;
@@ -2033,7 +2169,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
     });
   };
 
-  const saveLocalAssignment = () => {
+  const saveLocalAssignment = async () => {
     if (!selected || !planner) return;
     const dayCode = DAY_LABEL_TO_CODE[selected.day] ?? selected.day;
 
@@ -2152,6 +2288,56 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
       selectedPeriodSlotIds.length > 0
         ? selectedPeriodSlotIds
         : [selected.slotId];
+
+    // Check cross-class faculty clashes immediately before saving the slot
+    for (const item of newItems) {
+      if (!item.hrmsEmployeeId || !planner.context?.collegeId) continue;
+      for (const sid of targetSlotIds) {
+        try {
+          const qs = new URLSearchParams({
+            hrmsEmployeeId: item.hrmsEmployeeId,
+            dayOfWeek: dayCode,
+            timingSlotId: String(sid),
+            collegeId: String(planner.context.collegeId),
+            academicYear: planner.context.academicYear || "",
+          });
+          if (planner.context.courseId) qs.set("courseId", String(planner.context.courseId));
+          if (planner.context.branchId) qs.set("branchId", String(planner.context.branchId));
+          if (planner.context.batch) qs.set("batch", planner.context.batch);
+          if (planner.context.year != null) qs.set("year", String(planner.context.year));
+          if (planner.context.semester != null) qs.set("semester", String(planner.context.semester));
+          if (planner.context.section && planner.context.section !== "—") {
+            qs.set("section", planner.context.section);
+          }
+          if (planner.context.planId) qs.set("excludePlanId", String(planner.context.planId));
+          const clashRes = await apiFetch(`/timetables/faculty-clash-check?${qs.toString()}`);
+          if (clashRes.ok) {
+            const clashJson = (await clashRes.json()) as {
+              clashes?: Array<{
+                branchName: string;
+                year: number | null;
+                semester: number | null;
+                section: string | null;
+                subjectName: string;
+                startTime: string;
+                endTime: string;
+              }>;
+            };
+            const first = clashJson.clashes?.[0];
+            if (first) {
+              setError(
+                `Cannot assign slot: ${item.facultyName} already has a clash in ${first.branchName}${
+                  first.year && first.semester ? ` Y${first.year} S${first.semester}` : ""
+                }${first.section ? ` (Sec ${first.section})` : ""} for ${first.subjectName} (${first.startTime}–${first.endTime}).`,
+              );
+              return;
+            }
+          }
+        } catch {
+          // Non-fatal if clash endpoint fails
+        }
+      }
+    }
 
     const targetSlotIdSet = new Set(targetSlotIds);
     const next = assignments.filter(
@@ -2487,6 +2673,26 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
         setError("Publish blocked: timetable has unassigned period slots");
         return;
       }
+    }
+
+    if (specialSlotConflicts.length > 0) {
+      const conflictItems = specialSlotConflicts.map(
+        (c) => `${c.day} ${c.slotLabel}: ${c.reason}`,
+      );
+      setReview({
+        ok: false,
+        assignedCount: assignments.length,
+        unassignedSlots: conflictItems,
+        sectionClashes: [],
+        facultyClashes: [],
+        facultyClashDetails: [],
+        roomClashes: [],
+        warnings: conflictItems,
+        message: `Cannot publish: ${specialSlotConflicts.length} period slot(s) have invalid or legacy special entries. Update them to Library/Sports (no faculty) or a Subject / Aptitude / Soft Skills (with faculty).`,
+      });
+      setIsValidationModalOpen(true);
+      setError(`Publish blocked: ${specialSlotConflicts.length} special period conflict(s) require attention.`);
+      return;
     }
 
     // 2. ONLY prompt modal if there are ACTUAL faculty shifts from one teacher to another!
@@ -2926,6 +3132,36 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
         </Card>
       ) : null}
 
+      {specialSlotConflicts.length > 0 ? (
+        <Card className="mb-4 border-amber-300 bg-amber-50/90 print:hidden">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-amber-950">
+                Attention Required: {specialSlotConflicts.length} Special Period Conflict
+                {specialSlotConflicts.length === 1 ? "" : "s"} (Publish Blocked)
+              </p>
+              <p className="mt-0.5 text-xs text-amber-900">
+                Update highlighted slots to <strong>Library / Sports</strong> (no faculty) or to a{" "}
+                <strong>Subject / Aptitude / Soft Skills</strong> (with faculty) before publishing:
+              </p>
+              <ul className="mt-1.5 list-disc pl-4 text-xs text-amber-900 space-y-0.5">
+                {specialSlotConflicts.slice(0, 6).map((c, idx) => (
+                  <li key={`${c.day}-${c.slotId}-${idx}`}>
+                    <strong>{c.day} {c.slotLabel}:</strong> {c.reason}
+                  </li>
+                ))}
+                {specialSlotConflicts.length > 6 ? (
+                  <li className="font-semibold">
+                    ...and {specialSlotConflicts.length - 6} more highlighted slot(s) below.
+                  </li>
+                ) : null}
+              </ul>
+            </div>
+          </div>
+        </Card>
+      ) : null}
+
       {planner?.isCourseExcluded ? (
         <Card className="mb-4 border-amber-300 bg-amber-50/80 p-5 shadow-sm print:hidden">
           <div className="flex items-start gap-3">
@@ -3177,12 +3413,16 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                                 "min-h-[88px] print:min-h-0 print:h-[44px] h-full w-full rounded-md border px-1.5 py-1.5 print:py-0.5 text-left print:text-center transition-colors flex flex-col justify-between print:justify-center print:items-center overflow-hidden",
                                 selected?.day === day && selected.slotId === slot.id
                                   ? "border-navy-800 ring-1 ring-navy-800"
-                                  : "border-border hover:border-slate-300",
-                                hasCustomSpecial
-                                  ? specialPeriodCellClass()
-                                  : hasAllocations
-                                    ? classPeriodCellClass()
-                                    : emptyPeriodCellClass(),
+                                  : locals.some((l) => Boolean(getSpecialSlotConflict(l)))
+                                    ? "border-amber-400 ring-1 ring-amber-300 bg-amber-50/80 hover:border-amber-500"
+                                    : "border-border hover:border-slate-300",
+                                locals.some((l) => Boolean(getSpecialSlotConflict(l)))
+                                  ? "bg-amber-50/80"
+                                  : hasCustomSpecial
+                                    ? specialPeriodCellClass()
+                                    : hasAllocations
+                                      ? classPeriodCellClass()
+                                      : emptyPeriodCellClass(),
                               )}
                             >
                               {!hasAllocations ? (
@@ -3274,11 +3514,30 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                                         ) : null}
                                       </div>
                                       <div className="mt-auto print:mt-0 space-y-0 pt-0.5 print:pt-0 text-left print:text-center w-full">
-                                        {local.customLabel ? (
-                                          <p className="text-[10px] font-medium text-violet-700 print:hidden">
-                                            Free / Special
-                                          </p>
-                                        ) : null}
+                                        {(() => {
+                                          const conflictReason = getSpecialSlotConflict(local);
+                                          if (conflictReason) {
+                                            return (
+                                              <p
+                                                className="inline-flex items-center gap-1 rounded bg-amber-100 border border-amber-300 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-900 print:hidden"
+                                                title={conflictReason}
+                                              >
+                                                Attention: Update Slot
+                                              </p>
+                                            );
+                                          }
+                                          if (local.customLabel) {
+                                            const normL = local.customLabel.trim().toLowerCase().replace(/\s+/g, "");
+                                            const isSpecialSubject =
+                                              normL === "aptitude" || normL === "softskills" || normL === "softskill";
+                                            return (
+                                              <p className="text-[10px] font-medium text-violet-700 print:hidden">
+                                                {isSpecialSubject ? "Special Class" : "Free / Special"}
+                                              </p>
+                                            );
+                                          }
+                                          return null;
+                                        })()}
                                         {local.facultyName ? (
                                           <p
                                             className="text-[10px] font-medium text-slate-600 truncate print:hidden"
@@ -3664,6 +3923,12 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                     />
                   )}
                 </div>
+
+                {error ? (
+                  <div className="mx-5 mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {error}
+                  </div>
+                ) : null}
 
                 <div className="flex items-center justify-between border-t border-border bg-slate-50/80 px-5 py-3">
                   <div>

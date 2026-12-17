@@ -317,17 +317,20 @@ export function InternalMarksEntryModal({
           (data.examId != null && Number(data.examId) < 0) ||
           (examNotification?.id != null && examNotification.id < 0);
         for (const st of uniqueStudents) {
-          const status: AttendanceStatus = isAssign
+          const rawStatus: AttendanceStatus = isAssign
             ? "present"
             : (st.attendanceStatus as AttendanceStatus) || "present";
           const compMap: Record<string, string> = {};
           const compAbsMap: Record<string, boolean> = {};
           for (const comp of loadedComponents) {
-            const isCompAb = Boolean(st.componentMarks?.[`__ab_${comp.code}`]) || status === "absent";
+            const isCompAb = Boolean(st.componentMarks?.[`__ab_${comp.code}`]) || rawStatus === "absent";
             compAbsMap[comp.code] = isCompAb;
             const rawVal = st.componentMarks?.[comp.code] ?? st.componentMarks?.[comp.id];
-            compMap[comp.code] = status === "present" && !isCompAb && rawVal != null ? String(rawVal) : "";
+            compMap[comp.code] = rawStatus === "present" && !isCompAb && rawVal != null ? String(rawVal) : "";
           }
+          // When multiple components exist, per-component Present/Absent buttons replace the overall Exam Attendance column
+          const status: AttendanceStatus =
+            loadedComponents.length > 1 && rawStatus === "absent" ? "present" : rawStatus;
           initialMarks[st.studentDbId] = {
             marks: status === "present" && st.marksObtained != null ? String(st.marksObtained) : "",
             componentMarks: compMap,
@@ -1015,7 +1018,7 @@ export function InternalMarksEntryModal({
                   </button>
                 </div>
 
-                {isEditable && !isAssignmentMode && (
+                {isEditable && !isAssignmentMode && components.length <= 1 && (
                   <button
                     type="button"
                     onClick={handleMarkAllPresent}
@@ -1146,13 +1149,13 @@ export function InternalMarksEntryModal({
                                               disabled={!compEditable}
                                               onClick={() => handleToggleComponentAbsent(st.studentDbId, comp)}
                                               title={isCompAbsent ? `Marked Absent for ${comp.name} — click to mark Present` : `Marked Present for ${comp.name} — click to mark Absent`}
-                                              className={`h-8 w-7 shrink-0 rounded border text-[11px] font-bold transition ${
+                                              className={`h-8 px-2 shrink-0 rounded border text-[11px] font-bold transition ${
                                                 isCompAbsent
                                                   ? "border-rose-300 bg-rose-50 text-rose-700"
                                                   : "border-emerald-300 bg-emerald-50 text-emerald-700"
                                               } ${!compEditable ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:opacity-80"}`}
                                             >
-                                              {isCompAbsent ? "A" : "P"}
+                                              {isCompAbsent ? "Absent" : "Present"}
                                             </button>
                                             <input
                                               type="number"
@@ -1268,7 +1271,7 @@ export function InternalMarksEntryModal({
                         </th>
                         <th className="px-3 py-2.5">Student Name</th>
                         <th className="px-3 py-2.5">Section</th>
-                        {!isAssignmentMode && <th className="px-3 py-2.5 w-36">Exam Attendance</th>}
+                        {!isAssignmentMode && components.length <= 1 && <th className="px-3 py-2.5 w-36">Exam Attendance</th>}
                         {components.length > 1 ? (
                           <>
                             {components.map((comp) => {
@@ -1346,8 +1349,8 @@ export function InternalMarksEntryModal({
                               </span>
                             </td>
 
-                            {/* Attendance Status Dropdown (hidden in Assignment mode) */}
-                            {!isAssignmentMode && (
+                            {/* Attendance Status Dropdown (hidden in Assignment mode or when per-component attendance is shown) */}
+                            {!isAssignmentMode && components.length <= 1 && (
                               <td className="px-3 py-2">
                                 <select
                                   disabled={!isEditable}
@@ -1386,13 +1389,13 @@ export function InternalMarksEntryModal({
                                             disabled={!compEditable}
                                             onClick={() => handleToggleComponentAbsent(st.studentDbId, comp)}
                                             title={isCompAbsent ? `Marked Absent for ${comp.name} — click to mark Present` : `Marked Present for ${comp.name} — click to mark Absent`}
-                                            className={`h-7 w-7 shrink-0 rounded border text-xs font-bold transition ${
+                                            className={`h-7 px-2 shrink-0 rounded border text-xs font-bold transition ${
                                               isCompAbsent
                                                 ? "border-rose-300 bg-rose-50 text-rose-700"
                                                 : "border-emerald-300 bg-emerald-50 text-emerald-700"
                                             } ${!compEditable ? "opacity-50 cursor-not-allowed" : "cursor-pointer hover:opacity-80"}`}
                                           >
-                                            {isCompAbsent ? "A" : "P"}
+                                            {isCompAbsent ? "Absent" : "Present"}
                                           </button>
                                           <input
                                             type="number"

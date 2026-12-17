@@ -4331,6 +4331,8 @@ export type TimetableOverviewClass = {
   planId: number | null;
   versionNo: number | null;
   updatedAt: string | null;
+  attentionCount?: number;
+  needsAttention?: boolean;
   classTeacher?: {
     facultyStaffLinkId: number;
     facultyName: string;
@@ -4347,6 +4349,7 @@ export type TimetableOverviewYearSem = {
   published: number;
   drafted: number;
   pending: number;
+  attentionNeeded?: number;
   classes: TimetableOverviewClass[];
 };
 
@@ -4358,6 +4361,7 @@ export type TimetableOverviewCollege = {
   publishedCount: number;
   draftedCount: number;
   pendingCount: number;
+  attentionNeededCount?: number;
   yearSemBreakdown: TimetableOverviewYearSem[];
 };
 
@@ -4370,6 +4374,7 @@ export type TimetableOverviewResult = {
     totalPublished: number;
     totalDrafted: number;
     totalPending: number;
+    totalAttentionNeeded?: number;
   };
 };
 
@@ -4609,6 +4614,42 @@ export async function getTimetableOverview(
 
   const planMap = new Map<string, MatchedPlan>();
   const allActivePlans: MatchedPlan[] = [];
+
+  const planAttentionMap = new Map<number, number>();
+  const planIds = [...new Set(plans.map((p) => Number(p.id)).filter((id) => id > 0))];
+  if (planIds.length > 0) {
+    const specialRows = await queryAcademic<
+      (RowDataPacket & {
+        plan_id: number;
+        custom_label: string | null;
+        faculty_staff_link_id: number | null;
+      })[]
+    >(
+      `SELECT plan_id, custom_label, faculty_staff_link_id
+       FROM ap_timetable_entries
+       WHERE plan_id IN (${planIds.map(() => "?").join(",")})
+         AND subject_id IS NULL
+         AND custom_label IS NOT NULL
+         AND TRIM(custom_label) <> ''`,
+      planIds,
+    );
+    for (const sr of specialRows) {
+      const norm = String(sr.custom_label || "").trim().toLowerCase().replace(/\s+/g, "");
+      const hasFac = sr.faculty_staff_link_id != null && Number(sr.faculty_staff_link_id) > 0;
+      let isConflict = false;
+      if (norm === "library" || norm === "sports") {
+        isConflict = hasFac;
+      } else if (norm === "aptitude" || norm === "softskills" || norm === "softskill") {
+        isConflict = !hasFac;
+      } else {
+        isConflict = true;
+      }
+      if (isConflict) {
+        const pid = Number(sr.plan_id);
+        planAttentionMap.set(pid, (planAttentionMap.get(pid) || 0) + 1);
+      }
+    }
+  }
 
   for (const p of plans) {
     const pHasSections = branchHasSectionsMap.get(p.branch_id) ?? true;
@@ -4865,6 +4906,8 @@ export async function getTimetableOverview(
         planId,
         versionNo,
         updatedAt,
+        attentionCount: planId ? (planAttentionMap.get(planId) || 0) : 0,
+        needsAttention: planId ? (planAttentionMap.get(planId) || 0) > 0 : false,
         classTeacher: teacherTally
           ? {
             facultyStaffLinkId: teacherTally.facultyStaffLinkId,
@@ -4881,6 +4924,7 @@ export async function getTimetableOverview(
   let totalPubAll = 0;
   let totalDraftAll = 0;
   let totalPendAll = 0;
+  let totalAttnAll = 0;
 
   const resultColleges: TimetableOverviewCollege[] = [];
 
@@ -4893,6 +4937,7 @@ export async function getTimetableOverview(
     let colPub = 0;
     let colDraft = 0;
     let colPend = 0;
+    let colAttn = 0;
 
     const sortedYearSemKeys = Array.from(colBreakdown.keys()).sort((a, b) => {
       const [yA, sA] = a.split("-").map(Number);
@@ -4909,17 +4954,20 @@ export async function getTimetableOverview(
       let pub = 0;
       let draft = 0;
       let pend = 0;
+      let attn = 0;
 
       for (const cls of validClasses) {
         if (cls.status === "published") pub++;
         else if (cls.status === "drafted") draft++;
         else pend++;
+        if (cls.needsAttention) attn++;
       }
 
       colTotal += validClasses.length;
       colPub += pub;
       colDraft += draft;
       colPend += pend;
+      colAttn += attn;
 
       yearSemList.push({
         year: item.year,
@@ -4929,6 +4977,7 @@ export async function getTimetableOverview(
         published: pub,
         drafted: draft,
         pending: pend,
+        attentionNeeded: attn,
         classes: validClasses,
       });
     }
@@ -4937,12 +4986,14 @@ export async function getTimetableOverview(
     col.publishedCount = colPub;
     col.draftedCount = colDraft;
     col.pendingCount = colPend;
+    col.attentionNeededCount = colAttn;
     col.yearSemBreakdown = yearSemList;
 
     totalClassesAll += colTotal;
     totalPubAll += colPub;
     totalDraftAll += colDraft;
     totalPendAll += colPend;
+    totalAttnAll += colAttn;
 
     resultColleges.push(col);
   }
@@ -4956,7 +5007,192 @@ export async function getTimetableOverview(
       totalPublished: totalPubAll,
       totalDrafted: totalDraftAll,
       totalPending: totalPendAll,
+      totalAttentionNeeded: totalAttnAll,
     },
+  };
+}
+
+export async function checkFacultySlotClash(input: {
+  hrmsEmployeeId: string;
+  dayOfWeek: string;
+  timingSlotId: number;
+  collegeId: number;
+  courseId?: number;
+  branchId?: number;
+  academicYear: string;
+  batch?: string;
+  year?: number | null;
+  semester?: number;
+  section?: string | null;
+  excludePlanId?: number | null;
+}) {
+  const hrmsId = input.hrmsEmployeeId.trim();
+  if (!hrmsId || !input.dayOfWeek || !input.timingSlotId || !input.collegeId) {
+    return { clashes: [] };
+  }
+
+  const [staffRows, slotRows] = await Promise.all([
+    queryAcademic<(RowDataPacket & { id: number; display_name: string })[]>(
+      `SELECT id, display_name FROM ap_staff_link WHERE hrms_employee_id = ? LIMIT 1`,
+      [hrmsId],
+    ),
+    queryAcademic<(RowDataPacket & { start_time: string; end_time: string; day_of_week: string })[]>(
+      `SELECT start_time, end_time, day_of_week FROM ap_timing_template_slots WHERE id = ? LIMIT 1`,
+      [input.timingSlotId],
+    ),
+  ]);
+
+  const staff = staffRows[0];
+  const slot = slotRows[0];
+  if (!staff || !slot) return { clashes: [] };
+
+  const toMinutes = (t: string | null | undefined) => {
+    const parts = String(t || "0:0").split(":");
+    return Number(parts[0] || 0) * 60 + Number(parts[1] || 0);
+  };
+
+  const targetStartMin = toMinutes(slot.start_time);
+  const targetEndMin = toMinutes(slot.end_time);
+  const excludePlanId = Number(input.excludePlanId) || 0;
+  const cleanSection = input.section ? input.section.trim() : null;
+
+  const otherEntries = await queryAcademic<
+    (RowDataPacket & {
+      subject_name: string | null;
+      custom_label: string | null;
+      other_plan_id: number;
+      other_academic_year: string;
+      other_college_id: number;
+      other_course_id: number;
+      other_branch_id: number;
+      other_batch: string;
+      other_year: number | null;
+      other_semester: number | null;
+      other_section: string | null;
+      slot_label: string | null;
+      slot_start: string;
+      slot_end: string;
+      slot_day: string;
+    })[]
+  >(
+    `
+    SELECT
+      e.subject_name,
+      e.custom_label,
+      p.id AS other_plan_id,
+      p.academic_year_label AS other_academic_year,
+      p.college_id AS other_college_id,
+      p.course_id AS other_course_id,
+      p.branch_id AS other_branch_id,
+      p.batch AS other_batch,
+      p.year_of_study AS other_year,
+      p.semester_number AS other_semester,
+      p.section_name AS other_section,
+      s.label AS slot_label,
+      s.start_time AS slot_start,
+      s.end_time AS slot_end,
+      s.day_of_week AS slot_day
+    FROM ap_timetable_entries e
+    INNER JOIN ap_timetable_plans p ON p.id = e.plan_id
+    INNER JOIN ap_timing_template_slots s
+      ON s.id = COALESCE(e.timing_slot_id, e.period_slot_id)
+    WHERE e.faculty_staff_link_id = ?
+      AND p.id <> ?
+      AND p.college_id = ?
+      AND p.status = 'published'
+      AND s.day_of_week = ?
+      AND NOT (
+        p.academic_year_label = ?
+        AND p.college_id = ?
+        AND p.course_id = ?
+        AND p.branch_id = ?
+        AND p.batch = ?
+        AND p.semester_number = ?
+        AND ((? IS NULL AND (p.section_name IS NULL OR p.section_name = '')) OR p.section_name = ?)
+      )
+    `,
+    [
+      staff.id,
+      excludePlanId,
+      input.collegeId,
+      input.dayOfWeek,
+      input.academicYear,
+      input.collegeId,
+      input.courseId ?? 0,
+      input.branchId ?? 0,
+      input.batch ?? "",
+      input.semester ?? 0,
+      cleanSection,
+      cleanSection,
+    ],
+  );
+
+  if (otherEntries.length === 0) return { clashes: [] };
+
+  const uniqueScopes = new Map<number, PlanDateScope>();
+  if (input.courseId && input.semester) {
+    uniqueScopes.set(-1, {
+      id: -1,
+      college_id: input.collegeId,
+      course_id: input.courseId,
+      academic_year_label: input.academicYear,
+      batch: input.batch ?? null,
+      year_of_study: input.year ?? null,
+      semester_number: input.semester,
+    });
+  }
+  for (const o of otherEntries) {
+    const pid = Number(o.other_plan_id);
+    if (!uniqueScopes.has(pid)) {
+      uniqueScopes.set(pid, {
+        id: pid,
+        college_id: Number(o.other_college_id),
+        course_id: Number(o.other_course_id),
+        academic_year_label: o.other_academic_year,
+        batch: o.other_batch,
+        year_of_study: o.other_year,
+        semester_number: o.other_semester,
+      });
+    }
+  }
+
+  const semRanges = await loadSemesterDateRangesForPlans([...uniqueScopes.values()]);
+  const currentRange = semRanges.get(-1);
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  const matchingEntries = otherEntries.filter((o) => {
+    const oStart = toMinutes(o.slot_start);
+    const oEnd = toMinutes(o.slot_end);
+    if (!(oStart < targetEndMin && targetStartMin < oEnd)) return false;
+    const oRange = semRanges.get(Number(o.other_plan_id));
+    return isPublishedPlanActiveAndOverlapping(currentRange, oRange, todayStr);
+  });
+
+  if (matchingEntries.length === 0) return { clashes: [] };
+
+  const branchIds = [...new Set(matchingEntries.map((m) => Number(m.other_branch_id)).filter(Boolean))];
+  const branchMap = new Map<number, string>();
+  if (branchIds.length > 0) {
+    const bRows = await queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+      `SELECT id, name FROM course_branches WHERE id IN (${branchIds.map(() => "?").join(",")})`,
+      branchIds,
+    ).catch(() => []);
+    for (const b of bRows) branchMap.set(Number(b.id), b.name);
+  }
+
+  return {
+    clashes: matchingEntries.map((m) => ({
+      planId: Number(m.other_plan_id),
+      branchName: branchMap.get(Number(m.other_branch_id)) || `Branch #${m.other_branch_id}`,
+      year: m.other_year,
+      semester: m.other_semester,
+      section: m.other_section,
+      batch: m.other_batch,
+      subjectName: m.subject_name || m.custom_label || "Class",
+      slotLabel: m.slot_label,
+      startTime: String(m.slot_start).slice(0, 5),
+      endTime: String(m.slot_end).slice(0, 5),
+    })),
   };
 }
 
