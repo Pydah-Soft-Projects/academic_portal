@@ -667,7 +667,7 @@ export function TimetableValidationModal({
           </div>
 
           <div className="flex items-center gap-2">
-            {onPublishAnyway && (
+            {/* {onPublishAnyway && (
               <Button
                 variant="secondary"
                 onClick={onPublishAnyway}
@@ -676,7 +676,7 @@ export function TimetableValidationModal({
               >
                 {isPublishingAnyway ? "Publishing..." : "Publish Anyway (Override)"}
               </Button>
-            )}
+            )} */}
             <Button variant="secondary" onClick={onClose}>
               Dismiss
             </Button>
