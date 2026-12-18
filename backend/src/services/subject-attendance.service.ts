@@ -205,6 +205,36 @@ export async function getSubjectAttendanceData(filters: SubjectAttendanceFilter)
   // Calculate relative & absolute semester (e.g. Year 4 Sem 1 is Sem 7 in JNTU)
   const absSemester = year ? (year - 1) * 2 + semester : semester;
 
+  // Resolve cohort batch from explicit filter, timetable plan, or academicYear + year
+  let resolvedBatch = batch;
+  if (!resolvedBatch && collegeId && branchId && year && semester) {
+    try {
+      const planBatchRows = await queryAcademic<(RowDataPacket & { batch: string | null })[]>(
+        `SELECT batch FROM ap_timetable_plans
+         WHERE college_id = ? AND branch_id = ? AND academic_year_label = ?
+           AND year_of_study = ? AND semester_number = ?
+           AND batch IS NOT NULL AND TRIM(batch) <> ''
+         ORDER BY CASE WHEN status = 'published' THEN 0 ELSE 1 END, id DESC
+         LIMIT 1`,
+        [collegeId, branchId, academicYear, year, semester],
+      );
+      if (planBatchRows[0]?.batch) {
+        resolvedBatch = String(planBatchRows[0].batch).trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (!resolvedBatch && academicYear && year) {
+    const ayMatch = String(academicYear).match(/(\d{4})/);
+    if (ayMatch) {
+      const ayStart = Number(ayMatch[1]);
+      if (Number.isFinite(ayStart) && ayStart >= 2000) {
+        resolvedBatch = String(ayStart - (year - 1));
+      }
+    }
+  }
+
   // 1. Fetch Subjects for this semester
   const subjectMap = new Map<number, SubjectItem>();
 
@@ -214,7 +244,7 @@ export async function getSubjectAttendanceData(filters: SubjectAttendanceFilter)
       collegeId,
       courseId,
       branchId,
-      batch: batch || undefined,
+      batch: resolvedBatch || undefined,
       year,
       semester,
     });
@@ -223,7 +253,7 @@ export async function getSubjectAttendanceData(filters: SubjectAttendanceFilter)
       // Prioritize the latest batch (or selected batch) so obsolete/legacy mappings from older batches are excluded
       const batches = Array.from(new Set(mapped.rows.map((r) => r.batch).filter(Boolean))) as string[];
       batches.sort().reverse();
-      const targetBatch = batch || batches[0];
+      const targetBatch = resolvedBatch || batches[0];
 
       const relevantRows = targetBatch
         ? mapped.rows.filter((r) => r.batch === targetBatch)
@@ -252,7 +282,7 @@ export async function getSubjectAttendanceData(filters: SubjectAttendanceFilter)
         collegeId,
         courseId,
         branchId,
-        batch: batch || undefined,
+        batch: resolvedBatch || undefined,
         year,
         semester: absSemester,
       });
@@ -260,7 +290,7 @@ export async function getSubjectAttendanceData(filters: SubjectAttendanceFilter)
       if (mappedAbs && mappedAbs.rows && mappedAbs.rows.length > 0) {
         const batches = Array.from(new Set(mappedAbs.rows.map((r) => r.batch).filter(Boolean))) as string[];
         batches.sort().reverse();
-        const targetBatch = batch || batches[0];
+        const targetBatch = resolvedBatch || batches[0];
 
         const relevantRows = targetBatch
           ? mappedAbs.rows.filter((r) => r.batch === targetBatch)
@@ -362,6 +392,32 @@ export async function getSubjectAttendanceData(filters: SubjectAttendanceFilter)
     }
   }
 
+  // Exclude subjects whose own master record explicitly belongs to a different year/semester
+  // (e.g. 2nd-year subjects accidentally mapped under a 3rd-year stream in subject_mapping_entries)
+  if (subjectMap.size > 0 && year && semester) {
+    try {
+      const subIds = Array.from(subjectMap.keys());
+      const subMetaRows = await queryExam<
+        (RowDataPacket & { id: number; yearOfStudy: number | null; semester: number | null })[]
+      >(
+        `SELECT id, yearOfStudy, semester FROM subjects WHERE id IN (${subIds.map(() => "?").join(",")})`,
+        subIds,
+      );
+      for (const sm of subMetaRows) {
+        if (sm.yearOfStudy != null && sm.semester != null) {
+          const matchesTerm =
+            Number(sm.yearOfStudy) === Number(year) &&
+            (Number(sm.semester) === Number(semester) || Number(sm.semester) === Number(absSemester));
+          if (!matchesTerm) {
+            subjectMap.delete(Number(sm.id));
+          }
+        }
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
   const allCurriculumSubjects: SubjectItem[] = Array.from(subjectMap.values());
   const allSubjectsCount = allCurriculumSubjects.length;
 
@@ -414,36 +470,7 @@ export async function getSubjectAttendanceData(filters: SubjectAttendanceFilter)
     subjects = Array.from(subjectMap.values()).filter((s) => allottedSet.has(s.subjectId));
   }
 
-  // 2. Fetch Students for this cohort (resolved by academic year + year/semester batch so promoted students remain included)
-  let resolvedBatch = batch;
-  if (!resolvedBatch && collegeId && branchId && year && semester) {
-    try {
-      const planBatchRows = await queryAcademic<(RowDataPacket & { batch: string | null })[]>(
-        `SELECT batch FROM ap_timetable_plans
-         WHERE college_id = ? AND branch_id = ? AND academic_year_label = ?
-           AND year_of_study = ? AND semester_number = ?
-           AND batch IS NOT NULL AND TRIM(batch) <> ''
-         ORDER BY CASE WHEN status = 'published' THEN 0 ELSE 1 END, id DESC
-         LIMIT 1`,
-        [collegeId, branchId, academicYear, year, semester],
-      );
-      if (planBatchRows[0]?.batch) {
-        resolvedBatch = String(planBatchRows[0].batch).trim();
-      }
-    } catch {
-      // ignore
-    }
-  }
-  if (!resolvedBatch && academicYear && year) {
-    const ayMatch = String(academicYear).match(/(\d{4})/);
-    if (ayMatch) {
-      const ayStart = Number(ayMatch[1]);
-      if (Number.isFinite(ayStart) && ayStart >= 2000) {
-        resolvedBatch = String(ayStart - (year - 1));
-      }
-    }
-  }
-
+  // 2. Fetch Students for this cohort (using resolvedBatch so promoted students remain included)
   let students: StudentItem[] = [];
 
   const runStudentQuery = async (strictSection: boolean, strictSemester: boolean) => {
@@ -845,8 +872,9 @@ export async function saveSubjectAttendanceData(payload: SaveSubjectAttendancePa
     const values: unknown[] = [];
 
     for (const e of chunk) {
-      const entryYear = Number(e.currentYear || year || 1);
-      const entrySem = Number(e.currentSemester || semester || 1);
+      // Always save under the register's target year & semester (not the student's promoted current_semester)
+      const entryYear = Number(year || e.currentYear || 1);
+      const entrySem = Number(semester || e.currentSemester || 1);
       const entrySection = String(e.sectionName || section || "");
 
       valuePlaceholders.push("(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
