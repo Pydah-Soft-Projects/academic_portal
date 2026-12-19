@@ -592,14 +592,11 @@ export function InternalMarksEntryModal({
     return true;
   }
 
-  // Handle Save Draft
-  async function handleSaveDraft(): Promise<boolean> {
+  // Handle Save Draft (returns saved submissionId or null on failure)
+  async function handleSaveDraft(): Promise<number | null> {
     if (Object.keys(validationErrors).length > 0) {
       alert("Please fix validation errors before saving draft.");
-      return false;
-    }
-    if (!validateAssignmentMandatoryEntries()) {
-      return false;
+      return null;
     }
 
     setSaving(true);
@@ -660,13 +657,14 @@ export function InternalMarksEntryModal({
       }
 
       const body = await res.json();
-      setSubmissionId(body.submissionId);
+      const savedId = Number(body.submissionId);
+      setSubmissionId(savedId);
       setSuccessMsg("Draft saved successfully.");
       if (onSaved) onSaved();
-      return true;
+      return Number.isFinite(savedId) && savedId > 0 ? savedId : null;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save draft");
-      return false;
+      return null;
     } finally {
       setSaving(false);
     }
@@ -691,15 +689,15 @@ export function InternalMarksEntryModal({
     setSuccessMsg(null);
     try {
       // First save current draft to ensure database is up to date
-      const savedOk = await handleSaveDraft();
-      if (!savedOk) return;
+      const savedSubId = await handleSaveDraft();
+      if (!savedSubId) return;
 
       // Submit
       const res = await apiFetch("/internal-marks/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          submissionId,
+          submissionId: savedSubId,
           comments: "Submitted by Faculty",
         }),
       });

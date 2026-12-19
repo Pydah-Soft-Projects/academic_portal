@@ -4609,11 +4609,14 @@ export async function saveMarksDraft(
       const cm = entry.componentMarks || {};
       for (const comp of requiredComps) {
         const raw = cm[comp.code];
-        const num = raw !== null && raw !== undefined && String(raw).trim() !== "" ? Number(raw) : NaN;
+        if (raw === null || raw === undefined || String(raw).trim() === "") {
+          continue;
+        }
+        const num = Number(raw);
         if (!Number.isFinite(num) || num < 0 || num > comp.maxMarks) {
           throw Object.assign(
             new Error(
-              `Marks are required (0 to ${comp.maxMarks}) for all students in open assignment "${comp.name}".`,
+              `Invalid marks for "${comp.name}" (must be between 0 and ${comp.maxMarks}).`,
             ),
             { status: 400 },
           );
