@@ -44,6 +44,9 @@ export type TimetableOverviewClass = {
   planId: number | null;
   versionNo: number | null;
   updatedAt: string | null;
+  hasPendingDraft?: boolean;
+  draftVersionNo?: number | null;
+  draftPlanId?: number | null;
   attentionCount?: number;
   needsAttention?: boolean;
   classTeacher?: {
@@ -1327,9 +1330,21 @@ export function CollegeTimetablesOverview({
                                                     <td className="py-2.5 px-3 text-center">
                                                       <div className="inline-flex flex-wrap items-center justify-center gap-1">
                                                         {cls.status === "published" ? (
-                                                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                                                            <CheckCircle2 className="h-3 w-3 text-emerald-600" /> Published
-                                                          </span>
+                                                          <>
+                                                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                                                              <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                                              Published{cls.versionNo ? ` (v${cls.versionNo})` : ""}
+                                                            </span>
+                                                            {cls.hasPendingDraft ? (
+                                                              <span
+                                                                className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900"
+                                                                title={`Draft v${cls.draftVersionNo ?? ""} has unpublished changes`}
+                                                              >
+                                                                <Clock className="h-3 w-3 text-amber-600" />
+                                                                + Draft v{cls.draftVersionNo ?? ""}
+                                                              </span>
+                                                            ) : null}
+                                                          </>
                                                         ) : cls.status === "drafted" ? (
                                                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
                                                             <Clock className="h-3 w-3 text-amber-600" /> Drafted
@@ -1367,14 +1382,18 @@ export function CollegeTimetablesOverview({
                                                             })
                                                           }
                                                           className={`text-xs h-7.5 px-3 font-semibold cursor-pointer shadow-2xs transition-all ${
-                                                            cls.status === "published"
+                                                            cls.status === "published" && !cls.hasPendingDraft
                                                               ? "bg-emerald-50/70 border-emerald-300 text-emerald-800 hover:bg-emerald-100 hover:border-emerald-400"
-                                                              : cls.status === "drafted"
+                                                              : cls.status === "drafted" || cls.hasPendingDraft
                                                               ? "bg-amber-50/70 border-amber-300 text-amber-900 hover:bg-amber-100 hover:border-amber-400"
                                                               : "bg-indigo-50/70 border-indigo-300 text-indigo-900 hover:bg-indigo-100 hover:border-indigo-400"
                                                           }`}
                                                         >
-                                                          {cls.status === "published" ? (
+                                                          {cls.hasPendingDraft ? (
+                                                            <>
+                                                              Edit Draft v{cls.draftVersionNo ?? ""} <ArrowRight className="ml-1 h-3.5 w-3.5 text-amber-600" />
+                                                            </>
+                                                          ) : cls.status === "published" ? (
                                                             <>
                                                               Open Timetable <ArrowRight className="ml-1 h-3.5 w-3.5 text-emerald-600" />
                                                             </>

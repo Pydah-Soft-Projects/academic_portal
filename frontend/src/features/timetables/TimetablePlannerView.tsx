@@ -1463,6 +1463,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
   const [facultySlotsModalOpen, setFacultySlotsModalOpen] = useState(false);
   const [publishSuccessInfo, setPublishSuccessInfo] = useState<PublishSuccessInfo | null>(null);
   const [assignTeacherOpen, setAssignTeacherOpen] = useState(false);
+  const [viewPublishedOnly, setViewPublishedOnly] = useState(false);
   const [classTeacher, setClassTeacher] = useState<PlannerResponse["classTeacher"]>(null);
 
   useEffect(() => {
@@ -1543,8 +1544,9 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
     params.set("academicYear", filters.academicYear);
     if (filters.year !== "all") params.set("year", String(filters.year));
     if (filters.section !== "all") params.set("section", filters.section);
+    if (viewPublishedOnly) params.set("preferPublished", "true");
     return `?${params.toString()}`;
-  }, [filters, filtersComplete]);
+  }, [filters, filtersComplete, viewPublishedOnly]);
 
   const rosterQueryKey = useMemo(() => {
     const collegeId = filters.collegeId !== "all" && filters.collegeId ? filters.collegeId : planner?.context?.collegeId;
@@ -3302,12 +3304,43 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                 <Button size="sm" variant="secondary" onClick={() => setTimingsOpen(true)}>
                   Edit Timings
                 </Button>
+                {planner.context.status === "draft" && (planner.context.versionNo ?? 1) > 1 && !viewPublishedOnly ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setViewPublishedOnly(true)}
+                    className="border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-semibold"
+                    title="View the currently live published version instead of this draft"
+                  >
+                    View Live Published
+                  </Button>
+                ) : null}
+                {viewPublishedOnly ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setViewPublishedOnly(false)}
+                    className="border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 font-semibold"
+                    title="Switch back to editing the latest draft"
+                  >
+                    Back to Draft
+                  </Button>
+                ) : null}
               </div>
-              <StatusBadge status={planner.context.status || "draft"} />
+              {planner.context.status === "draft" && (planner.context.versionNo ?? 1) > 1 ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+                  Unpublished Draft (v{planner.context.versionNo})
+                </span>
+              ) : (
+                <StatusBadge status={planner.context.status || "draft"} />
+              )}
               {planner.context.planId ? (
                 <p className="text-xs text-slate-500">
                   Plan #{planner.context.planId}
                   {planner.context.versionNo ? ` • v${planner.context.versionNo}` : ""}
+                  {planner.context.status === "draft" && (planner.context.versionNo ?? 1) > 1
+                    ? " (prior version live)"
+                    : ""}
                 </p>
               ) : (
                 <p className="text-xs text-slate-500">Unsaved workspace</p>

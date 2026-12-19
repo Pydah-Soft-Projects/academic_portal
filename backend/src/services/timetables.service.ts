@@ -4331,6 +4331,9 @@ export type TimetableOverviewClass = {
   planId: number | null;
   versionNo: number | null;
   updatedAt: string | null;
+  hasPendingDraft?: boolean;
+  draftVersionNo?: number | null;
+  draftPlanId?: number | null;
   attentionCount?: number;
   needsAttention?: boolean;
   classTeacher?: {
@@ -4613,6 +4616,7 @@ export async function getTimetableOverview(
   };
 
   const planMap = new Map<string, MatchedPlan>();
+  const draftMap = new Map<string, MatchedPlan>();
   const allActivePlans: MatchedPlan[] = [];
 
   const planAttentionMap = new Map<number, number>();
@@ -4676,6 +4680,12 @@ export async function getTimetableOverview(
     const existing = planMap.get(key);
     if (!existing || (!existing.status.includes("published") && isPub)) {
       planMap.set(key, item);
+    }
+    if (!isPub) {
+      const existingDraft = draftMap.get(key);
+      if (!existingDraft || item.versionNo > existingDraft.versionNo || item.planId > existingDraft.planId) {
+        draftMap.set(key, item);
+      }
     }
   }
 
@@ -4838,6 +4848,9 @@ export async function getTimetableOverview(
     let planId: number | null = null;
     let versionNo: number | null = null;
     let updatedAt: string | null = null;
+    let hasPendingDraft = false;
+    let draftVersionNo: number | null = null;
+    let draftPlanId: number | null = null;
 
     if (matched) {
       matched.matched = true;
@@ -4845,6 +4858,14 @@ export async function getTimetableOverview(
       planId = matched.planId;
       versionNo = matched.versionNo;
       updatedAt = matched.updatedAt;
+      if (status === "published") {
+        const newerDraft = draftMap.get(key);
+        if (newerDraft && (newerDraft.versionNo > (versionNo ?? 0) || newerDraft.planId > (planId ?? 0))) {
+          hasPendingDraft = true;
+          draftVersionNo = newerDraft.versionNo;
+          draftPlanId = newerDraft.planId;
+        }
+      }
     }
 
     const ysKey = `${row.year}-${row.semester}`;
@@ -4906,8 +4927,11 @@ export async function getTimetableOverview(
         planId,
         versionNo,
         updatedAt,
-        attentionCount: planId ? (planAttentionMap.get(planId) || 0) : 0,
-        needsAttention: planId ? (planAttentionMap.get(planId) || 0) > 0 : false,
+        hasPendingDraft,
+        draftVersionNo,
+        draftPlanId,
+        attentionCount: (draftPlanId ?? planId) ? (planAttentionMap.get(draftPlanId ?? planId!) || 0) : 0,
+        needsAttention: (draftPlanId ?? planId) ? (planAttentionMap.get(draftPlanId ?? planId!) || 0) > 0 : false,
         classTeacher: teacherTally
           ? {
             facultyStaffLinkId: teacherTally.facultyStaffLinkId,
