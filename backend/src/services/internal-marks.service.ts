@@ -4396,6 +4396,7 @@ export async function saveMarksDraft(
     section?: string;
     examId?: number;
     maxMarks: number;
+    focusedComponentCode?: string | null;
     bypassFacultyAssignmentCheck?: boolean;
     entries: Array<{
       studentDbId: number;
@@ -4598,9 +4599,15 @@ export async function saveMarksDraft(
     }
     assignmentOpenCodes = new Set(openComps.map((c) => c.code));
 
+    const focusedCode = data.focusedComponentCode ? String(data.focusedComponentCode).trim() : "";
+    const requiredComps =
+      focusedCode && openComps.some((c) => c.code === focusedCode)
+        ? openComps.filter((c) => c.code === focusedCode)
+        : openComps;
+
     for (const entry of data.entries) {
       const cm = entry.componentMarks || {};
-      for (const comp of openComps) {
+      for (const comp of requiredComps) {
         const raw = cm[comp.code];
         const num = raw !== null && raw !== undefined && String(raw).trim() !== "" ? Number(raw) : NaN;
         if (!Number.isFinite(num) || num < 0 || num > comp.maxMarks) {

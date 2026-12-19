@@ -455,6 +455,7 @@ internalMarksRouter.post(
         section: str(section),
         examId: num(examId),
         maxMarks: Number(maxMarks) || 30,
+        focusedComponentCode: str(req.body.focusedComponentCode) ?? null,
         bypassFacultyAssignmentCheck: !shouldRestrictToOwnTeachingLoad(authz),
         entries,
       });

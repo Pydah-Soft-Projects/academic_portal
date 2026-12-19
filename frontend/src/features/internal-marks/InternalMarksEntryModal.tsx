@@ -563,10 +563,15 @@ export function InternalMarksEntryModal({
 
   function validateAssignmentMandatoryEntries(): boolean {
     if (!isAssignmentMode || openAssignmentComponents.length === 0) return true;
+    const componentsToValidate = focusedComponentCode
+      ? openAssignmentComponents.filter((c) => c.code === focusedComponentCode)
+      : openAssignmentComponents;
+    if (componentsToValidate.length === 0) return true;
+
     const missingErrors: Record<number, string> = {};
     for (const st of students) {
       const entry = marksState[st.studentDbId];
-      for (const comp of openAssignmentComponents) {
+      for (const comp of componentsToValidate) {
         if (entry?.componentAbsent?.[comp.code]) continue;
         const val = entry?.componentMarks?.[comp.code];
         if (val === undefined || val === null || String(val).trim() === "") {
@@ -578,7 +583,7 @@ export function InternalMarksEntryModal({
     if (Object.keys(missingErrors).length > 0) {
       setValidationErrors((prev) => ({ ...prev, ...missingErrors }));
       setError(
-        `Please enter marks for all ${students.length} students in open assignment(s): ${openAssignmentComponents
+        `Please enter marks for all ${students.length} students in open assignment(s): ${componentsToValidate
           .map((c) => c.name)
           .join(", ")}.`,
       );
@@ -644,6 +649,7 @@ export function InternalMarksEntryModal({
           batch: batch ?? null,
           section: section ?? null,
           examId: examMeta?.id ?? null,
+          focusedComponentCode: focusedComponentCode ?? null,
           entries: entriesPayload,
         }),
       });
