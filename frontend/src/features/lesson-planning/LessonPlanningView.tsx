@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   Layers,
   ListChecks,
   Plus,
+  Printer,
   RotateCcw,
   Save,
   Search,
@@ -32,6 +34,7 @@ import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useLoading } from "@/context/LoadingContext";
 import type { AssignedSubjectItem } from "@/features/subjects/MySubjectsView";
+import { printLessonPlan } from "./printLessonPlan";
 
 type FacultyDashboardPayload = {
   faculty: {
@@ -104,6 +107,10 @@ type OverviewItem = {
   subjectName: string;
   slotType: string;
   weeklyPeriods: number;
+  timetableActualSlots: number;
+  timetableActualIsEstimated: boolean;
+  hasSlotConflict: boolean;
+  slotDifference: number;
   collegeId: number | null;
   courseId: number | null;
   branchId: number;
@@ -126,8 +133,10 @@ type OverviewResponse = {
     pendingHodCount: number;
     approvedCount: number;
     rejectedCount: number;
+    conflictCount: number;
     totalTopics: number;
     totalSlots: number;
+    totalTimetableActualSlots: number;
   };
   items: OverviewItem[];
 };
@@ -300,7 +309,7 @@ export function LessonPlanningView() {
   const [plans, setPlans] = useState<LessonPlanDto[]>([]);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [statusFilter, setStatusFilter] = useState<
-    "all" | "pending" | "draft" | "pending_hod" | "approved" | "rejected"
+    "all" | "pending" | "draft" | "pending_hod" | "approved" | "rejected" | "conflict"
   >("all");
   const [inspectedItem, setInspectedItem] = useState<OverviewItem | null>(null);
   const [reviewRemarks, setReviewRemarks] = useState("");
@@ -578,9 +587,11 @@ export function LessonPlanningView() {
     const items = overview?.items ?? [];
     return items.filter((item) => {
       if (statusFilter === "pending" && item.status !== "pending") return false;
+      if (statusFilter === "conflict" && !item.hasSlotConflict) return false;
       if (
         statusFilter !== "all" &&
         statusFilter !== "pending" &&
+        statusFilter !== "conflict" &&
         item.reviewStatus !== statusFilter
       ) {
         return false;
@@ -661,6 +672,8 @@ export function LessonPlanningView() {
       courseName: courseMeta?.name || "",
       slotType: item.slotType || "theory",
       weeklyPeriods: item.weeklyPeriods,
+      timetableActualSlots: item.timetableActualSlots,
+      timetableActualIsEstimated: item.timetableActualIsEstimated,
       studentCount: 0,
     };
     setTargetFaculty({
@@ -1114,6 +1127,33 @@ export function LessonPlanningView() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    onClick={() =>
+                      printLessonPlan({
+                        collegeName:
+                          masters?.colleges?.find((c) => c.id === selectedCollegeId)?.name ?? null,
+                        departmentName: selectedSubject.branchName || faculty?.department || null,
+                        facultyName: targetFaculty?.name || faculty?.name || "Faculty",
+                        subjectName: selectedSubject.subjectName,
+                        subjectCode: selectedSubject.subjectCode,
+                        yearOfStudy: selectedSubject.yearOfStudy,
+                        semesterNumber: selectedSubject.semesterNumber,
+                        sectionName: selectedSubject.sectionName,
+                        batch: selectedSubject.batch,
+                        academicYear: selectedSubject.academicYear || selectedAcademicYear || "2026-2027",
+                        planType,
+                        weeklyPeriods: selectedSubject.weeklyPeriods,
+                        timetableActualSlots: selectedSubject.timetableActualSlots,
+                        totalSlots: totals.slotCount,
+                        units,
+                      })
+                    }
+                  >
+                    <Printer className="mr-1.5 h-4 w-4" />
+                    Print
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     disabled={saving || deleting || resetting}
                     onClick={() => handleSave("draft")}
                   >
@@ -1190,14 +1230,68 @@ export function LessonPlanningView() {
                 </div>
                 <div className="text-base font-bold text-navy-900">{totals.topicCount}</div>
               </div>
-              <div className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-center">
-                <div className="text-[11px] font-medium uppercase tracking-wide text-primary">
-                  Total Slots
+              <div
+                className={cn(
+                  "rounded-lg border px-3 py-2 text-center",
+                  selectedSubject.timetableActualSlots &&
+                    selectedSubject.timetableActualSlots > 0 &&
+                    totals.slotCount < selectedSubject.timetableActualSlots
+                    ? "border-red-300 bg-red-50"
+                    : "border-primary/20 bg-primary/5",
+                )}
+              >
+                <div
+                  className={cn(
+                    "text-[11px] font-medium uppercase tracking-wide",
+                    selectedSubject.timetableActualSlots &&
+                      selectedSubject.timetableActualSlots > 0 &&
+                      totals.slotCount < selectedSubject.timetableActualSlots
+                      ? "text-red-700"
+                      : "text-primary",
+                  )}
+                >
+                  Planned Slots
                 </div>
-                <div className="text-base font-bold text-primary">{totals.slotCount}</div>
+                <div
+                  className={cn(
+                    "text-base font-bold",
+                    selectedSubject.timetableActualSlots &&
+                      selectedSubject.timetableActualSlots > 0 &&
+                      totals.slotCount < selectedSubject.timetableActualSlots
+                      ? "text-red-700"
+                      : "text-primary",
+                  )}
+                >
+                  {totals.slotCount}
+                </div>
               </div>
+              {selectedSubject.timetableActualSlots != null && selectedSubject.timetableActualSlots > 0 ? (
+                <div className="rounded-lg border border-border bg-slate-50 px-3 py-2 text-center">
+                  <div className="text-[11px] font-medium uppercase tracking-wide text-text-sub">
+                    TT Actual
+                  </div>
+                  <div className="text-base font-bold text-navy-900">
+                    {selectedSubject.timetableActualIsEstimated ? "~" : ""}
+                    {selectedSubject.timetableActualSlots}
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
+
+          {selectedSubject.timetableActualSlots != null &&
+          selectedSubject.timetableActualSlots > 0 &&
+          totals.slotCount < selectedSubject.timetableActualSlots ? (
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>
+                Slot Conflict: Planned slots ({totals.slotCount}) are less than the published timetable actual (
+                {selectedSubject.timetableActualIsEstimated ? "~" : ""}
+                {selectedSubject.timetableActualSlots} slots) — short by{" "}
+                {Math.round((selectedSubject.timetableActualSlots - totals.slotCount) * 10) / 10} slots.
+              </span>
+            </div>
+          ) : null}
 
           {/* Plan Type Selector: Units (Default 5) vs Experiments (Custom Count) */}
           <div className="mt-4 border-t border-border pt-4">
@@ -1661,6 +1755,42 @@ export function LessonPlanningView() {
                   {lp ? "Edit Lesson Plan" : "Create Lesson Plan"}
                 </Button>
               ) : null}
+              {lp ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    printLessonPlan({
+                      collegeName:
+                        (inspectedItem.collegeId
+                          ? masters?.colleges?.find((c) => c.id === inspectedItem.collegeId)?.name
+                          : null) ?? null,
+                      departmentName:
+                        (inspectedItem.branchId
+                          ? branchById.get(inspectedItem.branchId)?.name
+                          : null) ||
+                        inspectedItem.facultyDepartment ||
+                        null,
+                      facultyName: inspectedItem.facultyName,
+                      subjectName: inspectedItem.subjectName,
+                      subjectCode: inspectedItem.subjectCode,
+                      yearOfStudy: inspectedItem.yearOfStudy,
+                      semesterNumber: inspectedItem.semesterNumber,
+                      sectionName: inspectedItem.sectionName,
+                      batch: inspectedItem.batch,
+                      academicYear: inspectedItem.academicYear,
+                      planType: lp.planType,
+                      weeklyPeriods: inspectedItem.weeklyPeriods,
+                      timetableActualSlots: inspectedItem.timetableActualSlots,
+                      totalSlots: lp.totalSlots,
+                      units: lp.units,
+                    })
+                  }
+                >
+                  <Printer className="mr-1.5 h-4 w-4" />
+                  Print
+                </Button>
+              ) : null}
               <Button variant="secondary" size="sm" onClick={() => setInspectedItem(null)}>
                 <ArrowLeft className="mr-1.5 h-4 w-4" />
                 Back to Overview
@@ -1728,15 +1858,56 @@ export function LessonPlanningView() {
                   </div>
                   <div className="text-base font-bold text-navy-900">{lp.totalTopics}</div>
                 </div>
-                <div className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-center">
-                  <div className="text-[11px] font-medium uppercase tracking-wide text-primary">
-                    Total Slots
+                <div
+                  className={cn(
+                    "rounded-lg border px-3 py-2 text-center",
+                    inspectedItem.hasSlotConflict
+                      ? "border-red-300 bg-red-50"
+                      : "border-primary/20 bg-primary/5",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "text-[11px] font-medium uppercase tracking-wide",
+                      inspectedItem.hasSlotConflict ? "text-red-700" : "text-primary",
+                    )}
+                  >
+                    Planned Slots
                   </div>
-                  <div className="text-base font-bold text-primary">{lp.totalSlots}</div>
+                  <div
+                    className={cn(
+                      "text-base font-bold",
+                      inspectedItem.hasSlotConflict ? "text-red-700" : "text-primary",
+                    )}
+                  >
+                    {lp.totalSlots}
+                  </div>
                 </div>
+                {inspectedItem.timetableActualSlots > 0 ? (
+                  <div className="rounded-lg border border-border bg-slate-50 px-3 py-2 text-center">
+                    <div className="text-[11px] font-medium uppercase tracking-wide text-text-sub">
+                      TT Actual
+                    </div>
+                    <div className="text-base font-bold text-navy-900">
+                      {inspectedItem.timetableActualIsEstimated ? "~" : ""}
+                      {inspectedItem.timetableActualSlots}
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
+          {lp && inspectedItem.hasSlotConflict ? (
+            <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+              <span>
+                Slot Conflict: Planned {lp.totalSlots} slots vs Timetable Actual{" "}
+                {inspectedItem.timetableActualIsEstimated ? "~" : ""}
+                {inspectedItem.timetableActualSlots} slots (short by{" "}
+                {Math.round((inspectedItem.timetableActualSlots - lp.totalSlots) * 10) / 10} slots).
+              </span>
+            </div>
+          ) : null}
         </Card>
 
         {statusMessage ? (
@@ -2286,6 +2457,10 @@ export function LessonPlanningView() {
                   key: "rejected",
                   label: `Changes Requested (${overview?.summary.rejectedCount ?? 0})`,
                 },
+                {
+                  key: "conflict",
+                  label: `Slot Conflicts (${overview?.summary.conflictCount ?? 0})`,
+                },
               ] as const
             ).map((tab) => (
               <button
@@ -2303,6 +2478,8 @@ export function LessonPlanningView() {
                           ? "border-emerald-600 bg-emerald-50 text-emerald-800"
                           : tab.key === "rejected"
                             ? "border-rose-500 bg-rose-50 text-rose-800"
+                            : tab.key === "conflict"
+                              ? "border-red-600 bg-red-50 text-red-800"
                             : "border-primary bg-primary/10 text-primary"
                     : "border-border bg-white text-text-sub hover:bg-slate-50",
                 )}
@@ -2333,7 +2510,8 @@ export function LessonPlanningView() {
                       <th className="px-4 py-3">Class / Section</th>
                       <th className="px-4 py-3">Type</th>
                       <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Plan Summary</th>
+                      <th className="px-4 py-3">Timetable Planned</th>
+                      <th className="px-4 py-3">Faculty Planned</th>
                       <th className="px-4 py-3 text-right">Details</th>
                     </tr>
                   </thead>
@@ -2341,11 +2519,23 @@ export function LessonPlanningView() {
                     {filteredOverviewItems.map((item) => {
                       const isLab = item.slotType?.toLowerCase() === "lab";
                       const lp = item.lessonPlan;
+                      const hasConflict =
+                        lp != null &&
+                        item.timetableActualSlots > 0 &&
+                        lp.totalSlots < item.timetableActualSlots;
+                      const shortBy = hasConflict
+                        ? Math.round((item.timetableActualSlots - lp.totalSlots) * 10) / 10
+                        : 0;
                       return (
                         <tr
                           key={item.key}
                           onClick={() => setInspectedItem(item)}
-                          className="cursor-pointer transition-colors hover:bg-slate-50/80"
+                          className={cn(
+                            "cursor-pointer transition-colors",
+                            hasConflict
+                              ? "bg-red-50/40 hover:bg-red-50/70"
+                              : "hover:bg-slate-50/80",
+                          )}
                         >
                           <td className="px-4 py-3">
                             <div className="font-semibold text-navy-900">{item.subjectName}</div>
@@ -2384,19 +2574,93 @@ export function LessonPlanningView() {
                           <td className="px-4 py-3">
                             {lp ? renderReviewBadge(lp.status) : renderReviewBadge(null)}
                           </td>
+                          <td className="px-4 py-3">
+                            {item.timetableActualSlots > 0 ? (
+                              <div>
+                                <div className="font-semibold text-navy-900">
+                                  {item.timetableActualIsEstimated ? "~" : ""}
+                                  {item.timetableActualSlots} Slots
+                                </div>
+                                <div className="text-[11px] text-text-sub">
+                                  {item.weeklyPeriods} periods/wk
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-text-sub">—</span>
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-xs text-text-sub">
                             {lp ? (
-                              <span className="font-medium text-text-main">
-                                {lp.planType === "experiments"
-                                  ? `${lp.unitCount} Experiments • ${lp.totalSlots} Slots`
-                                  : `${lp.unitCount} Units • ${lp.totalTopics} Topics • ${lp.totalSlots} Slots`}
-                              </span>
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={cn(
+                                      "text-sm font-bold",
+                                      hasConflict ? "text-red-700" : "text-navy-900",
+                                    )}
+                                  >
+                                    {lp.totalSlots}
+                                    {item.timetableActualSlots > 0
+                                      ? ` / ${item.timetableActualIsEstimated ? "~" : ""}${item.timetableActualSlots} Slots`
+                                      : " Slots"}
+                                  </span>
+                                  {hasConflict ? (
+                                    <span className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-red-700">
+                                      <AlertTriangle className="h-3 w-3" />
+                                      Conflict (−{shortBy})
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className="text-[11px] text-text-sub">
+                                  {lp.planType === "experiments"
+                                    ? `${lp.unitCount} Experiments`
+                                    : `${lp.unitCount} Units • ${lp.totalTopics} Topics`}
+                                </div>
+                              </div>
                             ) : (
                               <span>Not submitted ({item.weeklyPeriods} periods/wk)</span>
                             )}
                           </td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-3">
+                              {lp ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    printLessonPlan({
+                                      collegeName:
+                                        (item.collegeId
+                                          ? masters?.colleges?.find((c) => c.id === item.collegeId)?.name
+                                          : null) ?? null,
+                                      departmentName:
+                                        (item.branchId
+                                          ? branchById.get(item.branchId)?.name
+                                          : null) ||
+                                        item.facultyDepartment ||
+                                        null,
+                                      facultyName: item.facultyName,
+                                      subjectName: item.subjectName,
+                                      subjectCode: item.subjectCode,
+                                      yearOfStudy: item.yearOfStudy,
+                                      semesterNumber: item.semesterNumber,
+                                      sectionName: item.sectionName,
+                                      batch: item.batch,
+                                      academicYear: item.academicYear,
+                                      planType: lp.planType,
+                                      weeklyPeriods: item.weeklyPeriods,
+                                      timetableActualSlots: item.timetableActualSlots,
+                                      totalSlots: lp.totalSlots,
+                                      units: lp.units,
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-border bg-white px-2 py-1 text-xs font-semibold text-text-main hover:bg-slate-50"
+                                  title="Print Lesson Plan"
+                                >
+                                  <Printer className="h-3.5 w-3.5" />
+                                  Print
+                                </button>
+                              ) : null}
                               {!lp ? (
                                 <button
                                   type="button"
@@ -2510,14 +2774,44 @@ export function LessonPlanningView() {
 
                 <div className="mt-4 flex items-center justify-between border-t border-border pt-3">
                   {existingPlan ? (
-                    <div className="text-xs font-medium text-text-sub">
-                      {existingPlan.planType === "experiments"
-                        ? `${existingPlan.unitCount} Experiments • ${existingPlan.totalSlots} Slots`
-                        : `${existingPlan.unitCount} Units • ${existingPlan.totalTopics} Topics • ${existingPlan.totalSlots} Slots`}
+                    <div className="space-y-1 text-xs font-medium text-text-sub">
+                      <div
+                        className={cn(
+                          sub.timetableActualSlots &&
+                            sub.timetableActualSlots > 0 &&
+                            existingPlan.totalSlots < sub.timetableActualSlots
+                            ? "text-red-700 font-semibold"
+                            : "",
+                        )}
+                      >
+                        {existingPlan.planType === "experiments"
+                          ? `${existingPlan.unitCount} Experiments • ${existingPlan.totalSlots} Slots`
+                          : `${existingPlan.unitCount} Units • ${existingPlan.totalTopics} Topics • ${existingPlan.totalSlots} Slots`}
+                      </div>
+                      {sub.timetableActualSlots != null && sub.timetableActualSlots > 0 ? (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="text-text-sub">
+                            TT Actual: {sub.timetableActualIsEstimated ? "~" : ""}
+                            {sub.timetableActualSlots} Slots ({sub.weeklyPeriods}/wk)
+                          </span>
+                          {existingPlan.totalSlots < sub.timetableActualSlots ? (
+                            <span className="inline-flex items-center gap-0.5 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 font-semibold text-red-700">
+                              <AlertTriangle className="h-3 w-3" />
+                              Conflict (−
+                              {Math.round(
+                                (sub.timetableActualSlots - existingPlan.totalSlots) * 10,
+                              ) / 10}
+                              )
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   ) : (
                     <div className="text-xs text-text-sub">
-                      {sub.weeklyPeriods} periods / week
+                      {sub.timetableActualSlots != null && sub.timetableActualSlots > 0
+                        ? `TT Actual: ${sub.timetableActualIsEstimated ? "~" : ""}${sub.timetableActualSlots} Slots (${sub.weeklyPeriods}/wk)`
+                        : `${sub.weeklyPeriods} periods / week`}
                     </div>
                   )}
 

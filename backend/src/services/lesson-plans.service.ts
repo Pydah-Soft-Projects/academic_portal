@@ -771,6 +771,10 @@ export type LessonPlanOverviewItem = {
   subjectName: string;
   slotType: string;
   weeklyPeriods: number;
+  timetableActualSlots: number;
+  timetableActualIsEstimated: boolean;
+  hasSlotConflict: boolean;
+  slotDifference: number;
   collegeId: number | null;
   courseId: number | null;
   branchId: number;
@@ -793,8 +797,10 @@ export type LessonPlanOverviewResponse = {
     pendingHodCount: number;
     approvedCount: number;
     rejectedCount: number;
+    conflictCount: number;
     totalTopics: number;
     totalSlots: number;
+    totalTimetableActualSlots: number;
   };
   items: LessonPlanOverviewItem[];
 };
@@ -817,6 +823,78 @@ type OverviewAssignmentRow = RowDataPacket & {
   section_name: string | null;
   batch: string | null;
   academic_year_label: string | null;
+};
+
+const JS_DAY_TO_CODE: Record<number, string> = {
+  1: "MON",
+  2: "TUE",
+  3: "WED",
+  4: "THUR",
+  5: "FRI",
+  6: "SAT",
+};
+
+function normalizeDayCode(day: string | null | undefined): string {
+  const upper = String(day ?? "").trim().toUpperCase();
+  return upper === "THU" ? "THUR" : upper;
+}
+
+function toIsoDateOnly(val: unknown): string | null {
+  if (!val) return null;
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? null : val.toISOString().slice(0, 10);
+  }
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10);
+}
+
+export function calculateTimetableActualSlots(
+  dayPeriods: Map<string, number>,
+  semStartRaw: unknown,
+  semEndRaw: unknown,
+  weeklyPeriods: number,
+): { actualSlots: number; isEstimated: boolean } {
+  if (weeklyPeriods <= 0) {
+    return { actualSlots: 0, isEstimated: false };
+  }
+  const startIso = toIsoDateOnly(semStartRaw);
+  const endIso = toIsoDateOnly(semEndRaw);
+  if (startIso && endIso && startIso <= endIso && dayPeriods.size > 0) {
+    const cur = new Date(`${startIso}T00:00:00Z`);
+    const end = new Date(`${endIso}T00:00:00Z`);
+    if (!Number.isNaN(cur.getTime()) && !Number.isNaN(end.getTime())) {
+      let total = 0;
+      while (cur <= end) {
+        const utcDay = cur.getUTCDay();
+        // Neglect Sundays (0); only count Monday–Saturday timetable days
+        if (utcDay !== 0) {
+          const code = JS_DAY_TO_CODE[utcDay];
+          if (code) {
+            total += dayPeriods.get(code) ?? 0;
+          }
+        }
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+      return { actualSlots: total, isEstimated: false };
+    }
+  }
+  return { actualSlots: weeklyPeriods * 16, isEstimated: true };
+}
+
+type DayScheduleRow = RowDataPacket & {
+  faculty_staff_link_id: number;
+  subject_id: number;
+  branch_id: number;
+  year_of_study: number | null;
+  semester_number: number | null;
+  section_name: string | null;
+  academic_year_label: string | null;
+  day_of_week: string | null;
+  periods_on_day: number;
+  sem_start_date: unknown;
+  sem_end_date: unknown;
 };
 
 function overviewKey(input: {
@@ -921,7 +999,7 @@ export async function listLessonPlansOverview(
       tp.year_of_study,
       tp.semester_number,
       tp.section_name,
-      NULL AS batch,
+      MAX(tp.batch) AS batch,
       tp.academic_year_label
     FROM ap_timetable_entries te
     INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
@@ -947,6 +1025,76 @@ export async function listLessonPlansOverview(
     `,
     ttParams,
   );
+
+  // Fetch day-of-week schedule + semester dates to compute exact timetable actual slots
+  const dayScheduleRows = await queryAcademic<DayScheduleRow[]>(
+    `
+    SELECT
+      te.faculty_staff_link_id,
+      te.subject_id,
+      tp.branch_id,
+      tp.year_of_study,
+      tp.semester_number,
+      tp.section_name,
+      tp.academic_year_label,
+      te.day_of_week,
+      COUNT(DISTINCT te.id) AS periods_on_day,
+      COALESCE(MIN(CASE WHEN s.college_id = tp.college_id THEN s.start_date END), MIN(s.start_date)) AS sem_start_date,
+      COALESCE(MAX(CASE WHEN s.college_id = tp.college_id THEN s.end_date END), MAX(s.end_date)) AS sem_end_date
+    FROM ap_timetable_entries te
+    INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
+    LEFT JOIN student_database.academic_years ay
+      ON ay.year_label COLLATE utf8mb4_unicode_ci = tp.academic_year_label COLLATE utf8mb4_unicode_ci
+    LEFT JOIN student_database.semesters s
+      ON (s.college_id = tp.college_id OR s.college_id IS NULL)
+      AND s.course_id = tp.course_id
+      AND (
+        (tp.batch IS NOT NULL AND tp.batch != '' AND s.batch COLLATE utf8mb4_unicode_ci = tp.batch COLLATE utf8mb4_unicode_ci)
+        OR ((tp.batch IS NULL OR tp.batch = '') AND s.year_of_study = tp.year_of_study)
+      )
+      AND s.semester_number = tp.semester_number
+      AND s.academic_year_id = ay.id
+    WHERE ${ttWhere.join(" AND ")}
+    GROUP BY
+      te.faculty_staff_link_id,
+      te.subject_id,
+      tp.branch_id,
+      tp.year_of_study,
+      tp.semester_number,
+      tp.section_name,
+      tp.academic_year_label,
+      te.day_of_week
+    `,
+    ttParams,
+  ).catch(() => [] as DayScheduleRow[]);
+
+  const scheduleMetaByKey = new Map<
+    string,
+    { dayPeriods: Map<string, number>; semStart: unknown; semEnd: unknown }
+  >();
+  for (const d of dayScheduleRows) {
+    const effectiveAy = d.academic_year_label || filters.academicYear || "2026-2027";
+    const k = overviewKey({
+      facultyStaffLinkId: Number(d.faculty_staff_link_id),
+      subjectId: Number(d.subject_id),
+      branchId: Number(d.branch_id),
+      yearOfStudy: d.year_of_study != null ? Number(d.year_of_study) : null,
+      semesterNumber: d.semester_number != null ? Number(d.semester_number) : null,
+      sectionName: d.section_name,
+      academicYear: effectiveAy,
+    });
+    let entry = scheduleMetaByKey.get(k);
+    if (!entry) {
+      entry = { dayPeriods: new Map<string, number>(), semStart: d.sem_start_date, semEnd: d.sem_end_date };
+      scheduleMetaByKey.set(k, entry);
+    }
+    const dayCode = normalizeDayCode(d.day_of_week);
+    if (dayCode) {
+      entry.dayPeriods.set(dayCode, (entry.dayPeriods.get(dayCode) ?? 0) + (Number(d.periods_on_day) || 0));
+    }
+    if (!entry.semStart && d.sem_start_date) entry.semStart = d.sem_start_date;
+    if (!entry.semEnd && d.sem_end_date) entry.semEnd = d.sem_end_date;
+  }
 
   // Load all lesson plans in scope (validated via academic_year, no batch restriction)
   const lpWhere: string[] = ["1=1"];
@@ -1022,6 +1170,20 @@ export async function listLessonPlansOverview(
       matchedPlanIds.add(matchedPlan.id);
     }
 
+    const weeklyPeriods = Number(row.weekly_periods) || 0;
+    const schedMeta = scheduleMetaByKey.get(k);
+    const { actualSlots: timetableActualSlots, isEstimated: timetableActualIsEstimated } =
+      calculateTimetableActualSlots(
+        schedMeta?.dayPeriods ?? new Map(),
+        schedMeta?.semStart ?? null,
+        schedMeta?.semEnd ?? null,
+        weeklyPeriods,
+      );
+    const plannedSlots = matchedPlan ? matchedPlan.totalSlots : 0;
+    const hasSlotConflict =
+      matchedPlan != null && timetableActualSlots > 0 && plannedSlots < timetableActualSlots;
+    const slotDifference = matchedPlan ? Math.round((plannedSlots - timetableActualSlots) * 10) / 10 : 0;
+
     return {
       key: k,
       facultyStaffLinkId: Number(row.faculty_staff_link_id),
@@ -1032,7 +1194,11 @@ export async function listLessonPlansOverview(
       subjectCode: row.subject_code,
       subjectName: row.subject_name || `Subject #${row.subject_id}`,
       slotType: row.slot_type || "theory",
-      weeklyPeriods: Number(row.weekly_periods) || 0,
+      weeklyPeriods,
+      timetableActualSlots,
+      timetableActualIsEstimated,
+      hasSlotConflict,
+      slotDifference,
       collegeId: row.college_id != null ? Number(row.college_id) : null,
       courseId: row.course_id != null ? Number(row.course_id) : null,
       branchId: Number(row.branch_id),
@@ -1062,6 +1228,10 @@ export async function listLessonPlansOverview(
       subjectName: p.subjectName,
       slotType: p.planType === "experiments" ? "lab" : "theory",
       weeklyPeriods: 0,
+      timetableActualSlots: 0,
+      timetableActualIsEstimated: false,
+      hasSlotConflict: false,
+      slotDifference: 0,
       collegeId: p.collegeId,
       courseId: p.courseId,
       branchId: p.branchId,
@@ -1082,10 +1252,16 @@ export async function listLessonPlansOverview(
   let pendingHodCount = 0;
   let approvedCount = 0;
   let rejectedCount = 0;
+  let conflictCount = 0;
   let totalTopics = 0;
   let totalSlots = 0;
+  let totalTimetableActualSlots = 0;
 
   for (const item of items) {
+    totalTimetableActualSlots += item.timetableActualSlots;
+    if (item.hasSlotConflict) {
+      conflictCount += 1;
+    }
     if (item.status === "planned" && item.lessonPlan) {
       if (item.lessonPlan.status === "approved") {
         plannedCount += 1;
@@ -1113,8 +1289,10 @@ export async function listLessonPlansOverview(
       pendingHodCount,
       approvedCount,
       rejectedCount,
+      conflictCount,
       totalTopics,
       totalSlots: Math.round(totalSlots * 10) / 10,
+      totalTimetableActualSlots,
     },
     items,
   };

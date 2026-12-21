@@ -33,6 +33,11 @@ import { getUserYearAccess } from "@/features/user-management/YearAccessControl"
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { HodDashboardSkeleton } from "./HodDashboardSkeleton";
+import {
+  LessonPlanningDashboardSection,
+  type DashboardLessonPlanItem,
+  type DashboardLessonPlanSummary,
+} from "./LessonPlanningDashboardSection";
 
 export type HodDepartmentItem = {
   id: number;
@@ -132,6 +137,10 @@ export type HodDashboardData = {
     trainingOngoing: number;
     offersReceived: number;
     upcomingDrives: number;
+  };
+  lessonPlanning?: {
+    summary: DashboardLessonPlanSummary;
+    items: DashboardLessonPlanItem[];
   };
 };
 
@@ -1468,6 +1477,19 @@ export function HodDashboard({
           </div>
         </div>
       </div>
+
+      {/* ─────────────────────────────────────────────────────────────
+          ROW 5: Lesson Planning — Department Assigned Subjects
+      ────────────────────────────────────────────────────────────── */}
+      {data?.lessonPlanning ? (
+        <LessonPlanningDashboardSection
+          title={`Lesson Planning — ${displayDept} Assigned Subjects`}
+          subtitle="Published timetable actuals vs planned lesson plan slots and HOD review status for your department."
+          summary={data.lessonPlanning.summary}
+          items={data.lessonPlanning.items}
+          showFaculty
+        />
+      ) : null}
 
       {/* ─────────────────────────────────────────────────────────────
           INTERACTIVE MODAL / DETAIL DRAWER FOR CLICKS

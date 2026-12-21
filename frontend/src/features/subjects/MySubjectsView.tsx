@@ -42,6 +42,8 @@ export type AssignedSubjectItem = {
   courseName: string;
   slotType: string;
   weeklyPeriods: number;
+  timetableActualSlots?: number;
+  timetableActualIsEstimated?: boolean;
   studentCount: number;
   detainedCount?: number;
   subjectStatus?: "active" | "old";

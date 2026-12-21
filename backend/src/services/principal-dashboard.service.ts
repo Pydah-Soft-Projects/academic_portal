@@ -8,6 +8,7 @@ import {
 } from "./hrms-staff.service.js";
 import { ensureSessionsForDate } from "./class-sessions.service.js";
 import type { AuthzContext } from "../authz/authorization.service.js";
+import { listLessonPlansOverview, type LessonPlanStatus } from "./lesson-plans.service.js";
 
 export type PrincipalDashboardFilters = {
   collegeId?: number;
@@ -2826,6 +2827,164 @@ export async function getPrincipalDashboardData(
     ],
   };
 
+  // Lesson Planning Overview across assigned subjects in scope
+  const branchNameById = new Map<number, string>();
+  for (const b of scopedBranches) {
+    branchNameById.set(Number(b.id), String(b.name || `Branch #${b.id}`));
+  }
+
+  let lessonPlanning: {
+    summary: {
+      totalAssignments: number;
+      approvedCount: number;
+      pendingHodCount: number;
+      draftCount: number;
+      rejectedCount: number;
+      pendingCount: number;
+      conflictCount: number;
+    };
+    departmentBreakdown: Array<{
+      branchId: number;
+      departmentName: string;
+      totalAssignments: number;
+      approvedCount: number;
+      pendingHodCount: number;
+      draftCount: number;
+      pendingCount: number;
+      conflictCount: number;
+    }>;
+    items: Array<{
+      key: string;
+      subjectId: number;
+      subjectCode: string | null;
+      subjectName: string;
+      facultyName: string;
+      departmentName: string;
+      yearOfStudy: number | null;
+      semesterNumber: number | null;
+      sectionName: string | null;
+      slotType: string;
+      weeklyPeriods: number;
+      timetableActualSlots: number;
+      timetableActualIsEstimated: boolean;
+      plannedSlots: number;
+      reviewStatus: LessonPlanStatus | null;
+      hasSlotConflict: boolean;
+      slotDifference: number;
+    }>;
+  } = {
+    summary: {
+      totalAssignments: 0,
+      approvedCount: 0,
+      pendingHodCount: 0,
+      draftCount: 0,
+      rejectedCount: 0,
+      pendingCount: 0,
+      conflictCount: 0,
+    },
+    departmentBreakdown: [],
+    items: [],
+  };
+
+  try {
+    const semNum =
+      filters.semester && filters.semester !== "all" && Number.isFinite(Number(filters.semester))
+        ? Number(filters.semester)
+        : undefined;
+    const lpOverview = await listLessonPlansOverview(authz, {
+      collegeId: allowedCollegeIds.length === 1 ? allowedCollegeIds[0] : filters.collegeId,
+      branchId: allowedBranchIds.length === 1 ? allowedBranchIds[0] : filters.branchId,
+      courseId: filters.courseId,
+      academicYear: filters.academicYear && filters.academicYear !== "all" ? filters.academicYear : undefined,
+      semester: semNum,
+    });
+
+    const deptAgg = new Map<
+      number,
+      {
+        branchId: number;
+        departmentName: string;
+        totalAssignments: number;
+        approvedCount: number;
+        pendingHodCount: number;
+        draftCount: number;
+        pendingCount: number;
+        conflictCount: number;
+      }
+    >();
+
+    for (const item of lpOverview.items) {
+      const bId = item.branchId || 0;
+      const dName = branchNameById.get(bId) || item.facultyDepartment || (bId ? `Dept #${bId}` : "General");
+      let agg = deptAgg.get(bId);
+      if (!agg) {
+        agg = {
+          branchId: bId,
+          departmentName: dName,
+          totalAssignments: 0,
+          approvedCount: 0,
+          pendingHodCount: 0,
+          draftCount: 0,
+          pendingCount: 0,
+          conflictCount: 0,
+        };
+        deptAgg.set(bId, agg);
+      }
+      agg.totalAssignments += 1;
+      if (item.hasSlotConflict) agg.conflictCount += 1;
+      if (item.reviewStatus === "approved") agg.approvedCount += 1;
+      else if (item.reviewStatus === "pending_hod") agg.pendingHodCount += 1;
+      else if (item.reviewStatus === "draft") agg.draftCount += 1;
+      else if (item.reviewStatus == null) agg.pendingCount += 1;
+    }
+
+    const sortedItems = lpOverview.items
+      .map((item) => ({
+        key: item.key,
+        subjectId: item.subjectId,
+        subjectCode: item.subjectCode,
+        subjectName: item.subjectName,
+        facultyName: item.facultyName,
+        departmentName:
+          branchNameById.get(item.branchId || 0) || item.facultyDepartment || "—",
+        yearOfStudy: item.yearOfStudy,
+        semesterNumber: item.semesterNumber,
+        sectionName: item.sectionName,
+        slotType: item.slotType,
+        weeklyPeriods: item.weeklyPeriods,
+        timetableActualSlots: item.timetableActualSlots,
+        timetableActualIsEstimated: item.timetableActualIsEstimated,
+        plannedSlots: item.lessonPlan ? item.lessonPlan.totalSlots : 0,
+        reviewStatus: item.reviewStatus,
+        hasSlotConflict: item.hasSlotConflict,
+        slotDifference: item.slotDifference,
+      }))
+      .sort((a, b) => {
+        if (a.hasSlotConflict !== b.hasSlotConflict) return a.hasSlotConflict ? -1 : 1;
+        const order = (s: LessonPlanStatus | null) =>
+          s === "pending_hod" ? 0 : s === "rejected" ? 1 : s === "draft" ? 2 : s == null ? 3 : 4;
+        return order(a.reviewStatus) - order(b.reviewStatus) || a.subjectName.localeCompare(b.subjectName);
+      });
+
+    lessonPlanning = {
+      summary: {
+        totalAssignments: lpOverview.summary.totalAssignments,
+        approvedCount: lpOverview.summary.approvedCount,
+        pendingHodCount: lpOverview.summary.pendingHodCount,
+        draftCount: lpOverview.summary.draftCount,
+        rejectedCount: lpOverview.summary.rejectedCount,
+        pendingCount: lpOverview.summary.pendingCount,
+        conflictCount: lpOverview.summary.conflictCount,
+      },
+      departmentBreakdown: [...deptAgg.values()].sort(
+        (a, b) => b.conflictCount - a.conflictCount || b.totalAssignments - a.totalAssignments,
+      ),
+      items: sortedItems,
+    };
+  } catch {
+    // Graceful fallback
+  }
+
   const result = {
     meta: {
       roleTitle,
@@ -2883,6 +3042,7 @@ export async function getPrincipalDashboardData(
       allTimePendingCount: (allPendingLeavesCount || 0) + (allPendingOdsCount || 0) + (allPendingCclsCount || 0),
       dateRangeLabel: dateFormatted,
     },
+    lessonPlanning,
   };
 
   // Cache dashboard payload for 30s

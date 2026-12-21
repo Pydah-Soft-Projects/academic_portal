@@ -46,6 +46,12 @@ import {
   LabelList,
 } from "recharts";
 import { PrincipalDashboardSkeleton } from "./PrincipalDashboardSkeleton";
+import {
+  LessonPlanningDashboardSection,
+  type DashboardLessonPlanDeptRow,
+  type DashboardLessonPlanItem,
+  type DashboardLessonPlanSummary,
+} from "./LessonPlanningDashboardSection";
 
 export interface PrincipalDashboardProps {
   roleType?: "principal" | "vice_principal" | "admin";
@@ -361,6 +367,11 @@ export type PrincipalDashboardData = {
     }>;
     allTimePendingCount?: number;
     dateRangeLabel?: string;
+  };
+  lessonPlanning?: {
+    summary: DashboardLessonPlanSummary;
+    departmentBreakdown: DashboardLessonPlanDeptRow[];
+    items: DashboardLessonPlanItem[];
   };
 };
 
@@ -1843,6 +1854,19 @@ export function PrincipalDashboard({
         </div>
 
       </div>
+
+      {/* 6. LESSON PLANNING OVERVIEW (ASSIGNED SUBJECTS) */}
+      {current.lessonPlanning ? (
+        <LessonPlanningDashboardSection
+          title="Lesson Planning — Assigned Subjects Overview"
+          subtitle="Institution-wide lesson plan submission status, department coverage, and timetable slot conflicts."
+          summary={current.lessonPlanning.summary}
+          items={current.lessonPlanning.items}
+          departmentBreakdown={current.lessonPlanning.departmentBreakdown}
+          showFaculty
+          showDepartment
+        />
+      ) : null}
 
       {/* MODAL: VIEW ALL DETAILS */}
       {activeModal && (

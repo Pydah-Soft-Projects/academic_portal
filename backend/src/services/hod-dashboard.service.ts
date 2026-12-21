@@ -1,6 +1,7 @@
 import type { RowDataPacket } from "mysql2";
 import { queryAcademic, queryStudent, queryExam, getHrmsDb } from "../db/pools.js";
 import type { AuthzContext } from "../authz/authorization.service.js";
+import { listLessonPlansOverview, type LessonPlanStatus } from "./lesson-plans.service.js";
 
 type CountRow = RowDataPacket & { total: number };
 type BranchRow = RowDataPacket & { id: number; name: string; code: string | null; course_id: number; course_name?: string };
@@ -103,6 +104,35 @@ export type HodDashboardData = {
     trainingOngoing: number;
     offersReceived: number;
     upcomingDrives: number;
+  };
+  lessonPlanning: {
+    summary: {
+      totalAssignments: number;
+      approvedCount: number;
+      pendingHodCount: number;
+      draftCount: number;
+      rejectedCount: number;
+      pendingCount: number;
+      conflictCount: number;
+    };
+    items: Array<{
+      key: string;
+      subjectId: number;
+      subjectCode: string | null;
+      subjectName: string;
+      facultyName: string;
+      yearOfStudy: number | null;
+      semesterNumber: number | null;
+      sectionName: string | null;
+      slotType: string;
+      weeklyPeriods: number;
+      timetableActualSlots: number;
+      timetableActualIsEstimated: boolean;
+      plannedSlots: number;
+      reviewStatus: LessonPlanStatus | null;
+      hasSlotConflict: boolean;
+      slotDifference: number;
+    }>;
   };
 };
 
@@ -1408,6 +1438,70 @@ export async function getHodDashboardData(
     upcomingDrives: 0,
   };
 
+  // 14. Department Lesson Planning Overview (based on assigned subjects in published timetable)
+  let lessonPlanning: HodDashboardData["lessonPlanning"] = {
+    summary: {
+      totalAssignments: 0,
+      approvedCount: 0,
+      pendingHodCount: 0,
+      draftCount: 0,
+      rejectedCount: 0,
+      pendingCount: 0,
+      conflictCount: 0,
+    },
+    items: [],
+  };
+  try {
+    const lpOverview = await listLessonPlansOverview(authz, {
+      branchId: activeBranchId || undefined,
+      academicYear: options.academicYear || undefined,
+    });
+    const yearSet = hasYearFilter ? new Set(options.years!) : null;
+    const filteredLpItems = lpOverview.items.filter(
+      (item) => !yearSet || (item.yearOfStudy != null && yearSet.has(item.yearOfStudy)),
+    );
+    const mappedLpItems = filteredLpItems
+      .map((item) => ({
+        key: item.key,
+        subjectId: item.subjectId,
+        subjectCode: item.subjectCode,
+        subjectName: item.subjectName,
+        facultyName: item.facultyName,
+        yearOfStudy: item.yearOfStudy,
+        semesterNumber: item.semesterNumber,
+        sectionName: item.sectionName,
+        slotType: item.slotType,
+        weeklyPeriods: item.weeklyPeriods,
+        timetableActualSlots: item.timetableActualSlots,
+        timetableActualIsEstimated: item.timetableActualIsEstimated,
+        plannedSlots: item.lessonPlan ? item.lessonPlan.totalSlots : 0,
+        reviewStatus: item.reviewStatus,
+        hasSlotConflict: item.hasSlotConflict,
+        slotDifference: item.slotDifference,
+      }))
+      .sort((a, b) => {
+        if (a.hasSlotConflict !== b.hasSlotConflict) return a.hasSlotConflict ? -1 : 1;
+        const order = (s: LessonPlanStatus | null) =>
+          s === "pending_hod" ? 0 : s === "rejected" ? 1 : s === "draft" ? 2 : s == null ? 3 : 4;
+        return order(a.reviewStatus) - order(b.reviewStatus) || a.subjectName.localeCompare(b.subjectName);
+      });
+
+    lessonPlanning = {
+      summary: {
+        totalAssignments: mappedLpItems.length,
+        approvedCount: mappedLpItems.filter((i) => i.reviewStatus === "approved").length,
+        pendingHodCount: mappedLpItems.filter((i) => i.reviewStatus === "pending_hod").length,
+        draftCount: mappedLpItems.filter((i) => i.reviewStatus === "draft").length,
+        rejectedCount: mappedLpItems.filter((i) => i.reviewStatus === "rejected").length,
+        pendingCount: mappedLpItems.filter((i) => i.reviewStatus == null).length,
+        conflictCount: mappedLpItems.filter((i) => i.hasSlotConflict).length,
+      },
+      items: mappedLpItems,
+    };
+  } catch {
+    // Graceful fallback
+  }
+
   return {
     meta: {
       departmentName: activeDeptName,
@@ -1435,5 +1529,6 @@ export async function getHodDashboardData(
     facultyStatus,
     examStatus,
     placements,
+    lessonPlanning,
   };
 }

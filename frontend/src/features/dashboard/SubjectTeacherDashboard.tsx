@@ -10,6 +10,11 @@ import { LoadingAnimation } from "@/components/ui/LoadingAnimation";
 import { DashboardSkeleton } from "@/components/ui/DashboardSkeleton";
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import {
+  LessonPlanningDashboardSection,
+  type DashboardLessonPlanItem,
+  type DashboardLessonPlanSummary,
+} from "./LessonPlanningDashboardSection";
+import {
   BookOpen,
   Users,
   CheckCircle2,
@@ -193,6 +198,39 @@ export type SubjectTeacherDashboardData = {
     isToday: boolean;
     dayName: string;
     dayCode: string;
+  };
+  lessonPlanning?: {
+    summary: {
+      totalAssigned: number;
+      approvedCount: number;
+      pendingHodCount: number;
+      draftCount: number;
+      rejectedCount: number;
+      notSubmittedCount: number;
+      conflictCount: number;
+    };
+    items: Array<{
+      subjectId: number;
+      subjectCode: string;
+      subjectName: string;
+      sectionName: string | null;
+      yearOfStudy: number | null;
+      semesterNumber: number | null;
+      branchId: number;
+      branchName: string;
+      academicYear: string | null;
+      slotType: string;
+      weeklyPeriods: number;
+      timetableActualSlots: number;
+      timetableActualIsEstimated: boolean;
+      lessonPlanId: number | null;
+      planStatus: "draft" | "pending_hod" | "approved" | "rejected" | null;
+      plannedSlots: number;
+      totalUnits: number;
+      totalTopics: number;
+      hasSlotConflict: boolean;
+      slotDifference: number;
+    }>;
   };
 };
 
@@ -1169,6 +1207,41 @@ export function SubjectTeacherDashboard({
           </div>
         </div>
       </div>
+
+      {/* 6. ROW 5 — LESSON PLANNING (MY ASSIGNED SUBJECTS) */}
+      {data?.lessonPlanning ? (
+        <LessonPlanningDashboardSection
+          title="Lesson Planning — My Assigned Subjects"
+          subtitle="Track your published timetable slots vs planned lesson plan slots across assigned subjects."
+          summary={{
+            totalAssignments: data.lessonPlanning.summary.totalAssigned,
+            approvedCount: data.lessonPlanning.summary.approvedCount,
+            pendingHodCount: data.lessonPlanning.summary.pendingHodCount,
+            draftCount: data.lessonPlanning.summary.draftCount,
+            rejectedCount: data.lessonPlanning.summary.rejectedCount,
+            pendingCount: data.lessonPlanning.summary.notSubmittedCount,
+            conflictCount: data.lessonPlanning.summary.conflictCount,
+          } satisfies DashboardLessonPlanSummary}
+          items={data.lessonPlanning.items.map(
+            (i): DashboardLessonPlanItem => ({
+              key: `${i.subjectId}-${i.branchId}-${i.yearOfStudy ?? ""}-${i.semesterNumber ?? ""}-${i.sectionName ?? ""}`,
+              subjectCode: i.subjectCode,
+              subjectName: i.subjectName,
+              yearOfStudy: i.yearOfStudy,
+              semesterNumber: i.semesterNumber,
+              sectionName: i.sectionName,
+              slotType: i.slotType,
+              weeklyPeriods: i.weeklyPeriods,
+              timetableActualSlots: i.timetableActualSlots,
+              timetableActualIsEstimated: i.timetableActualIsEstimated,
+              plannedSlots: i.plannedSlots,
+              reviewStatus: i.planStatus,
+              hasSlotConflict: i.hasSlotConflict,
+              slotDifference: i.slotDifference,
+            }),
+          )}
+        />
+      ) : null}
 
       {/* QUICK VIEW STUDENT MODAL */}
       {selectedStudent && (

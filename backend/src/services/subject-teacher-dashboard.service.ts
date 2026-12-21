@@ -7,6 +7,11 @@ import {
 import type { AuthzContext } from "../authz/authorization.service.js";
 import { ensureSessionsForDate } from "./class-sessions.service.js";
 import { resolveSemesterWindow } from "./student-academic-dates.service.js";
+import {
+  calculateTimetableActualSlots,
+  listFacultyLessonPlans,
+  type LessonPlanStatus,
+} from "./lesson-plans.service.js";
 
 function todayIso() {
   const now = new Date();
@@ -161,6 +166,8 @@ export type SubjectTeacherDashboardData = {
     courseName: string;
     slotType: string;
     weeklyPeriods: number;
+    timetableActualSlots: number;
+    timetableActualIsEstimated: boolean;
     studentCount: number;
     detainedCount?: number;
     subjectStatus?: "active" | "old";
@@ -182,6 +189,8 @@ export type SubjectTeacherDashboardData = {
     courseName: string;
     slotType: string;
     weeklyPeriods: number;
+    timetableActualSlots: number;
+    timetableActualIsEstimated: boolean;
     studentCount: number;
     detainedCount?: number;
     subjectStatus?: "active" | "old";
@@ -189,6 +198,39 @@ export type SubjectTeacherDashboardData = {
     currentBatchYear?: number | null;
     currentBatchSemester?: number | null;
   }>;
+  lessonPlanning: {
+    summary: {
+      totalAssigned: number;
+      approvedCount: number;
+      pendingHodCount: number;
+      draftCount: number;
+      rejectedCount: number;
+      notSubmittedCount: number;
+      conflictCount: number;
+    };
+    items: Array<{
+      subjectId: number;
+      subjectCode: string;
+      subjectName: string;
+      sectionName: string | null;
+      yearOfStudy: number | null;
+      semesterNumber: number | null;
+      branchId: number;
+      branchName: string;
+      academicYear: string | null;
+      slotType: string;
+      weeklyPeriods: number;
+      timetableActualSlots: number;
+      timetableActualIsEstimated: boolean;
+      lessonPlanId: number | null;
+      planStatus: LessonPlanStatus | null;
+      plannedSlots: number;
+      totalUnits: number;
+      totalTopics: number;
+      hasSlotConflict: boolean;
+      slotDifference: number;
+    }>;
+  };
 };
 
 export async function getSubjectTeacherDashboardData(
@@ -639,30 +681,186 @@ export async function getSubjectTeacherDashboardData(
     }
   }
 
-  const mapDetailedSubject = (s: ClassifiedAssignedSubject) => ({
-    subjectId: s.subject_id,
-    subjectCode: s.subject_code || "—",
-    subjectName: s.subject_name || "—",
-    sectionName: s.section_name,
-    batch: s.batch,
-    yearOfStudy: s.year_of_study,
-    semesterNumber: s.semester_number,
-    academicYear: s.academic_year_label ?? null,
-    branchId: Number(s.branch_id),
-    branchName: branchMap.get(Number(s.branch_id))?.branchName || "—",
-    courseName: branchMap.get(Number(s.branch_id))?.courseName || "—",
-    slotType: s.slot_type || (s.subject_name?.toLowerCase().includes("lab") ? "Lab" : "Theory"),
-    weeklyPeriods: s.entry_count,
-    studentCount: s.studentCount,
-    detainedCount: s.detainedCount,
-    subjectStatus: s.subjectStatus,
-    statusReason: s.statusReason,
-    currentBatchYear: s.currentBatchYear,
-    currentBatchSemester: s.currentBatchSemester,
-  });
+  // Compute timetable actual slots per assigned subject + fetch faculty lesson plans
+  type FacultyDayScheduleRow = RowDataPacket & {
+    subject_id: number;
+    branch_id: number;
+    year_of_study: number | null;
+    semester_number: number | null;
+    section_name: string | null;
+    academic_year_label: string | null;
+    day_of_week: string | null;
+    periods_on_day: number;
+    sem_start_date: unknown;
+    sem_end_date: unknown;
+  };
+
+  const [facultyDayScheduleRows, facultyLessonPlans] = await Promise.all([
+    staffLinkId
+      ? queryAcademic<FacultyDayScheduleRow[]>(
+          `
+          SELECT
+            te.subject_id,
+            tp.branch_id,
+            tp.year_of_study,
+            tp.semester_number,
+            tp.section_name,
+            tp.academic_year_label,
+            te.day_of_week,
+            COUNT(DISTINCT te.id) AS periods_on_day,
+            COALESCE(MIN(CASE WHEN s.college_id = tp.college_id THEN s.start_date END), MIN(s.start_date)) AS sem_start_date,
+            COALESCE(MAX(CASE WHEN s.college_id = tp.college_id THEN s.end_date END), MAX(s.end_date)) AS sem_end_date
+          FROM ap_timetable_entries te
+          INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id AND tp.status = 'published'
+          LEFT JOIN student_database.academic_years ay
+            ON ay.year_label COLLATE utf8mb4_unicode_ci = tp.academic_year_label COLLATE utf8mb4_unicode_ci
+          LEFT JOIN student_database.semesters s
+            ON (s.college_id = tp.college_id OR s.college_id IS NULL)
+            AND s.course_id = tp.course_id
+            AND (
+              (tp.batch IS NOT NULL AND tp.batch != '' AND s.batch COLLATE utf8mb4_unicode_ci = tp.batch COLLATE utf8mb4_unicode_ci)
+              OR ((tp.batch IS NULL OR tp.batch = '') AND s.year_of_study = tp.year_of_study)
+            )
+            AND s.semester_number = tp.semester_number
+            AND s.academic_year_id = ay.id
+          WHERE te.faculty_staff_link_id = ?
+            AND te.subject_id IS NOT NULL
+          GROUP BY
+            te.subject_id,
+            tp.branch_id,
+            tp.year_of_study,
+            tp.semester_number,
+            tp.section_name,
+            tp.academic_year_label,
+            te.day_of_week
+          `,
+          [staffLinkId],
+        ).catch(() => [] as FacultyDayScheduleRow[])
+      : Promise.resolve([] as FacultyDayScheduleRow[]),
+    listFacultyLessonPlans(authz, { academicYear: options.academicYear }).catch(() => []),
+  ]);
+
+  const ttScheduleMeta = new Map<
+    string,
+    { dayPeriods: Map<string, number>; semStart: unknown; semEnd: unknown }
+  >();
+  for (const r of facultyDayScheduleRows) {
+    const k = [
+      r.subject_id,
+      r.branch_id,
+      r.year_of_study ?? "",
+      r.semester_number ?? "",
+      r.section_name ?? "",
+      r.academic_year_label ?? "",
+    ].join("::");
+    let entry = ttScheduleMeta.get(k);
+    if (!entry) {
+      entry = { dayPeriods: new Map(), semStart: r.sem_start_date, semEnd: r.sem_end_date };
+      ttScheduleMeta.set(k, entry);
+    }
+    const rawDay = String(r.day_of_week ?? "").trim().toUpperCase();
+    const dayCode = rawDay === "THU" ? "THUR" : rawDay;
+    if (dayCode) {
+      entry.dayPeriods.set(dayCode, (entry.dayPeriods.get(dayCode) ?? 0) + (Number(r.periods_on_day) || 0));
+    }
+    if (!entry.semStart && r.sem_start_date) entry.semStart = r.sem_start_date;
+    if (!entry.semEnd && r.sem_end_date) entry.semEnd = r.sem_end_date;
+  }
+
+  const mapDetailedSubject = (s: ClassifiedAssignedSubject) => {
+    const k = [
+      s.subject_id,
+      Number(s.branch_id),
+      s.year_of_study ?? "",
+      s.semester_number ?? "",
+      s.section_name ?? "",
+      s.academic_year_label ?? "",
+    ].join("::");
+    const meta = ttScheduleMeta.get(k);
+    const { actualSlots: timetableActualSlots, isEstimated: timetableActualIsEstimated } =
+      calculateTimetableActualSlots(
+        meta?.dayPeriods ?? new Map(),
+        meta?.semStart ?? null,
+        meta?.semEnd ?? null,
+        s.entry_count,
+      );
+    return {
+      subjectId: s.subject_id,
+      subjectCode: s.subject_code || "—",
+      subjectName: s.subject_name || "—",
+      sectionName: s.section_name,
+      batch: s.batch,
+      yearOfStudy: s.year_of_study,
+      semesterNumber: s.semester_number,
+      academicYear: s.academic_year_label ?? null,
+      branchId: Number(s.branch_id),
+      branchName: branchMap.get(Number(s.branch_id))?.branchName || "—",
+      courseName: branchMap.get(Number(s.branch_id))?.courseName || "—",
+      slotType: s.slot_type || (s.subject_name?.toLowerCase().includes("lab") ? "Lab" : "Theory"),
+      weeklyPeriods: s.entry_count,
+      timetableActualSlots,
+      timetableActualIsEstimated,
+      studentCount: s.studentCount,
+      detainedCount: s.detainedCount,
+      subjectStatus: s.subjectStatus,
+      statusReason: s.statusReason,
+      currentBatchYear: s.currentBatchYear,
+      currentBatchSemester: s.currentBatchSemester,
+    };
+  };
 
   const detailedAssignedSubjects = assignedSubjects.map(mapDetailedSubject);
   const detailedOldSubjects = oldSubjects.map(mapDetailedSubject);
+
+  const lessonPlanningItems = detailedAssignedSubjects.map((sub) => {
+    const matchedPlan =
+      facultyLessonPlans.find(
+        (p) =>
+          p.subjectId === sub.subjectId &&
+          (p.branchId === sub.branchId || p.branchId === 0) &&
+          (p.yearOfStudy == null || p.yearOfStudy === sub.yearOfStudy) &&
+          (p.semesterNumber == null || p.semesterNumber === sub.semesterNumber) &&
+          (p.sectionName == null || p.sectionName === sub.sectionName),
+      ) ?? null;
+    const plannedSlots = matchedPlan ? matchedPlan.totalSlots : 0;
+    const hasSlotConflict =
+      matchedPlan != null && sub.timetableActualSlots > 0 && plannedSlots < sub.timetableActualSlots;
+    const slotDifference = matchedPlan
+      ? Math.round((plannedSlots - sub.timetableActualSlots) * 10) / 10
+      : 0;
+    return {
+      subjectId: sub.subjectId,
+      subjectCode: sub.subjectCode,
+      subjectName: sub.subjectName,
+      sectionName: sub.sectionName,
+      yearOfStudy: sub.yearOfStudy,
+      semesterNumber: sub.semesterNumber,
+      branchId: sub.branchId,
+      branchName: sub.branchName,
+      academicYear: sub.academicYear ?? null,
+      slotType: sub.slotType,
+      weeklyPeriods: sub.weeklyPeriods,
+      timetableActualSlots: sub.timetableActualSlots,
+      timetableActualIsEstimated: sub.timetableActualIsEstimated,
+      lessonPlanId: matchedPlan ? matchedPlan.id : null,
+      planStatus: matchedPlan ? matchedPlan.status : null,
+      plannedSlots,
+      totalUnits: matchedPlan ? matchedPlan.unitCount : 0,
+      totalTopics: matchedPlan ? matchedPlan.totalTopics : 0,
+      hasSlotConflict,
+      slotDifference,
+    };
+  });
+
+  const lessonPlanningSummary = {
+    totalAssigned: lessonPlanningItems.length,
+    approvedCount: lessonPlanningItems.filter((i) => i.planStatus === "approved").length,
+    pendingHodCount: lessonPlanningItems.filter((i) => i.planStatus === "pending_hod").length,
+    draftCount: lessonPlanningItems.filter((i) => i.planStatus === "draft").length,
+    rejectedCount: lessonPlanningItems.filter((i) => i.planStatus === "rejected").length,
+    notSubmittedCount: lessonPlanningItems.filter((i) => i.planStatus == null).length,
+    conflictCount: lessonPlanningItems.filter((i) => i.hasSlotConflict).length,
+  };
 
   const uniqueSubjectMap = new Map<number, string>();
   let theoryCount = 0;
@@ -1310,6 +1508,10 @@ export async function getSubjectTeacherDashboardData(
     upcomingDeadlines,
     assignedSubjects: detailedAssignedSubjects,
     oldSubjects: detailedOldSubjects,
+    lessonPlanning: {
+      summary: lessonPlanningSummary,
+      items: lessonPlanningItems,
+    },
   };
 }
 
