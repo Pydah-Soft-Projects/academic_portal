@@ -196,17 +196,20 @@ export async function getStaffDetailedProfile(
             `SELECT 
                p.id as plan_id,
                p.academic_year_label,
+               p.year_of_study,
                p.semester_number,
                p.batch,
                COALESCE(p.section_name, 'A') as section_name,
                p.course_id,
                p.branch_id,
+               te.subject_id,
                te.subject_code,
                te.subject_name,
                COALESCE(te.entry_type, 'theory') as subject_type,
                COUNT(DISTINCT te.id) as periods_allotted,
-               MIN(s.start_date) as sem_start_date,
-               MAX(s.end_date) as sem_end_date
+               COALESCE(MAX(ay.is_active), 0) as is_active_ay,
+               COALESCE(MIN(CASE WHEN s.college_id = p.college_id THEN s.start_date END), MIN(s.start_date)) as sem_start_date,
+               COALESCE(MAX(CASE WHEN s.college_id = p.college_id THEN s.end_date END), MAX(s.end_date)) as sem_end_date
              FROM ap_timetable_entries te
              JOIN ap_timetable_plans p ON p.id = te.plan_id AND p.status = 'published'
              LEFT JOIN student_database.academic_years ay ON ay.year_label COLLATE utf8mb4_unicode_ci = p.academic_year_label COLLATE utf8mb4_unicode_ci
@@ -217,7 +220,7 @@ export async function getStaffDetailedProfile(
                AND s.semester_number = p.semester_number
                AND s.academic_year_id = ay.id
              WHERE te.faculty_staff_link_id = ?
-             GROUP BY p.id, p.academic_year_label, p.semester_number, p.batch, p.section_name, p.course_id, p.branch_id, te.subject_code, te.subject_name, te.entry_type
+             GROUP BY p.id, p.academic_year_label, p.year_of_study, p.semester_number, p.batch, p.section_name, p.course_id, p.branch_id, te.subject_id, te.subject_code, te.subject_name, te.entry_type
              ORDER BY p.academic_year_label DESC, p.semester_number DESC, te.subject_name ASC`,
             [staffLinkId],
           ).catch(() => [])
@@ -1016,11 +1019,173 @@ export async function getStaffDetailedProfile(
     ? await getFacultyWorkloadDetail(String(staffLinkId)).then((w) => w?.timetable ?? null).catch(() => null)
     : null;
 
+  // Build Subject Work Plans (Active & Old) combining published timetable assignments + lesson plans
+  type StaffLessonPlanRow = RowDataPacket & {
+    id: number;
+    subject_id: number;
+    subject_code: string | null;
+    subject_name: string;
+    branch_id: number;
+    year_of_study: number | null;
+    semester_number: number | null;
+    section_name: string | null;
+    batch: string | null;
+    academic_year: string;
+    plan_type: "units" | "experiments";
+    unit_count: number;
+    status: "draft" | "pending_hod" | "approved" | "rejected";
+    reviewed_by_name: string | null;
+    review_remarks: string | null;
+    total_topics: number;
+    total_slots: number | string;
+  };
+
+  const staffLessonPlanRows = staffLinkId
+    ? await queryAcademic<StaffLessonPlanRow[]>(
+        `SELECT
+           lp.id,
+           lp.subject_id,
+           lp.subject_code,
+           lp.subject_name,
+           lp.branch_id,
+           lp.year_of_study,
+           lp.semester_number,
+           lp.section_name,
+           lp.batch,
+           lp.academic_year,
+           lp.plan_type,
+           lp.unit_count,
+           lp.status,
+           lp.reviewed_by_name,
+           lp.review_remarks,
+           COUNT(t.id) AS total_topics,
+           COALESCE(SUM(t.slots_count), 0) AS total_slots
+         FROM ap_lesson_plans lp
+         LEFT JOIN ap_lesson_plan_topics t ON t.lesson_plan_id = lp.id
+         WHERE lp.faculty_staff_link_id = ?
+         GROUP BY lp.id
+         ORDER BY lp.updated_at DESC, lp.id DESC`,
+        [staffLinkId],
+      ).catch(() => [] as StaffLessonPlanRow[])
+    : [];
+
+  const todayIsoLocal = formatISTDateLocal(new Date()) ?? new Date().toISOString().slice(0, 10);
+  const matchedPlanIds = new Set<number>();
+
+  const subjectWorkPlans = semesterHistoryRows.map((r, idx) => {
+    const hist = semesterAcademicHistory[idx];
+    const subjId = r.subject_id != null ? Number(r.subject_id) : null;
+    const branchId = Number(r.branch_id || 0);
+    const yr = r.year_of_study != null ? Number(r.year_of_study) : null;
+    const sem = Number(r.semester_number || 1);
+    const sec = String(r.section_name || "A");
+    const ay = String(r.academic_year_label || "2026-2027");
+
+    const matchedPlan =
+      staffLessonPlanRows.find(
+        (p) =>
+          ((subjId != null && Number(p.subject_id) === subjId) ||
+            (r.subject_code && p.subject_code && p.subject_code === r.subject_code)) &&
+          (Number(p.branch_id) === branchId || Number(p.branch_id) === 0) &&
+          (p.year_of_study == null || yr == null || Number(p.year_of_study) === yr) &&
+          (p.semester_number == null || Number(p.semester_number) === sem) &&
+          (p.section_name == null || p.section_name === sec) &&
+          (!p.academic_year || p.academic_year === ay),
+      ) ?? null;
+
+    if (matchedPlan) matchedPlanIds.add(Number(matchedPlan.id));
+
+    const semStart = hist?.semStartDate ?? null;
+    const semEnd = hist?.semEndDate ?? null;
+    const isActiveSubject =
+      semStart && semEnd
+        ? todayIsoLocal >= semStart && todayIsoLocal <= semEnd
+        : Boolean(Number(r.is_active_ay) === 1);
+
+    const timetablePlannedSlots = hist?.totalSemesterSlots ?? 0;
+    const facultyPlannedSlots = matchedPlan ? Number(matchedPlan.total_slots) || 0 : 0;
+    const hasSlotConflict =
+      matchedPlan != null && timetablePlannedSlots > 0 && facultyPlannedSlots < timetablePlannedSlots;
+    const slotDifference = matchedPlan
+      ? Math.round((facultyPlannedSlots - timetablePlannedSlots) * 10) / 10
+      : 0;
+
+    return {
+      key: `${r.plan_id}-${subjId ?? r.subject_code ?? idx}-${String(r.subject_type || "theory")}-${sec}-${idx}`,
+      subjectId: subjId,
+      subjectCode: String(r.subject_code || "—"),
+      subjectName: String(r.subject_name || "Subject"),
+      subjectType: String(r.subject_type || "theory"),
+      academicYear: ay,
+      yearOfStudy: yr,
+      semester: sem,
+      batch: String(r.batch || "—"),
+      sectionName: sec,
+      isActiveSubject,
+      semDuration: hist?.semDuration ?? "—",
+      weeklyPeriods: Number(r.periods_allotted || 0),
+      timetablePlannedSlots,
+      lessonPlanId: matchedPlan ? Number(matchedPlan.id) : null,
+      planStatus: matchedPlan ? matchedPlan.status : null,
+      planType: matchedPlan ? matchedPlan.plan_type : null,
+      unitCount: matchedPlan ? Number(matchedPlan.unit_count) : 0,
+      totalTopics: matchedPlan ? Number(matchedPlan.total_topics) : 0,
+      facultyPlannedSlots,
+      hasSlotConflict,
+      slotDifference,
+      classesTaken: hist?.classesTaken ?? 0,
+      completionPercent: hist?.completionPercent ?? 0,
+      reviewedByName: matchedPlan?.reviewed_by_name ?? null,
+      reviewRemarks: matchedPlan?.review_remarks ?? null,
+    };
+  });
+
+  // Include any saved lesson plans not matched to a current timetable row (as old/archived)
+  for (const p of staffLessonPlanRows) {
+    if (matchedPlanIds.has(Number(p.id))) continue;
+    subjectWorkPlans.push({
+      key: `lp-${p.id}`,
+      subjectId: Number(p.subject_id),
+      subjectCode: p.subject_code || "—",
+      subjectName: p.subject_name,
+      subjectType: p.plan_type === "experiments" ? "lab" : "theory",
+      academicYear: p.academic_year || "—",
+      yearOfStudy: p.year_of_study != null ? Number(p.year_of_study) : null,
+      semester: Number(p.semester_number || 1),
+      batch: p.batch || "—",
+      sectionName: p.section_name || "—",
+      isActiveSubject: false,
+      semDuration: "Unlinked / Previous",
+      weeklyPeriods: 0,
+      timetablePlannedSlots: 0,
+      lessonPlanId: Number(p.id),
+      planStatus: p.status,
+      planType: p.plan_type,
+      unitCount: Number(p.unit_count),
+      totalTopics: Number(p.total_topics),
+      facultyPlannedSlots: Number(p.total_slots) || 0,
+      hasSlotConflict: false,
+      slotDifference: 0,
+      classesTaken: 0,
+      completionPercent: 0,
+      reviewedByName: p.reviewed_by_name,
+      reviewRemarks: p.review_remarks,
+    });
+  }
+
+  const [staffTags, availableStaffTags] = await Promise.all([
+    getStaffTagsForEmployee(hrmsId).catch(() => []),
+    listAllStaffTags().catch(() => []),
+  ]);
+
   return {
     ...base,
     personalDetails,
     achievements,
     semesterAcademicHistory,
+    subjectWorkPlans,
+    staffTags,
+    availableStaffTags,
     studentFeedbackHistory,
     semesterRoles,
     careerHistory,
@@ -1783,6 +1948,200 @@ export async function verifyStaffDocument(
 
 export async function deleteStaffDocument(docId: number) {
   await executeAcademic(`DELETE FROM ap_staff_documents WHERE id = ?`, [docId]);
+}
+
+// ─── Staff Tags ────────────────────────────────────────────────────────────────
+
+let staffTagsSchemaReady: Promise<void> | null = null;
+
+async function ensureStaffTagsSchema(): Promise<void> {
+  if (!staffTagsSchemaReady) {
+    staffTagsSchemaReady = (async () => {
+      await executeAcademic(`
+        CREATE TABLE IF NOT EXISTS ap_staff_tags (
+          id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+          name VARCHAR(100) NOT NULL,
+          color VARCHAR(32) NOT NULL DEFAULT 'indigo',
+          created_by BIGINT UNSIGNED NULL,
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_staff_tag_name (name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+      await executeAcademic(`
+        CREATE TABLE IF NOT EXISTS ap_staff_tag_assignments (
+          id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+          hrms_employee_id VARCHAR(64) NOT NULL,
+          tag_id BIGINT UNSIGNED NOT NULL,
+          assigned_by BIGINT UNSIGNED NULL,
+          assigned_by_name VARCHAR(191) NULL,
+          assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_staff_tag_emp (hrms_employee_id, tag_id),
+          INDEX idx_sta_hrms (hrms_employee_id),
+          INDEX idx_sta_tag (tag_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+      `);
+    })().catch((err) => {
+      staffTagsSchemaReady = null;
+      throw err;
+    });
+  }
+  return staffTagsSchemaReady;
+}
+
+export type StaffTagItem = {
+  id: number;
+  name: string;
+  color: string;
+};
+
+export type StaffTagAssignmentItem = {
+  assignmentId: number;
+  tagId: number;
+  name: string;
+  color: string;
+  assignedByName: string | null;
+  assignedAt: string;
+};
+
+const ALLOWED_TAG_COLORS = new Set([
+  "indigo",
+  "emerald",
+  "amber",
+  "rose",
+  "sky",
+  "purple",
+  "slate",
+]);
+
+function sanitizeTagColor(color: unknown): string {
+  const c = String(color ?? "indigo").trim().toLowerCase();
+  return ALLOWED_TAG_COLORS.has(c) ? c : "indigo";
+}
+
+export async function listAllStaffTags(): Promise<StaffTagItem[]> {
+  await ensureStaffTagsSchema();
+  const rows = await queryAcademic<
+    (RowDataPacket & { id: number; name: string; color: string })[]
+  >(`SELECT id, name, color FROM ap_staff_tags ORDER BY name ASC`);
+  return rows.map((r) => ({
+    id: Number(r.id),
+    name: String(r.name),
+    color: sanitizeTagColor(r.color),
+  }));
+}
+
+export async function getStaffTagsForEmployee(
+  hrmsEmployeeId: string,
+): Promise<StaffTagAssignmentItem[]> {
+  await ensureStaffTagsSchema();
+  const rows = await queryAcademic<
+    (RowDataPacket & {
+      assignment_id: number;
+      tag_id: number;
+      name: string;
+      color: string;
+      assigned_by_name: string | null;
+      assigned_at: string;
+    })[]
+  >(
+    `SELECT
+       a.id AS assignment_id,
+       t.id AS tag_id,
+       t.name,
+       t.color,
+       a.assigned_by_name,
+       DATE_FORMAT(a.assigned_at, '%Y-%m-%d %H:%i') AS assigned_at
+     FROM ap_staff_tag_assignments a
+     INNER JOIN ap_staff_tags t ON t.id = a.tag_id
+     WHERE a.hrms_employee_id = ?
+     ORDER BY a.assigned_at DESC, t.name ASC`,
+    [hrmsEmployeeId],
+  );
+  return rows.map((r) => ({
+    assignmentId: Number(r.assignment_id),
+    tagId: Number(r.tag_id),
+    name: String(r.name),
+    color: sanitizeTagColor(r.color),
+    assignedByName: r.assigned_by_name ? String(r.assigned_by_name) : null,
+    assignedAt: String(r.assigned_at || ""),
+  }));
+}
+
+export async function assignStaffTag(
+  identifier: string,
+  input: { tagId?: number; tagName?: string; color?: string },
+  actorUserId?: number,
+  actorName?: string,
+): Promise<{
+  staffTags: StaffTagAssignmentItem[];
+  availableStaffTags: StaffTagItem[];
+}> {
+  await ensureStaffTagsSchema();
+  const base = await getStaffMemberDetail({ identifier }).catch(() => null);
+  const hrmsId = base?.staff?.hrmsEmployeeId || identifier;
+
+  let resolvedTagId = input.tagId && Number.isFinite(Number(input.tagId)) ? Number(input.tagId) : 0;
+
+  if (!resolvedTagId) {
+    const cleanName = String(input.tagName ?? "").trim();
+    if (!cleanName) {
+      throw new Error("Please select an existing tag or enter a new tag name.");
+    }
+    const existing = await queryAcademic<(RowDataPacket & { id: number })[]>(
+      `SELECT id FROM ap_staff_tags WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1`,
+      [cleanName],
+    );
+    if (existing[0]) {
+      resolvedTagId = Number(existing[0].id);
+    } else {
+      const color = sanitizeTagColor(input.color);
+      await executeAcademic(
+        `INSERT IGNORE INTO ap_staff_tags (name, color, created_by) VALUES (?, ?, ?)`,
+        [cleanName, color, actorUserId ?? null],
+      );
+      const inserted = await queryAcademic<(RowDataPacket & { id: number })[]>(
+        `SELECT id FROM ap_staff_tags WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) LIMIT 1`,
+        [cleanName],
+      );
+      if (!inserted[0]) {
+        throw new Error("Failed to create staff tag.");
+      }
+      resolvedTagId = Number(inserted[0].id);
+    }
+  }
+
+  await executeAcademic(
+    `INSERT IGNORE INTO ap_staff_tag_assignments (hrms_employee_id, tag_id, assigned_by, assigned_by_name)
+     VALUES (?, ?, ?, ?)`,
+    [hrmsId, resolvedTagId, actorUserId ?? null, actorName ?? null],
+  );
+
+  const [staffTags, availableStaffTags] = await Promise.all([
+    getStaffTagsForEmployee(hrmsId),
+    listAllStaffTags(),
+  ]);
+  return { staffTags, availableStaffTags };
+}
+
+export async function removeStaffTag(
+  identifier: string,
+  assignmentId: number,
+): Promise<{
+  staffTags: StaffTagAssignmentItem[];
+  availableStaffTags: StaffTagItem[];
+}> {
+  await ensureStaffTagsSchema();
+  const base = await getStaffMemberDetail({ identifier }).catch(() => null);
+  const hrmsId = base?.staff?.hrmsEmployeeId || identifier;
+  await executeAcademic(
+    `DELETE FROM ap_staff_tag_assignments WHERE id = ? AND hrms_employee_id = ?`,
+    [assignmentId, hrmsId],
+  );
+  const [staffTags, availableStaffTags] = await Promise.all([
+    getStaffTagsForEmployee(hrmsId),
+    listAllStaffTags(),
+  ]);
+  return { staffTags, availableStaffTags };
 }
 
 // ─── Monthly Attendance & Teaching Calendar Drilldown ────────────────────────

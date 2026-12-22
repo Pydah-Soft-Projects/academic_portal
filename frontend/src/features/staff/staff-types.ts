@@ -437,6 +437,50 @@ export type StaffApprovalHistoryItem = {
   createdAt: string;
 };
 
+export type StaffSubjectWorkPlanItem = {
+  key: string;
+  subjectId: number | null;
+  subjectCode: string;
+  subjectName: string;
+  subjectType: string;
+  academicYear: string;
+  yearOfStudy: number | null;
+  semester: number;
+  batch: string;
+  sectionName: string;
+  isActiveSubject: boolean;
+  semDuration: string;
+  weeklyPeriods: number;
+  timetablePlannedSlots: number;
+  lessonPlanId: number | null;
+  planStatus: "draft" | "pending_hod" | "approved" | "rejected" | null;
+  planType: "units" | "experiments" | null;
+  unitCount: number;
+  totalTopics: number;
+  facultyPlannedSlots: number;
+  hasSlotConflict: boolean;
+  slotDifference: number;
+  classesTaken: number;
+  completionPercent: number;
+  reviewedByName: string | null;
+  reviewRemarks: string | null;
+};
+
+export type StaffTagItem = {
+  id: number;
+  name: string;
+  color: string;
+};
+
+export type StaffTagAssignmentItem = {
+  assignmentId: number;
+  tagId: number;
+  name: string;
+  color: string;
+  assignedByName: string | null;
+  assignedAt: string;
+};
+
 export type StaffDetailResponse = {
   staff: {
     hrmsEmployeeId: string;
@@ -483,6 +527,9 @@ export type StaffDetailResponse = {
   personalDetails?: StaffPersonalDetails;
   achievements?: StaffAchievement[];
   semesterAcademicHistory?: StaffSemesterAcademicHistoryItem[];
+  subjectWorkPlans?: StaffSubjectWorkPlanItem[];
+  staffTags?: StaffTagAssignmentItem[];
+  availableStaffTags?: StaffTagItem[];
   studentFeedbackHistory?: StaffStudentFeedbackHistoryItem[];
   semesterRoles?: StaffSemesterRole[];
   careerHistory?: StaffCareerHistoryItem[];

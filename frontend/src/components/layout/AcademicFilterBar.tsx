@@ -16,10 +16,10 @@ import { SectionMultiSelectFilter } from "@/features/timetables/SectionMultiSele
 import { CheckCircle2 } from "lucide-react";
 
 const selectClassName =
-  "h-11 sm:h-9 w-full sm:w-auto sm:min-w-[140px] rounded-md border border-border-strong bg-surface px-2 text-sm text-text-main outline-none focus:border-primary";
+  "h-11 sm:h-9 w-full sm:w-auto sm:min-w-[105px] xl:min-w-0 xl:max-w-[165px] rounded-md border border-border-strong bg-surface px-2 text-xs sm:text-sm text-text-main outline-none focus:border-primary";
 
 const searchClassName =
-  "h-11 sm:h-9 w-full sm:min-w-[220px] rounded-md border border-border-strong bg-surface px-3 text-sm text-text-main outline-none focus:border-primary";
+  "h-11 sm:h-9 w-full sm:min-w-[150px] rounded-md border border-border-strong bg-surface px-2.5 text-sm text-text-main outline-none focus:border-primary";
 
 type Props = {
   title?: string;
@@ -380,10 +380,8 @@ export function AcademicFilterBar({
             </Button>
           </div>
 
-          <div className={`w-full flex-col gap-2.5 ${mobileFiltersOpen ? "flex" : "hidden sm:flex"}`}>
-            {/* ROW 1: Search & Primary Academic Scope */}
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-2.5 w-full">
-              <div className="hidden sm:block flex-1 min-w-[200px]">
+          <div className={`w-full flex-col sm:flex-row sm:flex-wrap xl:flex-nowrap sm:items-end gap-2 ${mobileFiltersOpen ? "flex" : "hidden sm:flex"}`}>
+              <div className="hidden sm:block sm:flex-1 min-w-[160px] xl:min-w-[140px]">
                 <FilterField label="Search">
                   <input
                     type="search"
@@ -501,7 +499,7 @@ export function AcademicFilterBar({
                     });
                   }}
                 >
-                  <option value="all">All Branches</option>
+                    <option value="all">All Branches</option>
                   {branchesForCourse.map((branch) => (
                     <option key={branch.id} value={branch.id}>
                       {branch.hasSections
@@ -513,10 +511,7 @@ export function AcademicFilterBar({
                   ))}
                 </select>
               </FilterField>
-            </div>
 
-            {/* ROW 2: Batch, Year, Semester, Section, Status & Reset */}
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-2.5 w-full pt-0.5">
               {!shouldHideBatch && (
                 <FilterField label="Batch">
                   <select
@@ -653,11 +648,10 @@ export function AcademicFilterBar({
                 size="sm"
                 variant="secondary"
                 onClick={resetFilters}
-                className="h-9 shrink-0 px-4 w-full sm:w-auto"
+                className="h-9 shrink-0 px-3.5 w-full sm:w-auto"
               >
                 Reset
               </Button>
-            </div>
           </div>
         </div>
       ) : (

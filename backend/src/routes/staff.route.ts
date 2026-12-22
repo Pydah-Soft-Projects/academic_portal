@@ -21,6 +21,9 @@ import {
   uploadStaffDocument,
   verifyStaffDocument,
   deleteStaffDocument,
+  listAllStaffTags,
+  assignStaffTag,
+  removeStaffTag,
 } from "../services/staff-profile.service.js";
 
 export const staffRouter = Router();
@@ -72,6 +75,20 @@ staffRouter.get(
         res.status(status).json({ message: (error as Error).message || "Forbidden" });
         return;
       }
+      next(error);
+    }
+  },
+);
+
+// GET /api/staff/tags - List all existing staff tags
+staffRouter.get(
+  "/tags",
+  requirePermission("faculty.view", "students.view", "workload.view", "dashboard.view"),
+  async (_req, res, next) => {
+    try {
+      const tags = await listAllStaffTags();
+      res.json({ tags });
+    } catch (error) {
       next(error);
     }
   },
@@ -357,6 +374,49 @@ staffRouter.delete(
       const docId = Number(req.params.docId);
       await deleteStaffDocument(docId);
       res.json({ success: true, message: "Document deleted successfully" });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// POST /api/staff/:id/tags - Assign existing or newly created tag to staff
+staffRouter.post(
+  "/:id/tags",
+  requirePermission("faculty.view", "students.view", "workload.view", "dashboard.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      let id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      if (id === "me" || !id) {
+        id = req.authUser?.hrmsEmployeeId || req.authUser?.username || String(req.authUser?.id);
+      }
+      const body = (req.body ?? {}) as { tagId?: number; tagName?: string; color?: string };
+      const result = await assignStaffTag(
+        id,
+        body,
+        req.authUser?.id,
+        req.authUser?.name || req.authUser?.username || undefined,
+      );
+      res.status(201).json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+// DELETE /api/staff/:id/tags/:assignmentId - Remove assigned tag from staff
+staffRouter.delete(
+  "/:id/tags/:assignmentId",
+  requirePermission("faculty.view", "students.view", "workload.view", "dashboard.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      let id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      if (id === "me" || !id) {
+        id = req.authUser?.hrmsEmployeeId || req.authUser?.username || String(req.authUser?.id);
+      }
+      const assignmentId = Number(req.params.assignmentId);
+      const result = await removeStaffTag(id, assignmentId);
+      res.json({ success: true, ...result });
     } catch (error) {
       next(error);
     }

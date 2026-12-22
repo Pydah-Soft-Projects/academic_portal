@@ -1,5 +1,5 @@
 import type { RowDataPacket } from "mysql2";
-import { queryStudent, queryAcademic } from "../db/pools.js";
+import { queryStudent, queryAcademic, queryExam } from "../db/pools.js";
 import { resolveSemesterWindow } from "./student-academic-dates.service.js";
 
 type StudentListRow = RowDataPacket & {
@@ -979,7 +979,55 @@ export async function getStudentById(id: string) {
   const row = rows[0];
   if (!row) return null;
 
-  const [attendance, attendanceSemesters] = await Promise.all([
+  type SmsLogRow = RowDataPacket & {
+    id: number;
+    mobile_number: string | null;
+    message: string | null;
+    type: string | null;
+    title: string | null;
+    category: string | null;
+    template_id: string | null;
+    current_year: number | null;
+    current_semester: number | null;
+    status: string | null;
+    sent_at: string | null;
+    error_details: string | null;
+    sent_by: string | null;
+  };
+
+  type FeeRow = RowDataPacket & {
+    id: number;
+    header_name: string | null;
+    description: string | null;
+    amount: string | number | null;
+    paid_amount: string | number | null;
+    due_date: string | null;
+    payment_date: string | null;
+    payment_status: string | null;
+    year: number | null;
+    semester: number | null;
+    remarks: string | null;
+  };
+
+  type ExamNotifRow = RowDataPacket & {
+    id: number;
+    name: string;
+    type: string;
+    examCategory: string;
+    status: string;
+    yearOfStudy: number | null;
+    semester: number | null;
+    examinationStartDate: string | null;
+    examinationEndDate: string | null;
+    applicationStartDate: string | null;
+    applicationEndDate: string | null;
+    lateFeeStartDate: string | null;
+    publishedAt: string | null;
+    hallTicketsReleasedAt: string | null;
+    packageFee: string | number | null;
+  };
+
+  const [attendance, attendanceSemesters, smsLogRows, feeRows, examNotifRows] = await Promise.all([
     getStudentAttendance(String(row.id), row.current_year ?? undefined, row.current_semester ?? undefined),
     listAttendanceSemesterOptions({
       collegeId: row.college_id,
@@ -988,7 +1036,188 @@ export async function getStudentById(id: string) {
       currentYear: row.current_year,
       currentSemester: row.current_semester,
     }),
+    queryStudent<SmsLogRow[]>(
+      `
+      SELECT
+        id,
+        mobile_number,
+        message,
+        type,
+        title,
+        category,
+        template_id,
+        current_year,
+        current_semester,
+        status,
+        DATE_FORMAT(sent_at, '%Y-%m-%d %H:%i:%s') AS sent_at,
+        error_details,
+        sent_by
+      FROM sms_logs
+      WHERE student_id = ?
+        AND (type IS NULL OR UPPER(TRIM(type)) = 'SMS')
+      ORDER BY sent_at DESC, id DESC
+      `,
+      [row.id],
+    ).catch(() => [] as SmsLogRow[]),
+    queryStudent<FeeRow[]>(
+      `
+      SELECT
+        sf.id,
+        fh.header_name,
+        fh.description,
+        sf.amount,
+        sf.paid_amount,
+        DATE_FORMAT(sf.due_date, '%Y-%m-%d') AS due_date,
+        DATE_FORMAT(sf.payment_date, '%Y-%m-%d') AS payment_date,
+        sf.payment_status,
+        sf.year,
+        sf.semester,
+        sf.remarks
+      FROM student_fees sf
+      LEFT JOIN fee_headers fh ON fh.id = sf.fee_header_id
+      WHERE sf.student_id = ?
+      ORDER BY COALESCE(sf.due_date, sf.created_at) DESC, sf.id DESC
+      `,
+      [row.id],
+    ).catch(() => [] as FeeRow[]),
+    queryExam<ExamNotifRow[]>(
+      `
+      SELECT DISTINCT
+        e.id,
+        e.name,
+        e.type,
+        COALESCE(NULLIF(UPPER(TRIM(e.examCategory)), ''), 'EXTERNAL') AS examCategory,
+        e.status,
+        e.yearOfStudy,
+        e.semester,
+        DATE_FORMAT(e.examinationStartDate, '%Y-%m-%d') AS examinationStartDate,
+        DATE_FORMAT(e.examinationEndDate, '%Y-%m-%d') AS examinationEndDate,
+        DATE_FORMAT(e.applicationStartDate, '%Y-%m-%d') AS applicationStartDate,
+        DATE_FORMAT(e.applicationEndDate, '%Y-%m-%d') AS applicationEndDate,
+        DATE_FORMAT(e.lateFeeStartDate, '%Y-%m-%d') AS lateFeeStartDate,
+        DATE_FORMAT(e.publishedAt, '%Y-%m-%d %H:%i') AS publishedAt,
+        DATE_FORMAT(e.hallTicketsReleasedAt, '%Y-%m-%d %H:%i') AS hallTicketsReleasedAt,
+        e.packageFee
+      FROM exams e
+      LEFT JOIN exam_scopes es ON es.examId = e.id
+      WHERE e.status IN ('published', 'approved')
+        AND (
+          (es.id IS NOT NULL
+            AND (es.college IS NULL OR es.college = '' OR LOWER(TRIM(es.college)) = LOWER(TRIM(?)))
+            AND (es.course IS NULL OR es.course = '' OR LOWER(TRIM(es.course)) = LOWER(TRIM(?)))
+            AND (es.branch IS NULL OR es.branch = '' OR LOWER(TRIM(es.branch)) = LOWER(TRIM(?)))
+            AND (es.batch IS NULL OR es.batch = '' OR TRIM(es.batch) = TRIM(?))
+          )
+          OR (
+            es.id IS NULL
+            AND (e.college IS NULL OR e.college = '' OR LOWER(TRIM(e.college)) = LOWER(TRIM(?)))
+            AND (e.course IS NULL OR e.course = '' OR LOWER(TRIM(e.course)) = LOWER(TRIM(?)))
+            AND (e.branch IS NULL OR e.branch = '' OR LOWER(TRIM(e.branch)) = LOWER(TRIM(?)))
+            AND (e.batch IS NULL OR e.batch = '' OR TRIM(e.batch) = TRIM(?))
+          )
+        )
+      ORDER BY COALESCE(e.examinationStartDate, e.applicationStartDate, e.publishedAt) DESC, e.id DESC
+      LIMIT 50
+      `,
+      [
+        row.college ?? "",
+        row.course ?? "",
+        row.branch ?? "",
+        row.batch ?? "",
+        row.college ?? "",
+        row.course ?? "",
+        row.branch ?? "",
+        row.batch ?? "",
+      ],
+    ).catch(() => [] as ExamNotifRow[]),
   ]);
+
+  const feeNotifications = feeRows.map((f) => {
+    const amount = Number(f.amount ?? 0);
+    const paidAmount = Number(f.paid_amount ?? 0);
+    return {
+      id: Number(f.id),
+      headerName: text(f.header_name) ?? "Fee",
+      description: text(f.description),
+      amount,
+      paidAmount,
+      balanceAmount: Math.max(0, Math.round((amount - paidAmount) * 100) / 100),
+      dueDate: text(f.due_date),
+      paymentDate: text(f.payment_date),
+      paymentStatus: text(f.payment_status),
+      year: f.year ?? null,
+      semester: f.semester ?? null,
+      remarks: text(f.remarks),
+    };
+  });
+
+  const examNotifications = examNotifRows.map((ex) => ({
+    id: Number(ex.id),
+    name: ex.name,
+    type: ex.type,
+    examCategory: (ex.examCategory === "INTERNAL" ? "INTERNAL" : "EXTERNAL") as "INTERNAL" | "EXTERNAL",
+    status: ex.status,
+    yearOfStudy: ex.yearOfStudy ?? null,
+    semester: ex.semester ?? null,
+    examinationStartDate: text(ex.examinationStartDate),
+    examinationEndDate: text(ex.examinationEndDate),
+    applicationStartDate: text(ex.applicationStartDate),
+    applicationEndDate: text(ex.applicationEndDate),
+    lateFeeStartDate: text(ex.lateFeeStartDate),
+    publishedAt: text(ex.publishedAt),
+    hallTicketsReleasedAt: text(ex.hallTicketsReleasedAt),
+    packageFee: ex.packageFee != null ? Number(ex.packageFee) : null,
+  }));
+
+  const normalizeMobile10 = (val: string | null | undefined): string => {
+    const digits = String(val ?? "").replace(/\D/g, "");
+    return digits.length >= 10 ? digits.slice(-10) : digits;
+  };
+  const studentMobile10 = normalizeMobile10(row.student_mobile);
+  const parentMobile1_10 = normalizeMobile10(row.parent_mobile1);
+  const parentMobile2_10 = normalizeMobile10(row.parent_mobile2);
+
+  const smsLogs = smsLogRows.map((s) => {
+    const logMob10 = normalizeMobile10(s.mobile_number);
+    let recipientType: "student" | "parent" | "other" = "other";
+    if (logMob10 && studentMobile10 && logMob10 === studentMobile10) {
+      recipientType = "student";
+    } else if (
+      logMob10 &&
+      ((parentMobile1_10 && logMob10 === parentMobile1_10) ||
+        (parentMobile2_10 && logMob10 === parentMobile2_10))
+    ) {
+      recipientType = "parent";
+    }
+    return {
+      id: Number(s.id),
+      mobileNumber: text(s.mobile_number),
+      recipientType,
+      message: text(s.message),
+      type: text(s.type),
+      title: text(s.title),
+      category: text(s.category),
+      templateId: text(s.template_id),
+      year: s.current_year ?? null,
+      semester: s.current_semester ?? null,
+      status: text(s.status),
+      sentAt: text(s.sent_at),
+      errorDetails: text(s.error_details),
+      sentBy: text(s.sent_by),
+    };
+  });
+
+  const smsSummary = {
+    totalCount: smsLogs.length,
+    studentMobileCount: smsLogs.filter((l) => l.recipientType === "student").length,
+    parentMobileCount: smsLogs.filter((l) => l.recipientType === "parent").length,
+    otherCount: smsLogs.filter((l) => l.recipientType === "other").length,
+    sentCount: smsLogs.filter((l) => {
+      const st = (l.status ?? "").toLowerCase();
+      return st === "sent" || st === "read" || st === "delivered";
+    }).length,
+    failedCount: smsLogs.filter((l) => (l.status ?? "").toLowerCase() === "failed").length,
+  };
 
   let complaintsRows: ComplaintRow[] = [];
   try {
@@ -1112,6 +1341,10 @@ export async function getStudentById(id: string) {
     risk: attendance?.risk ?? "Low",
     attendancePeriod: attendance?.attendancePeriod,
     attendanceSemesters,
+    smsLogs,
+    smsSummary,
+    examNotifications,
+    feeNotifications,
     complaints: complaintsRows.map((c) => {
       const caseEvents = allEvents.filter((e) => e.risk_case_id === c.id);
       const createdEvent = caseEvents.find((e) => e.event_type === "created");

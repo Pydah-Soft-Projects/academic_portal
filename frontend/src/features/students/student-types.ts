@@ -111,6 +111,61 @@ export type StudentDetail = {
     label: string;
   };
   attendanceSemesters?: AttendanceSemesterOption[];
+  smsLogs?: Array<{
+    id: number;
+    mobileNumber: string | null;
+    recipientType: "student" | "parent" | "other";
+    message: string | null;
+    type: string | null;
+    title: string | null;
+    category: string | null;
+    templateId: string | null;
+    year: number | null;
+    semester: number | null;
+    status: string | null;
+    sentAt: string | null;
+    errorDetails: string | null;
+    sentBy: string | null;
+  }>;
+  smsSummary?: {
+    totalCount: number;
+    studentMobileCount: number;
+    parentMobileCount: number;
+    otherCount: number;
+    sentCount: number;
+    failedCount: number;
+  };
+  examNotifications?: Array<{
+    id: number;
+    name: string;
+    type: string;
+    examCategory: "INTERNAL" | "EXTERNAL";
+    status: string;
+    yearOfStudy: number | null;
+    semester: number | null;
+    examinationStartDate: string | null;
+    examinationEndDate: string | null;
+    applicationStartDate: string | null;
+    applicationEndDate: string | null;
+    lateFeeStartDate: string | null;
+    publishedAt: string | null;
+    hallTicketsReleasedAt: string | null;
+    packageFee: number | null;
+  }>;
+  feeNotifications?: Array<{
+    id: number;
+    headerName: string;
+    description: string | null;
+    amount: number;
+    paidAmount: number;
+    balanceAmount: number;
+    dueDate: string | null;
+    paymentDate: string | null;
+    paymentStatus: string | null;
+    year: number | null;
+    semester: number | null;
+    remarks: string | null;
+  }>;
   complaints?: StudentComplaint[];
 };
 

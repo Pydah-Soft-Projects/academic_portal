@@ -1316,7 +1316,7 @@ export async function getTimetablePlanner(filters: TimetablePlannerFilters = {})
   const entriesRaw = plan ? await loadEntries(plan.id) : [];
   const entries = await hydrateEntriesForDisplay(entriesRaw, plan?.status);
   const { days, slotsByDay, grid } = buildGrid(timing.slots, entries);
-  const [studentCount, subjects, faculty, classTeacher] = await Promise.all([
+  const [studentCount, subjects, faculty, classTeacher, semesterDateMap] = await Promise.all([
     countStudentsForScope(resolvedFilters),
     listSubjectsForPlanner(resolvedFilters),
     listFacultyOptions(),
@@ -1328,12 +1328,28 @@ export async function getTimetablePlanner(filters: TimetablePlannerFilters = {})
       section: sectionLabel,
       academicYear,
     }),
+    loadSemesterDateRangesForPlans([
+      {
+        id: plan?.id ?? 0,
+        college_id: context.collegeId,
+        course_id: context.courseId,
+        year_of_study: year ?? plan?.year_of_study ?? null,
+        batch: batch ?? plan?.batch ?? null,
+        semester_number: semester,
+        academic_year_label: academicYear,
+      },
+    ]).catch(() => new Map<number, SemesterDateRange>()),
   ]);
+  const semesterDates = semesterDateMap.get(plan?.id ?? 0) ?? {
+    startDate: null,
+    endDate: null,
+  };
 
   return {
     ready: true,
     missingTiming: false,
     requires,
+    semesterDates,
     context: {
       academicYear,
       college: context.collegeName,

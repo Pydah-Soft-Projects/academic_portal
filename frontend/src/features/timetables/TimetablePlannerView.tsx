@@ -46,6 +46,10 @@ import { TimingEditorDrawer } from "@/features/timetables/TimingEditorDrawer";
 import { CombineSectionsModal } from "@/features/timetables/CombineSectionsModal";
 import { FacultyWeeklySlotsModal } from "@/features/timetables/FacultyWeeklySlotsModal";
 import {
+  SubjectSemesterCalendarModal,
+  type SubjectCalendarAllocation,
+} from "@/features/timetables/SubjectSemesterCalendarModal";
+import {
   TimetablePublishSuccessModal,
   type PublishSuccessInfo,
 } from "@/features/timetables/TimetablePublishSuccessModal";
@@ -104,6 +108,10 @@ type PlannerResponse = {
   missingTiming?: boolean;
   isCourseExcluded?: boolean;
   message?: string;
+  semesterDates?: {
+    startDate: string | null;
+    endDate: string | null;
+  };
   context: {
     academicYear: string;
     college: string;
@@ -1460,6 +1468,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
   const [labModalOpen, setLabModalOpen] = useState(false);
   const [selectedPeriodSlotIds, setSelectedPeriodSlotIds] = useState<number[]>([]);
   const [isValidationModalOpen, setIsValidationModalOpen] = useState(false);
+  const [calendarAlloc, setCalendarAlloc] = useState<SubjectCalendarAllocation | null>(null);
   const [facultySlotsModalOpen, setFacultySlotsModalOpen] = useState(false);
   const [publishSuccessInfo, setPublishSuccessInfo] = useState<PublishSuccessInfo | null>(null);
   const [assignTeacherOpen, setAssignTeacherOpen] = useState(false);
@@ -2988,7 +2997,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
 
   const uniqueAllocations = useMemo(() => {
     if (!planner?.days?.length) return [];
-    const map = new Map<string, {
+    type AllocAccum = {
       subjectCode: string;
       subjectName: string;
       facultyName: string;
@@ -2997,86 +3006,80 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
       customLabel: string;
       weeklyRotation: boolean;
       rotationPattern?: string | null;
-    }>();
+      weeklySlots: number;
+      dayCounts: Record<string, number>;
+      slotLabelsByDay: Record<string, string[]>;
+    };
+    const map = new Map<string, AllocAccum>();
+
+    const recordAlloc = (
+      key: string,
+      dayCode: string,
+      slotLabel: string,
+      base: Omit<AllocAccum, "weeklySlots" | "dayCounts" | "slotLabelsByDay">,
+    ) => {
+      const normalizedDay = dayCode.toUpperCase() === "THU" ? "THUR" : dayCode.toUpperCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.weeklySlots += 1;
+        existing.dayCounts[normalizedDay] = (existing.dayCounts[normalizedDay] ?? 0) + 1;
+        if (slotLabel) {
+          existing.slotLabelsByDay[normalizedDay] = [
+            ...(existing.slotLabelsByDay[normalizedDay] ?? []),
+            slotLabel,
+          ];
+        }
+      } else {
+        map.set(key, {
+          ...base,
+          weeklySlots: 1,
+          dayCounts: { [normalizedDay]: 1 },
+          slotLabelsByDay: slotLabel ? { [normalizedDay]: [slotLabel] } : {},
+        });
+      }
+    };
 
     for (const day of planner.days) {
       const daySlots = planner.slotsByDay?.[day] ?? [];
+      const dayCode = DAY_LABEL_TO_CODE[day] ?? day;
       for (const slot of daySlots) {
         if (isNonClassTimingSlot(slot)) continue;
         const cell = planner.grid[day]?.[slot.id];
-        const dayCode = DAY_LABEL_TO_CODE[day] ?? day;
         const locals = assignmentsBySlot.get(`${dayCode}:${slot.id}`) ?? [];
 
         if (locals.length > 0) {
           for (const local of locals) {
             if (local.customLabel) {
               const key = `custom:${local.customLabel.trim().toLowerCase()}:${local.batchLabel.trim().toLowerCase()}`;
-              if (!map.has(key)) {
-                map.set(key, {
-                  subjectCode: "—",
-                  subjectName: local.customLabel,
-                  facultyName: local.facultyName || "—",
-                  roomLabel: local.roomLabel || "—",
-                  batchLabel: local.batchLabel || "",
-                  customLabel: local.customLabel,
-                  weeklyRotation: Boolean(local.weeklyRotation),
-                  rotationPattern: local.rotationPattern ?? null,
-                });
-              }
+              recordAlloc(key, dayCode, slot.label, {
+                subjectCode: "—",
+                subjectName: local.customLabel,
+                facultyName: local.facultyName || "—",
+                roomLabel: local.roomLabel || "—",
+                batchLabel: local.batchLabel || "",
+                customLabel: local.customLabel,
+                weeklyRotation: Boolean(local.weeklyRotation),
+                rotationPattern: local.rotationPattern ?? null,
+              });
             } else if (local.subjectName || local.subjectCode) {
               const key = `${local.subjectCode || local.subjectId}:${local.facultyName || ""}:${local.batchLabel.trim().toLowerCase()}`;
-              if (!map.has(key)) {
-                map.set(key, {
-                  subjectCode: local.subjectCode || "—",
-                  subjectName: local.subjectName || "Subject",
-                  facultyName: local.facultyName || "Unassigned",
-                  roomLabel: local.roomLabel || "—",
-                  batchLabel: local.batchLabel || "",
-                  customLabel: "",
-                  weeklyRotation: Boolean(local.weeklyRotation),
-                  rotationPattern: local.rotationPattern ?? null,
-                });
-              }
+              recordAlloc(key, dayCode, slot.label, {
+                subjectCode: local.subjectCode || "—",
+                subjectName: local.subjectName || "Subject",
+                facultyName: local.facultyName || "Unassigned",
+                roomLabel: local.roomLabel || "—",
+                batchLabel: local.batchLabel || "",
+                customLabel: "",
+                weeklyRotation: Boolean(local.weeklyRotation),
+                rotationPattern: local.rotationPattern ?? null,
+              });
             }
           }
         } else if (cell?.entries?.length) {
           for (const entry of cell.entries) {
             if (entry.customLabel) {
               const key = `custom:${entry.customLabel.trim().toLowerCase()}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
-              if (!map.has(key)) {
-                map.set(key, {
-                  subjectCode: "—",
-                  subjectName: entry.customLabel,
-                  facultyName: entry.facultyName || "—",
-                  roomLabel: entry.roomLabel || "—",
-                  batchLabel: entry.batchLabel || "",
-                  customLabel: entry.customLabel,
-                  weeklyRotation: Boolean(entry.weeklyRotation),
-                  rotationPattern: entry.rotationPattern ?? null,
-                });
-              }
-            } else if (entry.subjectName || entry.subjectCode) {
-              const key = `${entry.subjectCode || entry.subjectId}:${entry.facultyName || ""}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
-              if (!map.has(key)) {
-                map.set(key, {
-                  subjectCode: entry.subjectCode || "—",
-                  subjectName: entry.subjectName || "Subject",
-                  facultyName: entry.facultyName || "Unassigned",
-                  roomLabel: entry.roomLabel || "—",
-                  batchLabel: entry.batchLabel || "",
-                  customLabel: "",
-                  weeklyRotation: Boolean(entry.weeklyRotation),
-                  rotationPattern: entry.rotationPattern ?? null,
-                });
-              }
-            }
-          }
-        } else if (cell?.entry) {
-          const entry = cell.entry;
-          if (entry.customLabel) {
-            const key = `custom:${entry.customLabel.trim().toLowerCase()}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
-            if (!map.has(key)) {
-              map.set(key, {
+              recordAlloc(key, dayCode, slot.label, {
                 subjectCode: "—",
                 subjectName: entry.customLabel,
                 facultyName: entry.facultyName || "—",
@@ -3086,11 +3089,9 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                 weeklyRotation: Boolean(entry.weeklyRotation),
                 rotationPattern: entry.rotationPattern ?? null,
               });
-            }
-          } else if (entry.subjectName || entry.subjectCode) {
-            const key = `${entry.subjectCode || entry.subjectId}:${entry.facultyName || ""}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
-            if (!map.has(key)) {
-              map.set(key, {
+            } else if (entry.subjectName || entry.subjectCode) {
+              const key = `${entry.subjectCode || entry.subjectId}:${entry.facultyName || ""}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
+              recordAlloc(key, dayCode, slot.label, {
                 subjectCode: entry.subjectCode || "—",
                 subjectName: entry.subjectName || "Subject",
                 facultyName: entry.facultyName || "Unassigned",
@@ -3102,12 +3103,90 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
               });
             }
           }
+        } else if (cell?.entry) {
+          const entry = cell.entry;
+          if (entry.customLabel) {
+            const key = `custom:${entry.customLabel.trim().toLowerCase()}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
+            recordAlloc(key, dayCode, slot.label, {
+              subjectCode: "—",
+              subjectName: entry.customLabel,
+              facultyName: entry.facultyName || "—",
+              roomLabel: entry.roomLabel || "—",
+              batchLabel: entry.batchLabel || "",
+              customLabel: entry.customLabel,
+              weeklyRotation: Boolean(entry.weeklyRotation),
+              rotationPattern: entry.rotationPattern ?? null,
+            });
+          } else if (entry.subjectName || entry.subjectCode) {
+            const key = `${entry.subjectCode || entry.subjectId}:${entry.facultyName || ""}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
+            recordAlloc(key, dayCode, slot.label, {
+              subjectCode: entry.subjectCode || "—",
+              subjectName: entry.subjectName || "Subject",
+              facultyName: entry.facultyName || "Unassigned",
+              roomLabel: entry.roomLabel || "—",
+              batchLabel: entry.batchLabel || "",
+              customLabel: "",
+              weeklyRotation: Boolean(entry.weeklyRotation),
+              rotationPattern: entry.rotationPattern ?? null,
+            });
+          }
         }
       }
     }
 
-    return Array.from(map.values()).sort((a, b) => a.subjectName.localeCompare(b.subjectName));
+    const startIso = planner.semesterDates?.startDate ?? null;
+    const endIso = planner.semesterDates?.endDate ?? null;
+    const hasSemDates = Boolean(startIso && endIso && startIso <= endIso);
+    const jsDayToCode: Record<number, string> = {
+      1: "MON",
+      2: "TUE",
+      3: "WED",
+      4: "THUR",
+      5: "FRI",
+      6: "SAT",
+    };
+
+    const list = Array.from(map.values()).map((alloc) => {
+      let totalAssignedSlots = alloc.weeklySlots * 16;
+      let isEstimated = true;
+      if (hasSemDates && startIso && endIso) {
+        const cur = new Date(`${startIso}T00:00:00Z`);
+        const end = new Date(`${endIso}T00:00:00Z`);
+        if (!Number.isNaN(cur.getTime()) && !Number.isNaN(end.getTime())) {
+          let total = 0;
+          while (cur <= end) {
+            const utcDay = cur.getUTCDay();
+            if (utcDay !== 0) {
+              const code = jsDayToCode[utcDay];
+              if (code) {
+                total += alloc.dayCounts[code] ?? 0;
+              }
+            }
+            cur.setUTCDate(cur.getUTCDate() + 1);
+          }
+          totalAssignedSlots = total;
+          isEstimated = false;
+        }
+      }
+      return {
+        ...alloc,
+        totalAssignedSlots,
+        isEstimated,
+      };
+    });
+
+    return list.sort((a, b) => a.subjectName.localeCompare(b.subjectName));
   }, [planner, assignmentsBySlot]);
+
+  const allocationTotals = useMemo(() => {
+    return uniqueAllocations.reduce(
+      (acc, a) => ({
+        weeklySlots: acc.weeklySlots + a.weeklySlots,
+        totalAssignedSlots: acc.totalAssignedSlots + a.totalAssignedSlots,
+      }),
+      { weeklySlots: 0, totalAssignedSlots: 0 },
+    );
+  }, [uniqueAllocations]);
 
   const fieldClass =
     "h-10 w-full rounded-lg border border-border bg-white px-3 text-sm text-navy-900 outline-none transition-colors focus:border-navy-700 focus:ring-2 focus:ring-navy-900/10";
@@ -3763,13 +3842,24 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
           {/* Subject & Faculty Allocation Summary Table */}
           {uniqueAllocations.length > 0 ? (
             <div className="mt-3.5 rounded-xl border border-border bg-card p-4 shadow-xs print:mt-2 print:p-0 print:border-0 print:w-full print:shadow-none">
-              <div className="flex items-center justify-between mb-2 print:mb-1">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-navy-900 print:text-[11px] print:text-left">
-                  Subject & Faculty Allocation Summary
-                </h4>
-                <span className="text-xs text-slate-500 font-medium print:hidden">
-                  {uniqueAllocations.length} {uniqueAllocations.length === 1 ? "Subject" : "Subjects / Allocations"}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 print:mb-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-navy-900 print:text-[11px] print:text-left">
+                    Subject & Faculty Allocation Summary
+                  </h4>
+                  <span className="text-xs text-slate-500 font-medium print:hidden">
+                    ({uniqueAllocations.length} {uniqueAllocations.length === 1 ? "Subject" : "Subjects / Allocations"})
+                  </span>
+                </div>
+                <div className="inline-flex items-center gap-1.5 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-900 print:border-slate-300 print:bg-transparent print:text-slate-700 print:text-[10px]">
+                  <CalendarCheck className="h-3.5 w-3.5 shrink-0 text-sky-600 print:hidden" />
+                  <span>
+                    <strong className="font-semibold">Calendar Note:</strong>{" "}
+                    {planner.semesterDates?.startDate && planner.semesterDates?.endDate
+                      ? `${planner.semesterDates.startDate} to ${planner.semesterDates.endDate} (Mon–Sat, Sundays excluded)`
+                      : "Semester dates not configured — estimated at 16 weeks (Mon–Sat, Sundays excluded)"}
+                  </span>
+                </div>
               </div>
               <div className="overflow-x-auto rounded-lg border border-border print:border-slate-400 bg-white print:w-full">
                 <table className="w-full text-left text-xs border-collapse">
@@ -3777,15 +3867,22 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                     <tr className="bg-slate-100/90 text-slate-700 font-semibold border-b border-border text-[11px] uppercase tracking-wide">
                       <th className="py-2 px-3 print:py-1 print:px-2 w-10 text-center print:text-[10px] border-r border-border">#</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 w-28 print:text-[10px] border-r border-border">Batch / Group</th>
-                      <th className="py-2 px-3 print:py-1 print:px-2 w-32 print:text-[10px] border-r border-border">Subject Code</th>
+                      <th className="py-2 px-3 print:py-1 print:px-2 w-28 print:text-[10px] border-r border-border">Subject Code</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 print:text-[10px] border-r border-border">Subject Name</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 print:text-[10px] border-r border-border">Faculty Name</th>
+                      <th className="py-2 px-3 print:py-1 print:px-2 w-24 text-center print:text-[10px] border-r border-border">Periods / Wk</th>
+                      <th className="py-2 px-3 print:py-1 print:px-2 w-32 text-center print:text-[10px] border-r border-border">Total Assigned Slots</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 w-28 print:text-[10px]">Room / Special</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {uniqueAllocations.map((alloc, idx) => (
-                      <tr key={`${alloc.subjectCode}-${alloc.subjectName}-${alloc.batchLabel}-${idx}`} className="hover:bg-slate-50/80 transition-colors">
+                      <tr
+                        key={`${alloc.subjectCode}-${alloc.subjectName}-${alloc.batchLabel}-${idx}`}
+                        onClick={() => setCalendarAlloc(alloc)}
+                        title="Click to view full semester calendar for this subject"
+                        className="cursor-pointer hover:bg-indigo-50/50 transition-colors"
+                      >
                         <td className="py-2 px-3 print:py-1 print:px-2 text-center font-bold text-slate-400 print:text-[10px] border-r border-border">{idx + 1}</td>
                         <td className="py-2 px-3 print:py-1 print:px-2 print:text-[10px] border-r border-border">
                           {alloc.batchLabel ? (
@@ -3813,12 +3910,37 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                         </td>
                         <td className="py-2 px-3 print:py-1 print:px-2 font-semibold text-slate-800 print:text-[10px] border-r border-border">{alloc.subjectName}</td>
                         <td className="py-2 px-3 print:py-1 print:px-2 font-medium text-slate-700 print:text-[10px] border-r border-border">{alloc.facultyName}</td>
+                        <td className="py-2 px-3 print:py-1 print:px-2 text-center font-semibold text-navy-900 print:text-[10px] border-r border-border">
+                          {alloc.weeklySlots}
+                        </td>
+                        <td className="py-2 px-3 print:py-1 print:px-2 text-center font-bold text-indigo-700 print:text-slate-900 print:text-[10px] border-r border-border">
+                          <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-indigo-100/70">
+                            <CalendarCheck className="h-3.5 w-3.5 text-indigo-600 print:hidden" />
+                            {alloc.isEstimated ? "~" : ""}
+                            {alloc.totalAssignedSlots} Slots
+                          </span>
+                        </td>
                         <td className="py-2 px-3 print:py-1 print:px-2 text-slate-500 font-medium print:text-[10px]">
                           {alloc.roomLabel !== "—" ? `Room ${alloc.roomLabel}` : alloc.customLabel || "—"}
                         </td>
                       </tr>
                     ))}
                   </tbody>
+                  <tfoot>
+                    <tr className="bg-slate-50 font-bold text-navy-900 border-t border-border text-[11px] print:text-[10px]">
+                      <td colSpan={5} className="py-2 px-3 print:py-1 print:px-2 text-right border-r border-border">
+                        Total Assigned
+                      </td>
+                      <td className="py-2 px-3 print:py-1 print:px-2 text-center border-r border-border">
+                        {allocationTotals.weeklySlots}
+                      </td>
+                      <td className="py-2 px-3 print:py-1 print:px-2 text-center text-indigo-700 print:text-slate-900 border-r border-border">
+                        {planner.semesterDates?.startDate && planner.semesterDates?.endDate ? "" : "~"}
+                        {allocationTotals.totalAssignedSlots} Slots
+                      </td>
+                      <td className="py-2 px-3 print:py-1 print:px-2" />
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
             </div>
@@ -4949,6 +5071,25 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
           </div>
         </div>
       ) : null}
+      <SubjectSemesterCalendarModal
+        open={calendarAlloc != null}
+        onClose={() => setCalendarAlloc(null)}
+        allocation={calendarAlloc}
+        startDate={planner?.semesterDates?.startDate}
+        endDate={planner?.semesterDates?.endDate}
+        classLabel={
+          planner?.context
+            ? [
+                planner.context.branch,
+                planner.context.year ? `Yr ${planner.context.year}` : null,
+                planner.context.semester ? `Sem ${planner.context.semester}` : null,
+                planner.context.section ? `Sec ${planner.context.section}` : null,
+              ]
+                .filter(Boolean)
+                .join(" • ")
+            : undefined
+        }
+      />
     </div>
   );
 }

@@ -53,6 +53,7 @@ import {
   ArrowRightLeft,
   Users,
   Search,
+  Tag,
   List,
   ChevronDown,
   ChevronUp,
@@ -297,6 +298,13 @@ export function StaffProfileModal({
   const isHod = isHodUser(authorization);
   const isPrincipal = isPrincipalUser(authorization);
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [workPlanFilter, setWorkPlanFilter] = useState<"active" | "old" | "all">("active");
+  const [isAssignTagOpen, setIsAssignTagOpen] = useState(false);
+  const [selectedExistingTagId, setSelectedExistingTagId] = useState<string>("");
+  const [newTagName, setNewTagName] = useState("");
+  const [newTagColor, setNewTagColor] = useState<string>("indigo");
+  const [tagBusy, setTagBusy] = useState(false);
+  const [tagError, setTagError] = useState<string | null>(null);
   const [expandedTargetHistoryIdx, setExpandedTargetHistoryIdx] = useState<number | null>(null);
   const [data, setData] = useState<StaffDetailResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -883,6 +891,9 @@ export function StaffProfileModal({
   const attendance = data?.attendance;
   const achievements = data?.achievements || [];
   const semesterAcademicHistory = data?.semesterAcademicHistory || [];
+  const subjectWorkPlans = data?.subjectWorkPlans || [];
+  const staffTags = data?.staffTags || [];
+  const availableStaffTags = data?.availableStaffTags || [];
   const studentFeedbackHistory = data?.studentFeedbackHistory || [];
   const semesterRoles = data?.semesterRoles || [];
   const careerHistory = data?.careerHistory || [];
@@ -1123,10 +1134,7 @@ export function StaffProfileModal({
                   ? "rounded-2xl border border-slate-200/90 shadow-md shadow-slate-900/5"
                   : "border-b border-slate-200/80",
               )}
-              style={{ backgroundImage: "url('/illustrations/my-profile-bg.jpg')" }}
             >
-              <div className="pointer-events-none absolute inset-y-0 left-0 w-[62%] bg-gradient-to-r from-white via-white/75 to-transparent" />
-              <div className="pointer-events-none absolute inset-y-0 left-0 w-[48%] bg-gradient-to-r from-white via-white/60 to-transparent" />
               <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5">
                 {/* Left: Avatar & Identity Details */}
                 <div className="flex items-start sm:items-center gap-4 min-w-0">
@@ -1136,7 +1144,7 @@ export function StaffProfileModal({
                       photo={staff.profilePhoto}
                       hrmsEmployeeId={staff.hrmsEmployeeId}
                       size="xl"
-                      className="h-16 w-16 sm:h-18 sm:w-18 text-lg font-bold ring-4 ring-slate-50 rounded-2xl shadow-xs"
+                      className="h-24 w-24 sm:h-28 sm:w-28 text-2xl font-bold ring-4 ring-slate-50 rounded-2xl shadow-sm"
                     />
                     <span
                       className={cn(
@@ -1233,6 +1241,89 @@ export function StaffProfileModal({
                           <span>{personal?.highestQualification || staff.qualification}</span>
                         </span>
                       )}
+                    </div>
+
+                    {/* Staff Tags Row */}
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-0.5">
+                        <Tag className="h-3 w-3" />
+                        Tags:
+                      </span>
+                      {staffTags.map((t) => {
+                        const colorCls =
+                          t.color === "emerald"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : t.color === "amber"
+                              ? "border-amber-200 bg-amber-50 text-amber-800"
+                              : t.color === "rose"
+                                ? "border-rose-200 bg-rose-50 text-rose-800"
+                                : t.color === "sky"
+                                  ? "border-sky-200 bg-sky-50 text-sky-800"
+                                  : t.color === "purple"
+                                    ? "border-purple-200 bg-purple-50 text-purple-800"
+                                    : t.color === "slate"
+                                      ? "border-slate-200 bg-slate-100 text-slate-700"
+                                      : "border-indigo-200 bg-indigo-50 text-indigo-800";
+                        return (
+                          <span
+                            key={t.assignmentId}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+                              colorCls,
+                            )}
+                            title={t.assignedByName ? `Assigned by ${t.assignedByName}` : undefined}
+                          >
+                            <span>{t.name}</span>
+                            <button
+                              type="button"
+                              disabled={tagBusy}
+                              onClick={async () => {
+                                const targetId = staff?.hrmsEmployeeId || identifier;
+                                if (!targetId) return;
+                                setTagBusy(true);
+                                try {
+                                  const res = await apiFetch(
+                                    `/staff/${encodeURIComponent(targetId)}/tags/${t.assignmentId}`,
+                                    { method: "DELETE" },
+                                  );
+                                  if (res.ok) {
+                                    const json = await res.json();
+                                    setData((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            staffTags: json.staffTags ?? prev.staffTags,
+                                            availableStaffTags:
+                                              json.availableStaffTags ?? prev.availableStaffTags,
+                                          }
+                                        : prev,
+                                    );
+                                  }
+                                } finally {
+                                  setTagBusy(false);
+                                }
+                              }}
+                              className="ml-0.5 rounded-full p-0.5 hover:bg-black/10 transition cursor-pointer"
+                              aria-label={`Remove tag ${t.name}`}
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </span>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTagError(null);
+                          setSelectedExistingTagId("");
+                          setNewTagName("");
+                          setIsAssignTagOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-dashed border-slate-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:border-indigo-400 hover:bg-indigo-50 hover:text-indigo-700 transition cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        Assign Tag
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -1438,6 +1529,7 @@ export function StaffProfileModal({
                     { id: "personal", label: "Profile", icon: UserCheck, badge: "HRMS" },
                     { id: "achievements", label: "Achievements", icon: Award, count: achievements.length },
                     { id: "semester_history", label: "Teaching History", icon: GraduationCap, count: semesterAcademicHistory.length },
+                    { id: "work_plan", label: "Subject Work Plan", icon: BookOpen, count: subjectWorkPlans.length },
                     { id: "feedback", label: "Feedback", icon: Star, count: studentFeedbackHistory.length },
                     { id: "roles", label: "Roles", icon: Briefcase, count: semesterRoles.length },
                     { id: "documents", label: "Documents", icon: FileText, count: documents.length },
@@ -2684,6 +2776,291 @@ export function StaffProfileModal({
                 )}
 
                 {/* ══════════════════════════════════════════════════════════════════════
+                  TAB: SUBJECT WORK PLAN (ACTIVE & OLD SUBJECTS PLANNING)
+                  ══════════════════════════════════════════════════════════════════════ */}
+                {activeTab === "work_plan" && (() => {
+                  const activePlans = subjectWorkPlans.filter((w) => w.isActiveSubject);
+                  const oldPlans = subjectWorkPlans.filter((w) => !w.isActiveSubject);
+                  const visiblePlans =
+                    workPlanFilter === "active"
+                      ? activePlans
+                      : workPlanFilter === "old"
+                        ? oldPlans
+                        : subjectWorkPlans;
+                  const approvedCount = visiblePlans.filter((w) => w.planStatus === "approved").length;
+                  const pendingCount = visiblePlans.filter((w) => w.planStatus == null).length;
+                  const conflictCount = visiblePlans.filter((w) => w.hasSlotConflict).length;
+
+                  return (
+                    <div className="space-y-4">
+                      {/* Summary KPIs */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                        <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                            Total Subjects
+                          </div>
+                          <div className="mt-1 text-xl font-black text-slate-900">
+                            {subjectWorkPlans.length}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                            Active Subjects
+                          </div>
+                          <div className="mt-1 text-xl font-black text-indigo-700">
+                            {activePlans.length}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                            Old Subjects
+                          </div>
+                          <div className="mt-1 text-xl font-black text-slate-700">
+                            {oldPlans.length}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+                            Approved Plans
+                          </div>
+                          <div className="mt-1 text-xl font-black text-emerald-700">
+                            {approvedCount}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 shadow-2xs">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
+                            Not Created
+                          </div>
+                          <div className="mt-1 text-xl font-black text-amber-700">
+                            {pendingCount}
+                          </div>
+                        </div>
+                        <div
+                          className={cn(
+                            "rounded-xl border p-3 shadow-2xs",
+                            conflictCount > 0
+                              ? "border-red-300 bg-red-50"
+                              : "border-slate-200 bg-white",
+                          )}
+                        >
+                          <div
+                            className={cn(
+                              "text-[10px] font-bold uppercase tracking-wider",
+                              conflictCount > 0 ? "text-red-700" : "text-slate-500",
+                            )}
+                          >
+                            Slot Conflicts
+                          </div>
+                          <div
+                            className={cn(
+                              "mt-1 text-xl font-black",
+                              conflictCount > 0 ? "text-red-700" : "text-slate-700",
+                            )}
+                          >
+                            {conflictCount}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Active vs Old Sub-Tabs */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 px-4 py-2.5 shadow-2xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {(
+                            [
+                              { key: "active", label: `Active Subjects (${activePlans.length})` },
+                              { key: "old", label: `Old Subjects (${oldPlans.length})` },
+                              { key: "all", label: `All (${subjectWorkPlans.length})` },
+                            ] as const
+                          ).map((t) => (
+                            <button
+                              key={t.key}
+                              type="button"
+                              onClick={() => setWorkPlanFilter(t.key)}
+                              className={cn(
+                                "rounded-full border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer",
+                                workPlanFilter === t.key
+                                  ? t.key === "active"
+                                    ? "border-indigo-600 bg-indigo-50 text-indigo-800"
+                                    : t.key === "old"
+                                      ? "border-slate-600 bg-slate-100 text-slate-900"
+                                      : "border-sky-600 bg-sky-50 text-sky-800"
+                                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50",
+                              )}
+                            >
+                              {t.label}
+                            </button>
+                          ))}
+                        </div>
+                        <span className="text-[11px] text-slate-500">
+                          Showing {visiblePlans.length} {visiblePlans.length === 1 ? "subject" : "subjects"}
+                        </span>
+                      </div>
+
+                      {/* Subject Work Plans Table */}
+                      {visiblePlans.length === 0 ? (
+                        <div className="bg-white rounded-xl border border-dashed border-slate-300 p-8 text-center">
+                          <BookOpen className="h-8 w-8 text-slate-300 mx-auto mb-2" />
+                          <p className="text-sm font-semibold text-slate-700">
+                            No {workPlanFilter === "active" ? "active" : workPlanFilter === "old" ? "old" : ""} subject work plans found
+                          </p>
+                          <p className="text-xs text-slate-500 mt-1">
+                            Switch tabs above to view other assigned or historical subjects.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="bg-white rounded-xl border border-slate-200 shadow-2xs overflow-hidden">
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-slate-50 border-b border-slate-200 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                                <tr>
+                                  <th className="px-3.5 py-2.5">Subject</th>
+                                  <th className="px-3.5 py-2.5">Term / Class</th>
+                                  <th className="px-3.5 py-2.5">Timetable Planned</th>
+                                  <th className="px-3.5 py-2.5">Faculty Planned</th>
+                                  <th className="px-3.5 py-2.5">Taken</th>
+                                  <th className="px-3.5 py-2.5">Plan Status</th>
+                                </tr>
+                              </thead>
+                              <tbody key={`wp-tbody-${workPlanFilter}`} className="divide-y divide-slate-100">
+                                {visiblePlans.map((wp, wpIdx) => {
+                                  const shortBy = wp.hasSlotConflict
+                                    ? Math.round((wp.timetablePlannedSlots - wp.facultyPlannedSlots) * 10) / 10
+                                    : 0;
+                                  return (
+                                    <tr
+                                      key={`${workPlanFilter}-${wp.key}-${wpIdx}`}
+                                      className={cn(
+                                        "transition-colors",
+                                        wp.hasSlotConflict
+                                          ? "bg-red-50/40 hover:bg-red-50/70"
+                                          : "hover:bg-slate-50/70",
+                                      )}
+                                    >
+                                      <td className="px-3.5 py-2.5">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span className="font-bold text-slate-900">{wp.subjectName}</span>
+                                          <span
+                                            className={cn(
+                                              "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                                              wp.isActiveSubject
+                                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                                : "bg-slate-100 text-slate-600 border border-slate-200",
+                                            )}
+                                          >
+                                            {wp.isActiveSubject ? "Active" : "Old"}
+                                          </span>
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 mt-0.5">
+                                          {wp.subjectCode} • {wp.subjectType === "lab" ? "Lab" : "Theory"}
+                                        </div>
+                                      </td>
+                                      <td className="px-3.5 py-2.5 text-slate-600">
+                                        <div className="font-medium text-slate-800">
+                                          {[
+                                            wp.academicYear,
+                                            wp.yearOfStudy ? `Yr ${wp.yearOfStudy}` : null,
+                                            `Sem ${wp.semester}`,
+                                            `Sec ${wp.sectionName}`,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" • ")}
+                                        </div>
+                                        <div className="text-[10.5px] text-slate-400">
+                                          Batch {wp.batch} • {wp.semDuration}
+                                        </div>
+                                      </td>
+                                      <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                        {wp.timetablePlannedSlots > 0 ? (
+                                          <div>
+                                            <span className="font-bold text-slate-900">
+                                              {wp.timetablePlannedSlots} Slots
+                                            </span>
+                                            <div className="text-[10.5px] text-slate-500">
+                                              {wp.weeklyPeriods} periods/wk
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <span className="text-slate-400">—</span>
+                                        )}
+                                      </td>
+                                      <td className="px-3.5 py-2.5">
+                                        {wp.planStatus != null ? (
+                                          <div className="space-y-0.5">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <span
+                                                className={cn(
+                                                  "font-bold",
+                                                  wp.hasSlotConflict ? "text-red-700" : "text-slate-900",
+                                                )}
+                                              >
+                                                {wp.facultyPlannedSlots}
+                                                {wp.timetablePlannedSlots > 0
+                                                  ? ` / ${wp.timetablePlannedSlots} Slots`
+                                                  : " Slots"}
+                                              </span>
+                                              {wp.hasSlotConflict ? (
+                                                <span className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                                                  Conflict (−{shortBy})
+                                                </span>
+                                              ) : null}
+                                            </div>
+                                            <div className="text-[10.5px] text-slate-500">
+                                              {wp.planType === "experiments"
+                                                ? `${wp.unitCount} Experiments`
+                                                : `${wp.unitCount} Units • ${wp.totalTopics} Topics`}
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <span className="text-slate-400">Not created</span>
+                                        )}
+                                      </td>
+                                      <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                        <span className="font-semibold text-slate-800">
+                                          {wp.classesTaken}
+                                          {wp.timetablePlannedSlots > 0
+                                            ? ` / ${wp.timetablePlannedSlots}`
+                                            : ""}
+                                        </span>
+                                        <div className="text-[10.5px] text-slate-500">
+                                          {wp.completionPercent}% covered
+                                        </div>
+                                      </td>
+                                      <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                        {wp.planStatus === "approved" ? (
+                                          <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700">
+                                            Approved
+                                          </span>
+                                        ) : wp.planStatus === "pending_hod" ? (
+                                          <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10.5px] font-bold text-indigo-700">
+                                            For HOD Review
+                                          </span>
+                                        ) : wp.planStatus === "rejected" ? (
+                                          <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10.5px] font-bold text-rose-700">
+                                            Changes Req.
+                                          </span>
+                                        ) : wp.planStatus === "draft" ? (
+                                          <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10.5px] font-bold text-slate-700">
+                                            Draft
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10.5px] font-bold text-amber-700">
+                                            Not Created
+                                          </span>
+                                        )}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* ══════════════════════════════════════════════════════════════════════
                   TAB 7: STUDENT FEEDBACK & RATINGS
                   ══════════════════════════════════════════════════════════════════════ */}
                 {activeTab === "feedback" && (
@@ -3129,6 +3506,206 @@ export function StaffProfileModal({
       </div>
 
       {/* ─── Sub-Modal: Add Achievement ─── */}
+      {isAssignTagOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-2xs p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Tag className="h-4 w-4 text-indigo-600" />
+                <h3 className="text-sm font-bold text-slate-900">Assign Staff Tag</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAssignTagOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {tagError ? (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {tagError}
+                </div>
+              ) : null}
+
+              {/* Existing Tags Selection */}
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                  Select Existing Tag
+                </label>
+                {(() => {
+                  const assignedIds = new Set(staffTags.map((t) => t.tagId));
+                  const unassignedTags = availableStaffTags.filter((t) => !assignedIds.has(t.id));
+                  if (unassignedTags.length === 0) {
+                    return (
+                      <p className="text-xs text-slate-500 italic">
+                        No unassigned existing tags available. Create a new tag below.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="space-y-2">
+                      <select
+                        value={selectedExistingTagId}
+                        onChange={(e) => {
+                          setSelectedExistingTagId(e.target.value);
+                          if (e.target.value) setNewTagName("");
+                        }}
+                        className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+                      >
+                        <option value="">-- Choose an existing tag --</option>
+                        {unassignedTags.map((t) => (
+                          <option key={t.id} value={String(t.id)}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex flex-wrap gap-1.5">
+                        {unassignedTags.slice(0, 10).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedExistingTagId(String(t.id));
+                              setNewTagName("");
+                            }}
+                            className={cn(
+                              "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition cursor-pointer",
+                              selectedExistingTagId === String(t.id)
+                                ? "border-indigo-600 bg-indigo-50 text-indigo-800 ring-1 ring-indigo-500"
+                                : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100",
+                            )}
+                          >
+                            {t.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="mx-3 shrink text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  OR Create New Tag
+                </span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
+
+              {/* Create New Tag on Assignment */}
+              <div className="space-y-2.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
+                  New Tag Name
+                </label>
+                <input
+                  type="text"
+                  value={newTagName}
+                  onChange={(e) => {
+                    setNewTagName(e.target.value);
+                    if (e.target.value.trim()) setSelectedExistingTagId("");
+                  }}
+                  placeholder="e.g., Mentor, NAAC Coordinator, Lab Incharge"
+                  className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500"
+                />
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-slate-500">Color:</span>
+                  {(["indigo", "emerald", "amber", "rose", "sky", "purple", "slate"] as const).map(
+                    (c) => {
+                      const dotCls =
+                        c === "emerald"
+                          ? "bg-emerald-500"
+                          : c === "amber"
+                            ? "bg-amber-500"
+                            : c === "rose"
+                              ? "bg-rose-500"
+                              : c === "sky"
+                                ? "bg-sky-500"
+                                : c === "purple"
+                                  ? "bg-purple-500"
+                                  : c === "slate"
+                                    ? "bg-slate-500"
+                                    : "bg-indigo-500";
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => setNewTagColor(c)}
+                          className={cn(
+                            "h-5 w-5 rounded-full transition cursor-pointer",
+                            dotCls,
+                            newTagColor === c ? "ring-2 ring-offset-2 ring-slate-800 scale-110" : "opacity-75 hover:opacity-100",
+                          )}
+                          aria-label={`Tag color ${c}`}
+                        />
+                      );
+                    },
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setIsAssignTagOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={tagBusy || (!selectedExistingTagId && !newTagName.trim())}
+                onClick={async () => {
+                  const targetId = staff?.hrmsEmployeeId || identifier;
+                  if (!targetId) return;
+                  setTagBusy(true);
+                  setTagError(null);
+                  try {
+                    const payload = selectedExistingTagId
+                      ? { tagId: Number(selectedExistingTagId) }
+                      : { tagName: newTagName.trim(), color: newTagColor };
+                    const res = await apiFetch(
+                      `/staff/${encodeURIComponent(targetId)}/tags`,
+                      {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload),
+                      },
+                    );
+                    const json = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                      throw new Error(json.message || "Failed to assign tag");
+                    }
+                    setData((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            staffTags: json.staffTags ?? prev.staffTags,
+                            availableStaffTags:
+                              json.availableStaffTags ?? prev.availableStaffTags,
+                          }
+                        : prev,
+                    );
+                    setIsAssignTagOpen(false);
+                  } catch (err) {
+                    setTagError(err instanceof Error ? err.message : "Failed to assign tag");
+                  } finally {
+                    setTagBusy(false);
+                  }
+                }}
+              >
+                {tagBusy ? "Assigning..." : "Assign Tag"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isAddAchievementOpen && (
         <div className="fixed inset-0 z-60 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3">
           <div className="w-full max-w-2xl max-h-[90vh] bg-white rounded-2xl border border-slate-200 shadow-2xl flex flex-col overflow-hidden">

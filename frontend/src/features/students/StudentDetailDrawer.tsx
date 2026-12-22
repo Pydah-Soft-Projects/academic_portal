@@ -11,7 +11,9 @@ import {
   ChevronUp,
   Clock,
   History,
+  MessageSquare,
   Phone,
+  Plus,
   ShieldAlert,
   User,
 } from "lucide-react";
@@ -23,6 +25,8 @@ import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { StudentAvatar } from "@/features/students/StudentAvatar";
 import type { StudentDetail } from "@/features/students/student-types";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { CreateComplaintDialog } from "@/features/mentoring/CreateComplaintDialog";
 
 type Props = {
   studentId: string | null;
@@ -87,7 +91,15 @@ function hasValues(fields: Array<{ value?: string | number | null }>) {
   return fields.some((field) => field.value != null && field.value !== "");
 }
 
-type DetailTab = "academic" | "attendance" | "complaints" | "personal" | "contact";
+type DetailTab =
+  | "academic"
+  | "attendance"
+  | "complaints"
+  | "sms"
+  | "exam_notifications"
+  | "fee_notifications"
+  | "personal"
+  | "contact";
 
 const TAB_META: Record<
   DetailTab,
@@ -123,6 +135,30 @@ const TAB_META: Record<
     panel: "border-orange-300 bg-orange-50/40",
     chip: "bg-orange-100 text-orange-700",
     cardEdge: "border-l-orange-500",
+  },
+  sms: {
+    label: "SMS",
+    accent: "border-sky-600",
+    active: "bg-sky-50 text-sky-700 border-sky-600",
+    panel: "border-sky-300 bg-sky-50/40",
+    chip: "bg-sky-100 text-sky-700",
+    cardEdge: "border-l-sky-600",
+  },
+  exam_notifications: {
+    label: "Exam Notifications",
+    accent: "border-indigo-600",
+    active: "bg-indigo-50 text-indigo-700 border-indigo-600",
+    panel: "border-indigo-300 bg-indigo-50/40",
+    chip: "bg-indigo-100 text-indigo-700",
+    cardEdge: "border-l-indigo-600",
+  },
+  fee_notifications: {
+    label: "Fee Notifications",
+    accent: "border-emerald-600",
+    active: "bg-emerald-50 text-emerald-700 border-emerald-600",
+    panel: "border-emerald-300 bg-emerald-50/40",
+    chip: "bg-emerald-100 text-emerald-700",
+    cardEdge: "border-l-emerald-600",
   },
   personal: {
     label: "Personal",
@@ -213,7 +249,16 @@ function AttendanceBar({ pct, periodLabel }: { pct: number; periodLabel: string 
   );
 }
 
-export function StudentDetailBody({ student }: { student: StudentDetail }) {
+export function StudentDetailBody({
+  student,
+  onRefresh,
+}: {
+  student: StudentDetail;
+  onRefresh?: () => void;
+}) {
+  const { hasAnyPermission } = useAuth();
+  const canCreateComplaint = hasAnyPermission("mentoring.case_manage");
+  const [createComplaintOpen, setCreateComplaintOpen] = useState(false);
   const semesterOptions = student.attendanceSemesters ?? [];
   const currentKey =
     student.attendancePeriod?.yearSemLabel ??
@@ -374,17 +419,26 @@ export function StudentDetailBody({ student }: { student: StudentDetail }) {
     list.push("academic");
     list.push("attendance");
     list.push("complaints");
+    list.push("sms");
+    list.push("exam_notifications");
+    list.push("fee_notifications");
     if (hasValues(personalFields)) list.push("personal");
     if (hasValues(contactFields)) list.push("contact");
     return list;
   }, [personalFields, contactFields]);
 
   const [tab, setTab] = useState<DetailTab>("academic");
+  const [smsSubTab, setSmsSubTab] = useState<"all" | "student" | "parent" | "other">("all");
+  const [smsSemKey, setSmsSemKey] = useState<string>("all");
+  const [examNotifFilter, setExamNotifFilter] = useState<"all" | "INTERNAL" | "EXTERNAL">("all");
   const [expandedHistory, setExpandedHistory] = useState<Record<number, boolean>>({});
 
   // Only reset active tab to "academic" when a different student is loaded
   useEffect(() => {
     setTab("academic");
+    setSmsSubTab("all");
+    setSmsSemKey("all");
+    setExamNotifFilter("all");
     if (student.complaints && student.complaints.length > 0) {
       setExpandedHistory({ [student.complaints[0].id]: true });
     } else {
@@ -457,6 +511,9 @@ export function StudentDetailBody({ student }: { student: StudentDetail }) {
           const meta = TAB_META[key];
           const selected = tab === key;
           const complaintCount = student.complaints?.length ?? 0;
+          const smsCount = student.smsSummary?.totalCount ?? student.smsLogs?.length ?? 0;
+          const examNotifCount = student.examNotifications?.length ?? 0;
+          const feeNotifCount = student.feeNotifications?.length ?? 0;
           return (
             <button
               key={key}
@@ -484,6 +541,36 @@ export function StudentDetailBody({ student }: { student: StudentDetail }) {
                   {complaintCount}
                 </span>
               ) : null}
+              {key === "sms" && smsCount > 0 ? (
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                    selected ? "bg-sky-200 text-sky-900" : "bg-sky-100 text-sky-700",
+                  )}
+                >
+                  {smsCount}
+                </span>
+              ) : null}
+              {key === "exam_notifications" && examNotifCount > 0 ? (
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                    selected ? "bg-indigo-200 text-indigo-900" : "bg-indigo-100 text-indigo-700",
+                  )}
+                >
+                  {examNotifCount}
+                </span>
+              ) : null}
+              {key === "fee_notifications" && feeNotifCount > 0 ? (
+                <span
+                  className={cn(
+                    "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                    selected ? "bg-emerald-200 text-emerald-900" : "bg-emerald-100 text-emerald-700",
+                  )}
+                >
+                  {feeNotifCount}
+                </span>
+              ) : null}
             </button>
           );
         })}
@@ -507,9 +594,15 @@ export function StudentDetailBody({ student }: { student: StudentDetail }) {
                   ? "Detailed Attendance Records"
                   : tab === "complaints"
                     ? "Complaints & Mentoring Cases"
-                    : tab === "personal"
-                      ? "Personal Information"
-                      : "Contact / Guardian Details"}
+                    : tab === "sms"
+                      ? "SDMS SMS Delivery History (Till Today)"
+                      : tab === "exam_notifications"
+                        ? "Internal & External Exam Notifications with Dates"
+                        : tab === "fee_notifications"
+                          ? "Fee Notifications & Payment Due Dates"
+                          : tab === "personal"
+                            ? "Personal Information"
+                            : "Contact / Guardian Details"}
             </h4>
           </div>
           {tab !== "academic" ? (
@@ -680,6 +773,17 @@ export function StudentDetailBody({ student }: { student: StudentDetail }) {
                     >
                       View Complaints Panel →
                     </button>
+                    {canCreateComplaint ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="mt-3"
+                        onClick={() => setCreateComplaintOpen(true)}
+                      >
+                        <Plus className="mr-1 h-3.5 w-3.5" />
+                        Create Complaint
+                      </Button>
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -944,6 +1048,18 @@ export function StudentDetailBody({ student }: { student: StudentDetail }) {
 
         {tab === "complaints" ? (
           <div className="flex flex-col gap-4">
+            {canCreateComplaint ? (
+              <div className="flex items-center justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setCreateComplaintOpen(true)}
+                >
+                  <Plus className="mr-1.5 h-4 w-4" />
+                  Create Complaint
+                </Button>
+              </div>
+            ) : null}
             {student.complaints && student.complaints.length > 0 ? (
               <div className="flex flex-col gap-4">
                 {student.complaints.map((complaint) => {
@@ -1337,11 +1453,604 @@ export function StudentDetailBody({ student }: { student: StudentDetail }) {
                 <div className="text-center">
                   <p className="text-sm font-medium text-slate-600">No active complaints</p>
                   <p className="mt-1 text-xs text-slate-500">The student has a clear record.</p>
+                  {canCreateComplaint ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="mt-3"
+                      onClick={() => setCreateComplaintOpen(true)}
+                    >
+                      <Plus className="mr-1.5 h-4 w-4" />
+                      Create Complaint
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             )}
           </div>
         ) : null}
+
+        {tab === "sms" ? (() => {
+          const allLogs = student.smsLogs ?? [];
+          const semOptions = student.attendanceSemesters ?? [];
+          const selectedSem =
+            smsSemKey === "all" ? null : semOptions.find((s) => s.key === smsSemKey) ?? null;
+
+          const semFilteredLogs = selectedSem
+            ? allLogs.filter((l) => {
+                if (selectedSem.startDate && selectedSem.endDate) {
+                  const sentDate = l.sentAt ? l.sentAt.slice(0, 10) : "";
+                  if (!sentDate) return false;
+                  return sentDate >= selectedSem.startDate && sentDate <= selectedSem.endDate;
+                }
+                return (
+                  l.year === selectedSem.yearOfStudy &&
+                  l.semester === selectedSem.semesterNumber
+                );
+              })
+            : allLogs;
+
+          const summary = {
+            totalCount: semFilteredLogs.length,
+            studentMobileCount: semFilteredLogs.filter((l) => l.recipientType === "student").length,
+            parentMobileCount: semFilteredLogs.filter((l) => l.recipientType === "parent").length,
+            otherCount: semFilteredLogs.filter((l) => l.recipientType === "other").length,
+            sentCount: semFilteredLogs.filter((l) =>
+              ["sent", "read", "delivered"].includes((l.status ?? "").toLowerCase()),
+            ).length,
+            failedCount: semFilteredLogs.filter(
+              (l) => (l.status ?? "").toLowerCase() === "failed",
+            ).length,
+          };
+          const filteredSms =
+            smsSubTab === "all"
+              ? semFilteredLogs
+              : semFilteredLogs.filter((l) => l.recipientType === smsSubTab);
+          const parentNumbers = [student.parentMobile1, student.parentMobile2]
+            .filter(Boolean)
+            .join(" / ");
+
+          return (
+            <div className="space-y-4">
+              {/* Summary KPI Cards */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-sky-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    {selectedSem ? `Total SMS (${selectedSem.yearSemLabel})` : "Total SMS (Till Today)"}
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-navy-900">
+                    {summary.totalCount}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                    {selectedSem?.startDate && selectedSem?.endDate
+                      ? `${selectedSem.startDate} to ${selectedSem.endDate}`
+                      : "From SDMS logs"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-indigo-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700">
+                    Student Mobile SMS
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-indigo-700">
+                    {summary.studentMobileCount}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] font-mono text-slate-500">
+                    {student.mobile || "Not available"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    Parent Mobile SMS
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-emerald-700">
+                    {summary.parentMobileCount}
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] font-mono text-slate-500">
+                    {parentNumbers || "Not available"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Sent / Failed
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="text-xl font-extrabold text-emerald-700">
+                      {summary.sentCount}
+                    </span>
+                    <span className="text-xs text-slate-400">/</span>
+                    <span className="text-xl font-extrabold text-rose-600">
+                      {summary.failedCount}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">Delivery status</div>
+                </div>
+              </div>
+
+              {/* Separate Sub-Tabs Selection + Semester Date Filter */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { key: "all", label: `All SMS (${summary.totalCount})` },
+                      {
+                        key: "student",
+                        label: `Student Mobile (${summary.studentMobileCount})`,
+                      },
+                      {
+                        key: "parent",
+                        label: `Parent Mobile (${summary.parentMobileCount})`,
+                      },
+                      ...(summary.otherCount > 0
+                        ? [{ key: "other" as const, label: `Other (${summary.otherCount})` }]
+                        : []),
+                    ] as const
+                  ).map((sub) => (
+                    <button
+                      key={sub.key}
+                      type="button"
+                      onClick={() => setSmsSubTab(sub.key)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                        smsSubTab === sub.key
+                          ? sub.key === "student"
+                            ? "border-indigo-600 bg-indigo-50 text-indigo-800"
+                            : sub.key === "parent"
+                              ? "border-emerald-600 bg-emerald-50 text-emerald-800"
+                              : "border-sky-600 bg-sky-50 text-sky-800"
+                          : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100",
+                      )}
+                    >
+                      {sub.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {semOptions.length > 0 ? (
+                    <select
+                      aria-label="Filter SMS by semester"
+                      value={smsSemKey}
+                      onChange={(e) => setSmsSemKey(e.target.value)}
+                      className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-navy-900 outline-none focus:border-sky-600"
+                    >
+                      <option value="all">All Semesters (Till Today)</option>
+                      {semOptions.map((sem) => (
+                        <option key={sem.key} value={sem.key}>
+                          {sem.yearSemLabel}
+                          {sem.startDate && sem.endDate
+                            ? ` (${sem.startDate} to ${sem.endDate})`
+                            : " (No dates)"}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  <span className="text-[11px] text-slate-500">
+                    Showing {filteredSms.length} {filteredSms.length === 1 ? "message" : "messages"}
+                  </span>
+                </div>
+              </div>
+
+              {/* SMS History Table */}
+              {filteredSms.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+                  <MessageSquare className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                  <p className="text-sm font-medium text-slate-700">No SMS records found</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    No SDMS SMS logs matched this filter for the student.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="px-3.5 py-2.5">Sent At</th>
+                          <th className="px-3.5 py-2.5">Recipient</th>
+                          <th className="px-3.5 py-2.5">Category</th>
+                          <th className="px-3.5 py-2.5">Status</th>
+                          <th className="px-3.5 py-2.5">Message</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredSms.map((log) => {
+                          const stLower = (log.status ?? "").toLowerCase();
+                          const isOk = stLower === "sent" || stLower === "read" || stLower === "delivered";
+                          const isFailed = stLower === "failed";
+                          return (
+                            <tr key={log.id} className="hover:bg-slate-50/70 align-top">
+                              <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600 font-mono text-[11px]">
+                                {log.sentAt || "—"}
+                                {log.year || log.semester ? (
+                                  <div className="mt-0.5 text-[10px] font-sans text-slate-400">
+                                    {[
+                                      log.year ? `Yr ${log.year}` : null,
+                                      log.semester ? `Sem ${log.semester}` : null,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" • ")}
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold",
+                                    log.recipientType === "student"
+                                      ? "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                      : log.recipientType === "parent"
+                                        ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                        : "bg-slate-100 text-slate-700 border border-slate-200",
+                                  )}
+                                >
+                                  {log.recipientType === "student"
+                                    ? "Student"
+                                    : log.recipientType === "parent"
+                                      ? "Parent"
+                                      : "Other"}
+                                </span>
+                                <div className="mt-1 font-mono text-[11px] text-slate-600">
+                                  {log.mobileNumber || "—"}
+                                </div>
+                              </td>
+                              <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                                  {log.category || "General"}
+                                </span>
+                              </td>
+                              <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                <span
+                                  className={cn(
+                                    "inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-bold",
+                                    isOk
+                                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                      : isFailed
+                                        ? "bg-rose-50 text-rose-700 border border-rose-200"
+                                        : "bg-slate-100 text-slate-700 border border-slate-200",
+                                  )}
+                                >
+                                  {log.status || "Unknown"}
+                                </span>
+                              </td>
+                              <td className="px-3.5 py-2.5 text-slate-800 max-w-md">
+                                {log.title ? (
+                                  <div className="font-semibold text-navy-900 mb-0.5">{log.title}</div>
+                                ) : null}
+                                <p className="whitespace-pre-wrap break-words leading-relaxed">
+                                  {log.message || "—"}
+                                </p>
+                                {isFailed && log.errorDetails ? (
+                                  <p className="mt-1 text-[10.5px] text-rose-600">
+                                    Error: {log.errorDetails}
+                                  </p>
+                                ) : null}
+                                {log.sentBy ? (
+                                  <div className="mt-1 text-[10px] text-slate-400">
+                                    Sent by: {log.sentBy}
+                                  </div>
+                                ) : null}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })() : null}
+
+        {tab === "exam_notifications" ? (() => {
+          const allExams = student.examNotifications ?? [];
+          const internalCount = allExams.filter((e) => e.examCategory === "INTERNAL").length;
+          const externalCount = allExams.filter((e) => e.examCategory === "EXTERNAL").length;
+          const visibleExams =
+            examNotifFilter === "all"
+              ? allExams
+              : allExams.filter((e) => e.examCategory === examNotifFilter);
+
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-3">
+                <div className="rounded-xl border border-indigo-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Total Notifications
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-navy-900">{allExams.length}</div>
+                </div>
+                <div className="rounded-xl border border-sky-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-sky-700">
+                    Internal Exams
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-sky-700">{internalCount}</div>
+                </div>
+                <div className="rounded-xl border border-purple-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-purple-700">
+                    External Exams
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-purple-700">{externalCount}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { key: "all", label: `All (${allExams.length})` },
+                      { key: "INTERNAL", label: `Internal (${internalCount})` },
+                      { key: "EXTERNAL", label: `External (${externalCount})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setExamNotifFilter(f.key)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                        examNotifFilter === f.key
+                          ? "border-indigo-600 bg-indigo-50 text-indigo-800"
+                          : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100",
+                      )}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] text-slate-500">
+                  Showing {visibleExams.length} {visibleExams.length === 1 ? "notification" : "notifications"}
+                </span>
+              </div>
+
+              {visibleExams.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+                  <Calendar className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+                  <p className="text-sm font-medium text-slate-700">No exam notifications found</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    No published internal or external exam notifications match this student&apos;s program/batch.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {visibleExams.map((ex) => (
+                    <div
+                      key={ex.id}
+                      className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={cn(
+                                "rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase",
+                                ex.examCategory === "INTERNAL"
+                                  ? "border border-sky-200 bg-sky-50 text-sky-700"
+                                  : "border border-purple-200 bg-purple-50 text-purple-700",
+                              )}
+                            >
+                              {ex.examCategory}
+                            </span>
+                            <span className="rounded bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold uppercase text-slate-700">
+                              {ex.type}
+                            </span>
+                            {ex.yearOfStudy != null || ex.semester != null ? (
+                              <span className="text-xs font-medium text-slate-500">
+                                {[
+                                  ex.yearOfStudy != null ? `Year ${ex.yearOfStudy}` : null,
+                                  ex.semester != null ? `Sem ${ex.semester}` : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" • ")}
+                              </span>
+                            ) : null}
+                          </div>
+                          <h5 className="mt-1 text-sm font-bold text-navy-900">{ex.name}</h5>
+                        </div>
+                        <StatusBadge status={ex.status} />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 text-xs">
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">
+                            Exam Dates
+                          </div>
+                          <div className="mt-0.5 font-semibold text-navy-900">
+                            {ex.examinationStartDate || ex.examinationEndDate
+                              ? `${formatDateDmY(ex.examinationStartDate)} – ${formatDateDmY(ex.examinationEndDate)}`
+                              : "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">
+                            Application Window
+                          </div>
+                          <div className="mt-0.5 font-semibold text-navy-900">
+                            {ex.applicationStartDate || ex.applicationEndDate
+                              ? `${formatDateDmY(ex.applicationStartDate)} – ${formatDateDmY(ex.applicationEndDate)}`
+                              : "—"}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">
+                            Late Fee From
+                          </div>
+                          <div className="mt-0.5 font-semibold text-amber-700">
+                            {formatDateDmY(ex.lateFeeStartDate)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] font-bold uppercase text-slate-500">
+                            Published / Hall Tickets
+                          </div>
+                          <div className="mt-0.5 font-medium text-slate-700">
+                            {ex.hallTicketsReleasedAt
+                              ? `HT: ${ex.hallTicketsReleasedAt}`
+                              : ex.publishedAt
+                                ? `Pub: ${ex.publishedAt}`
+                                : "—"}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })() : null}
+
+        {tab === "fee_notifications" ? (() => {
+          const fees = student.feeNotifications ?? [];
+          const totalAmount = fees.reduce((s, f) => s + f.amount, 0);
+          const totalPaid = fees.reduce((s, f) => s + f.paidAmount, 0);
+          const totalBalance = fees.reduce((s, f) => s + f.balanceAmount, 0);
+          const todayIso = new Date().toISOString().slice(0, 10);
+
+          return (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Total Fee Items
+                  </div>
+                  <div className="mt-1 text-2xl font-extrabold text-navy-900">{fees.length}</div>
+                </div>
+                <div className="rounded-xl border border-sky-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-sky-700">
+                    Total Amount
+                  </div>
+                  <div className="mt-1 text-xl font-extrabold text-navy-900">
+                    ₹{totalAmount.toLocaleString("en-IN")}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-white p-3.5 shadow-2xs">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
+                    Paid Amount
+                  </div>
+                  <div className="mt-1 text-xl font-extrabold text-emerald-700">
+                    ₹{totalPaid.toLocaleString("en-IN")}
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    "rounded-xl border bg-white p-3.5 shadow-2xs",
+                    totalBalance > 0 ? "border-rose-300" : "border-slate-200",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "text-[11px] font-bold uppercase tracking-wider",
+                      totalBalance > 0 ? "text-rose-700" : "text-slate-500",
+                    )}
+                  >
+                    Balance Due
+                  </div>
+                  <div
+                    className={cn(
+                      "mt-1 text-xl font-extrabold",
+                      totalBalance > 0 ? "text-rose-700" : "text-slate-700",
+                    )}
+                  >
+                    ₹{totalBalance.toLocaleString("en-IN")}
+                  </div>
+                </div>
+              </div>
+
+              {fees.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+                  <CheckCircle className="mx-auto mb-2 h-8 w-8 text-emerald-400" />
+                  <p className="text-sm font-medium text-slate-700">No fee records found</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Current SDMS fee status: <span className="font-semibold">{student.feeStatus || "No due"}</span>
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="px-3.5 py-2.5">Fee Head</th>
+                          <th className="px-3.5 py-2.5">Yr / Sem</th>
+                          <th className="px-3.5 py-2.5 text-right">Amount</th>
+                          <th className="px-3.5 py-2.5 text-right">Paid</th>
+                          <th className="px-3.5 py-2.5 text-right">Balance</th>
+                          <th className="px-3.5 py-2.5">Due Date</th>
+                          <th className="px-3.5 py-2.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {fees.map((f) => {
+                          const isOverdue = Boolean(
+                            f.balanceAmount > 0 && f.dueDate && f.dueDate < todayIso,
+                          );
+                          return (
+                            <tr
+                              key={f.id}
+                              className={cn(
+                                "hover:bg-slate-50/70",
+                                isOverdue ? "bg-rose-50/40" : "",
+                              )}
+                            >
+                              <td className="px-3.5 py-2.5">
+                                <div className="font-semibold text-navy-900">{f.headerName}</div>
+                                {f.description || f.remarks ? (
+                                  <div className="text-[11px] text-slate-500">
+                                    {f.remarks || f.description}
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="px-3.5 py-2.5 whitespace-nowrap text-slate-600">
+                                {[
+                                  f.year != null ? `Yr ${f.year}` : null,
+                                  f.semester != null ? `Sem ${f.semester}` : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" • ") || "—"}
+                              </td>
+                              <td className="px-3.5 py-2.5 text-right font-semibold text-slate-800">
+                                ₹{f.amount.toLocaleString("en-IN")}
+                              </td>
+                              <td className="px-3.5 py-2.5 text-right font-semibold text-emerald-700">
+                                ₹{f.paidAmount.toLocaleString("en-IN")}
+                              </td>
+                              <td
+                                className={cn(
+                                  "px-3.5 py-2.5 text-right font-bold",
+                                  f.balanceAmount > 0 ? "text-rose-700" : "text-slate-500",
+                                )}
+                              >
+                                ₹{f.balanceAmount.toLocaleString("en-IN")}
+                              </td>
+                              <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                <span
+                                  className={cn(
+                                    "font-medium",
+                                    isOverdue ? "text-rose-700 font-bold" : "text-slate-700",
+                                  )}
+                                >
+                                  {formatDateDmY(f.dueDate)}
+                                </span>
+                                {isOverdue ? (
+                                  <span className="ml-1.5 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                    Overdue
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="px-3.5 py-2.5 whitespace-nowrap">
+                                <StatusBadge status={f.paymentStatus || (f.balanceAmount === 0 ? "Paid" : "Pending")} />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })() : null}
 
         {tab === "personal" ? (
           <ColoredInfoGrid fields={personalFields} edgeClass={active.cardEdge} />
@@ -1351,6 +2060,13 @@ export function StudentDetailBody({ student }: { student: StudentDetail }) {
           <ColoredInfoGrid fields={contactFields} edgeClass={active.cardEdge} />
         ) : null}
       </div>
+
+      <CreateComplaintDialog
+        open={createComplaintOpen}
+        studentId={Number(student.id)}
+        onClose={() => setCreateComplaintOpen(false)}
+        onCreated={() => onRefresh?.()}
+      />
     </div>
   );
 }
@@ -1415,7 +2131,7 @@ export function StudentDetailDrawer({ studentId, open, onClose }: Props) {
         onClick={onClose}
       />
       <div
-        className="relative z-10 flex max-h-[min(92vh,900px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+        className="relative z-10 flex max-h-[min(92vh,900px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -1456,7 +2172,12 @@ export function StudentDetailDrawer({ studentId, open, onClose }: Props) {
             </div>
           ) : null}
 
-          {state.status === "ready" ? <StudentDetailBody student={state.student} /> : null}
+          {state.status === "ready" ? (
+            <StudentDetailBody
+              student={state.student}
+              onRefresh={() => studentId && void load(studentId)}
+            />
+          ) : null}
         </div>
       </div>
     </div>
