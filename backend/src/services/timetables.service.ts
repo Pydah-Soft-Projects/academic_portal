@@ -5220,4 +5220,182 @@ export async function checkFacultySlotClash(input: {
   };
 }
 
+export async function applySlotToCombinedBranches(input: {
+  collegeId: number;
+  academicYear: string;
+  batch?: string | null;
+  year?: number | null;
+  semester: number;
+  dayOfWeek: string;
+  timingSlotIds: number[];
+  entries: AssignmentInput[];
+  targets: Array<{
+    courseId: number;
+    branchId: number;
+    section?: string | null;
+    year?: number | null;
+    semester?: number | null;
+  }>;
+  actorUserId?: number | null;
+  ipAddress?: string | null;
+}) {
+  const dayCode = toDayCode(String(input.dayOfWeek));
+  const slotIdSet = new Set(input.timingSlotIds.map(Number).filter((n) => n > 0));
+  if (slotIdSet.size === 0 || input.targets.length === 0) {
+    return { updated: [] };
+  }
+
+  const branchIds = [...new Set(input.targets.map((t) => Number(t.branchId)).filter((id) => id > 0))];
+  const branchRows = branchIds.length
+    ? await queryStudent<
+        (RowDataPacket & {
+          id: number;
+          name: string;
+          code: string | null;
+          metadata?: string | unknown;
+        })[]
+      >(
+        `SELECT id, name, code, metadata FROM course_branches WHERE id IN (${branchIds.map(() => "?").join(",")})`,
+        branchIds,
+      )
+    : [];
+  const branchMap = new Map(branchRows.map((b) => [Number(b.id), b]));
+
+  const resolvedBatch =
+    input.batch?.trim() ||
+    (input.academicYear && input.year
+      ? String(Number(input.academicYear.slice(0, 4)) - (input.year - 1))
+      : "");
+
+  const updated: Array<{
+    branchId: number;
+    branchName: string;
+    section: string | null;
+    planId: number;
+  }> = [];
+
+  for (const target of input.targets) {
+    const branchId = Number(target.branchId);
+    const courseId = Number(target.courseId);
+    const targetYear = target.year != null ? Number(target.year) : (input.year ?? null);
+    const targetSemester = target.semester != null ? Number(target.semester) : input.semester;
+    const targetBatch =
+      input.batch?.trim() ||
+      (input.academicYear && targetYear
+        ? String(Number(input.academicYear.slice(0, 4)) - (targetYear - 1))
+        : resolvedBatch);
+    const branch = branchMap.get(branchId);
+    const branchName = branch?.name ?? `Branch #${branchId}`;
+    const parsedMeta = branch ? parseBranchSections(branch.metadata) : { enabled: false, items: [] };
+    const branchHasSections = parsedMeta.enabled && parsedMeta.items.length > 0;
+    const branchSectionNames = parsedMeta.items.map((i) => i.name);
+
+    const requestedSec = target.section?.trim();
+    let targetSections: (string | null)[] = [null];
+    if (requestedSec && requestedSec.toLowerCase() !== "all") {
+      targetSections = [requestedSec];
+    } else if (branchHasSections) {
+      targetSections = branchSectionNames;
+    }
+
+    for (const sec of targetSections) {
+      const existingPlans = await queryAcademic<PlanRow[]>(
+        `
+        SELECT * FROM ap_timetable_plans
+        WHERE academic_year_label = ?
+          AND college_id = ?
+          AND course_id = ?
+          AND branch_id = ?
+          AND (? = '' OR batch = ? OR batch IS NULL OR batch = '')
+          AND (year_of_study = ? OR (? IS NULL AND year_of_study IS NULL))
+          AND semester_number = ?
+          AND ((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)
+          AND status IN ('draft', 'in_review', 'published')
+        ORDER BY CASE WHEN status IN ('draft', 'in_review') THEN 0 ELSE 1 END, id DESC
+        LIMIT 1
+        `,
+        [
+          input.academicYear,
+          input.collegeId,
+          courseId,
+          branchId,
+          targetBatch,
+          targetBatch,
+          targetYear,
+          targetYear,
+          targetSemester,
+          sec,
+          sec,
+        ],
+      );
+
+      const existingPlan = existingPlans[0] ?? null;
+      const existingEntries = existingPlan ? await loadEntries(existingPlan.id) : [];
+
+      const preservedAssignments: AssignmentInput[] = existingEntries
+        .filter(
+          (e) =>
+            !(
+              toDayCode(String(e.day_of_week)) === dayCode &&
+              slotIdSet.has(Number(e.timing_slot_id ?? e.period_slot_id))
+            ),
+        )
+        .map((e) => ({
+          dayOfWeek: toDayCode(String(e.day_of_week)),
+          timingSlotId: Number(e.timing_slot_id ?? e.period_slot_id),
+          subjectId: e.subject_id != null ? Number(e.subject_id) : null,
+          entryType: (e.entry_type as "theory" | "lab" | "other") || "theory",
+          facultyStaffLinkId: e.faculty_staff_link_id != null ? Number(e.faculty_staff_link_id) : null,
+          hrmsEmployeeId: e.faculty_hrms_id ?? null,
+          facultyName: e.faculty_name ?? null,
+          roomLabel: e.room_label ?? null,
+          batchLabel: e.batch_label ?? null,
+          customLabel: e.custom_label ?? null,
+          studentIds: null,
+          studentCount: null,
+          weeklyRotation: Boolean(e.weekly_rotation),
+          rotationPattern: e.rotation_pattern ?? null,
+        }));
+
+      const slotAssignments: AssignmentInput[] = [];
+      for (const sid of slotIdSet) {
+        for (const entry of input.entries) {
+          slotAssignments.push({
+            ...entry,
+            dayOfWeek: dayCode,
+            timingSlotId: sid,
+            // Do not copy source branch's specific student IDs to other branches
+            studentIds: null,
+            studentCount: null,
+          });
+        }
+      }
+
+      const saved = await saveTimetableDraft({
+        collegeId: input.collegeId,
+        courseId,
+        branchId,
+        academicYear: input.academicYear,
+        batch: existingPlan?.batch || targetBatch,
+        year: targetYear,
+        semester: targetSemester,
+        section: sec,
+        notes: existingPlan?.notes ?? `Combined slot (${dayCode})`,
+        assignments: [...preservedAssignments, ...slotAssignments],
+        actorUserId: input.actorUserId,
+        ipAddress: input.ipAddress,
+      });
+
+      updated.push({
+        branchId,
+        branchName,
+        section: sec,
+        planId: Number(saved.planId),
+      });
+    }
+  }
+
+  return { updated };
+}
+
 export { getTimingTemplateDetail };

@@ -9,6 +9,7 @@ import {
 } from "../authz/require-permission.js";
 import { queryAcademic } from "../db/pools.js";
 import {
+  applySlotToCombinedBranches,
   checkFacultySlotClash,
   cloneCombinedTimetable,
   combineTimetableSections,
@@ -438,6 +439,47 @@ timetablesRouter.get("/faculty-clash-check", requirePermission("timetable.view",
     res.json(result);
   } catch (error) {
     next(error);
+  }
+});
+
+timetablesRouter.post("/combine-slot", requirePermission("timetable.edit", "combined_timetable.edit"), async (req: AuthedRequest, res, next) => {
+  try {
+    const body = req.body as {
+      collegeId: number;
+      academicYear: string;
+      batch?: string | null;
+      year?: number | null;
+      semester: number;
+      dayOfWeek: string;
+      timingSlotIds: number[];
+      entries: unknown[];
+      targets: Array<{ courseId: number; branchId: number; section?: string | null; year?: number | null; semester?: number | null }>;
+    };
+
+    if (!body.collegeId || !body.academicYear || body.semester == null || !body.dayOfWeek) {
+      res.status(400).json({ message: "collegeId, academicYear, semester, and dayOfWeek are required." });
+      return;
+    }
+
+    scopedFilters(req, { collegeId: Number(body.collegeId) });
+
+    const result = await applySlotToCombinedBranches({
+      collegeId: Number(body.collegeId),
+      academicYear: String(body.academicYear),
+      batch: body.batch ? String(body.batch) : null,
+      year: body.year != null ? Number(body.year) : null,
+      semester: Number(body.semester),
+      dayOfWeek: String(body.dayOfWeek),
+      timingSlotIds: (body.timingSlotIds ?? []).map(Number),
+      entries: (body.entries ?? []) as never[],
+      targets: Array.isArray(body.targets) ? body.targets : [],
+      actorUserId: req.authUser?.id,
+      ipAddress: req.ip,
+    });
+
+    res.json(result);
+  } catch (error) {
+    sendAuthzError(res, error, next);
   }
 });
 

@@ -1466,6 +1466,25 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
   const [viewPublishedOnly, setViewPublishedOnly] = useState(false);
   const [classTeacher, setClassTeacher] = useState<PlannerResponse["classTeacher"]>(null);
 
+  // Combine branches in the same slot (Assign Period dialog)
+  const [combineBranches, setCombineBranches] = useState(false);
+  const [combineCourseId, setCombineCourseId] = useState<number | "">("");
+  const [combineBranchId, setCombineBranchId] = useState<number | "">("");
+  const [combineYear, setCombineYear] = useState<number | "">("");
+  const [combineSemester, setCombineSemester] = useState<number | "">("");
+  const [combineSection, setCombineSection] = useState<string>("All");
+  const [combinedTargets, setCombinedTargets] = useState<
+    Array<{
+      courseId: number;
+      courseName: string;
+      branchId: number;
+      branchName: string;
+      year: number | null;
+      semester: number | null;
+      section: string;
+    }>
+  >([]);
+
   useEffect(() => {
     if (planner?.classTeacher !== undefined) {
       setClassTeacher(planner.classTeacher);
@@ -1511,6 +1530,74 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
     filters.collegeId === "all" || !masters
       ? null
       : masters.colleges.find((c) => c.id === filters.collegeId) ?? null;
+
+  const combineCoursesForCollege = useMemo(() => {
+    if (!masters?.courses || filters.collegeId === "all") return [];
+    return masters.courses.filter(
+      (c) => Number(c.collegeId) === Number(filters.collegeId) && !c.isExcludedFromTimetable,
+    );
+  }, [masters?.courses, filters.collegeId]);
+
+  const combineBranchesForCourse = useMemo(() => {
+    if (!masters?.branches || !combineCourseId) return [];
+    return masters.branches.filter(
+      (b) =>
+        Number(b.courseId) === Number(combineCourseId) &&
+        Number(b.id) !== Number(filters.branchId),
+    );
+  }, [masters?.branches, combineCourseId, filters.branchId]);
+
+  const combineSectionsForBranch = useMemo(() => {
+    if (!masters?.sections || !combineBranchId) return [];
+    const set = new Set<string>();
+    for (const s of masters.sections) {
+      if (Number(s.branchId) === Number(combineBranchId) && s.name?.trim()) {
+        set.add(s.name.trim());
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [masters?.sections, combineBranchId]);
+
+  useEffect(() => {
+    if (!combineCoursesForCollege.length) {
+      setCombineCourseId("");
+      return;
+    }
+    setCombineCourseId((prev) =>
+      prev && combineCoursesForCollege.some((c) => Number(c.id) === Number(prev))
+        ? prev
+        : (filters.courseId !== "all" ? Number(filters.courseId) : combineCoursesForCollege[0].id),
+    );
+  }, [combineCoursesForCollege, filters.courseId]);
+
+  useEffect(() => {
+    if (!combineBranchesForCourse.length) {
+      setCombineBranchId("");
+      return;
+    }
+    setCombineBranchId((prev) =>
+      prev && combineBranchesForCourse.some((b) => Number(b.id) === Number(prev))
+        ? prev
+        : combineBranchesForCourse[0].id,
+    );
+  }, [combineBranchesForCourse]);
+
+  useEffect(() => {
+    setCombineSection("All");
+  }, [combineBranchId]);
+
+  useEffect(() => {
+    if (filters.year !== "all" && filters.year != null) {
+      setCombineYear(Number(filters.year));
+    } else if (masters?.yearOptions?.length) {
+      setCombineYear(masters.yearOptions[0]);
+    }
+    if (filters.semester !== "all" && filters.semester != null) {
+      setCombineSemester(Number(filters.semester));
+    } else if (masters?.semesterOptions?.length) {
+      setCombineSemester(masters.semesterOptions[0]);
+    }
+  }, [filters.year, filters.semester, masters?.yearOptions, masters?.semesterOptions]);
 
   const timingContextReady =
     filters.collegeId !== "all" &&
@@ -1951,6 +2038,8 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
 
     setIsSplit(hasSplit);
     setWeeklyRotation(hasRotation);
+    setCombineBranches(false);
+    setCombinedTargets([]);
 
     const rawPattern = existingList.find((i) => i.rotationPattern)?.rotationPattern;
     let initialPattern = [1, 2, 1, 2];
@@ -2286,10 +2375,22 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
       }
     }
 
+    if (combineBranches && combinedTargets.length === 0) {
+      setError("Please add at least one branch to combine, or uncheck 'Combine branches in this same slot'.");
+      return;
+    }
+
     const targetSlotIds =
       selectedPeriodSlotIds.length > 0
         ? selectedPeriodSlotIds
         : [selected.slotId];
+
+    const combinedBranchNames = new Set(
+      combinedTargets.map((t) => {
+        const b = masters?.branches?.find((br) => Number(br.id) === Number(t.branchId));
+        return (b?.name || t.branchName || "").trim().toLowerCase();
+      }),
+    );
 
     // Check cross-class faculty clashes immediately before saving the slot
     for (const item of newItems) {
@@ -2325,7 +2426,9 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                 endTime: string;
               }>;
             };
-            const first = clashJson.clashes?.[0];
+            const first = (clashJson.clashes ?? []).find(
+              (c) => !combinedBranchNames.has((c.branchName || "").trim().toLowerCase()),
+            );
             if (first) {
               setError(
                 `Cannot assign slot: ${item.facultyName} already has a clash in ${first.branchName}${
@@ -2354,11 +2457,68 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
       }
     }
 
+    const activeCombinedTargets = combineBranches ? [...combinedTargets] : [];
     setAssignments(next);
     setSelected(null);
     setLabModalOpen(false);
     setError(null);
-    void saveDraft(next);
+    await saveDraft(next);
+
+    if (activeCombinedTargets.length > 0 && filters.collegeId !== "all") {
+      try {
+        const res = await apiFetch("/timetables/combine-slot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            collegeId: Number(filters.collegeId),
+            academicYear: filters.academicYear,
+            batch:
+              filters.batch !== "all" && filters.batch
+                ? String(filters.batch)
+                : planner?.context?.batch && planner.context.batch !== "—"
+                  ? planner.context.batch
+                  : "",
+            year: filters.year === "all" ? null : Number(filters.year),
+            semester: Number(filters.semester),
+            dayOfWeek: dayCode,
+            timingSlotIds: targetSlotIds,
+            entries: newItems.map((a) => ({
+              dayOfWeek: a.dayOfWeek,
+              timingSlotId: a.timingSlotId,
+              subjectId: a.subjectId,
+              entryType: a.entryType,
+              hrmsEmployeeId: a.hrmsEmployeeId || null,
+              facultyName: a.facultyName || null,
+              roomLabel: a.roomLabel || null,
+              batchLabel: a.batchLabel || null,
+              customLabel: a.customLabel || null,
+              weeklyRotation: Boolean(a.weeklyRotation),
+              rotationPattern: a.rotationPattern ?? null,
+            })),
+            targets: activeCombinedTargets.map((t) => ({
+              courseId: t.courseId,
+              branchId: t.branchId,
+              year: t.year,
+              semester: t.semester,
+              section: t.section,
+            })),
+          }),
+        });
+        if (!res.ok) {
+          const errJson = (await res.json().catch(() => ({}))) as { message?: string };
+          throw new Error(errJson.message || "Failed to combine slot into selected branches.");
+        }
+        setInfo(
+          `Saved period and combined slot into ${activeCombinedTargets.map((t) => `${t.branchName} (${t.section})`).join(", ")}.`,
+        );
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Saved current branch, but failed to combine slot into other branches.",
+        );
+      }
+    }
   };
 
   const clearLocalAssignment = () => {
@@ -3729,6 +3889,213 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                     <span className="text-xs text-slate-500 font-medium">
                       Single Period
                     </span>
+                  )}
+                </div>
+
+                {/* Combine branches in the same slot */}
+                <div className="border-b border-border bg-indigo-50/30 px-5 py-2.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={combineBranches}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setCombineBranches(checked);
+                          if (!checked) setCombinedTargets([]);
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                      />
+                      <span className="text-xs sm:text-sm font-bold text-navy-900">
+                        Combine branches in this same slot
+                      </span>
+                    </label>
+                    {combineBranches && (
+                      <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
+                        {combinedTargets.length > 0
+                          ? `Combining +${combinedTargets.length} branch${combinedTargets.length === 1 ? "" : "es"}`
+                          : "Select branches"}
+                      </span>
+                    )}
+                  </div>
+
+                  {combineBranches && (
+                    <div className="space-y-2 pt-0.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
+                        <div className="col-span-2 sm:col-span-3">
+                          <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                            Course
+                          </label>
+                          <select
+                            value={combineCourseId}
+                            onChange={(e) => setCombineCourseId(e.target.value ? Number(e.target.value) : "")}
+                            className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                          >
+                            {combineCoursesForCollege.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="col-span-2 sm:col-span-3">
+                          <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                            Branch
+                          </label>
+                          <select
+                            value={combineBranchId}
+                            onChange={(e) => setCombineBranchId(e.target.value ? Number(e.target.value) : "")}
+                            disabled={combineBranchesForCourse.length === 0}
+                            className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                          >
+                            {combineBranchesForCourse.length === 0 ? (
+                              <option value="">No other branches</option>
+                            ) : (
+                              combineBranchesForCourse.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.name}
+                                </option>
+                              ))
+                            )}
+                          </select>
+                        </div>
+
+                        <div className="col-span-1 sm:col-span-2">
+                          <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                            Year
+                          </label>
+                          <select
+                            value={combineYear}
+                            onChange={(e) => setCombineYear(e.target.value ? Number(e.target.value) : "")}
+                            className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                          >
+                            {(masters?.yearOptions ?? [1, 2, 3, 4]).map((y) => (
+                              <option key={y} value={y}>
+                                Y{y}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="col-span-1 sm:col-span-2">
+                          <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                            Sem
+                          </label>
+                          <select
+                            value={combineSemester}
+                            onChange={(e) => setCombineSemester(e.target.value ? Number(e.target.value) : "")}
+                            className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                          >
+                            {(masters?.semesterOptions ?? [1, 2]).map((sem) => (
+                              <option key={sem} value={sem}>
+                                S{sem}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="col-span-1 sm:col-span-1">
+                          <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                            Sec
+                          </label>
+                          <select
+                            value={combineSection}
+                            onChange={(e) => setCombineSection(e.target.value)}
+                            className="h-8 w-full rounded-lg border border-slate-200 bg-white px-1.5 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                          >
+                            <option value="All">All</option>
+                            {combineSectionsForBranch.map((sec) => (
+                              <option key={sec} value={sec}>
+                                {sec}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="col-span-1 sm:col-span-1">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={!combineCourseId || !combineBranchId}
+                            onClick={() => {
+                              const courseObj = combineCoursesForCollege.find(
+                                (c) => Number(c.id) === Number(combineCourseId),
+                              );
+                              const branchObj = combineBranchesForCourse.find(
+                                (b) => Number(b.id) === Number(combineBranchId),
+                              );
+                              if (!courseObj || !branchObj) return;
+                              const targetYear = combineYear !== "" ? Number(combineYear) : null;
+                              const targetSem = combineSemester !== "" ? Number(combineSemester) : null;
+                              setCombinedTargets((prev) => {
+                                const exists = prev.some(
+                                  (t) =>
+                                    t.branchId === branchObj.id &&
+                                    t.year === targetYear &&
+                                    t.semester === targetSem &&
+                                    t.section === combineSection,
+                                );
+                                if (exists) return prev;
+                                return [
+                                  ...prev,
+                                  {
+                                    courseId: courseObj.id,
+                                    courseName: courseObj.code || courseObj.name,
+                                    branchId: branchObj.id,
+                                    branchName: branchObj.code || branchObj.name,
+                                    year: targetYear,
+                                    semester: targetSem,
+                                    section: combineSection,
+                                  },
+                                ];
+                              });
+                            }}
+                            className="h-8 w-full text-xs px-2"
+                          >
+                            + Add
+                          </Button>
+                        </div>
+                      </div>
+
+                      {combinedTargets.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {combinedTargets.map((t) => (
+                            <span
+                              key={`${t.branchId}-${t.year}-${t.semester}-${t.section}`}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-900"
+                            >
+                              <span>
+                                {t.courseName} &bull; {t.branchName}
+                                {t.year != null ? ` Y${t.year}` : ""}
+                                {t.semester != null ? ` S${t.semester}` : ""} ({t.section})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCombinedTargets((prev) =>
+                                    prev.filter(
+                                      (item) =>
+                                        !(
+                                          item.branchId === t.branchId &&
+                                          item.year === t.year &&
+                                          item.semester === t.semester &&
+                                          item.section === t.section
+                                        ),
+                                    ),
+                                  )
+                                }
+                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                aria-label="Remove branch"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 

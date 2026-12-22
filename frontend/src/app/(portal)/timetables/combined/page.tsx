@@ -1,10 +1,10 @@
-import { CombinedTimetableCreationView } from "@/features/timetables/CombinedTimetableCreationView";
+import { CombinedClassesPageView } from "@/features/timetables/CombinedClassesPageView";
 
 export const metadata = {
   title: "Combined Classes Timetable | Campo Academic Portal",
-  description: "Create and publish combined timetable schedules across multiple branches with common years and semesters.",
+  description: "Create and publish combined timetable schedules across multiple branches or combine special subjects.",
 };
 
 export default function CombinedTimetablePage() {
-  return <CombinedTimetableCreationView />;
+  return <CombinedClassesPageView />;
 }
