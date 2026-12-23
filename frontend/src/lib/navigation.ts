@@ -141,7 +141,7 @@ export const NAV_GROUPS: NavGroup[] = [
         permissions: ["timetable.view"],
       },
       {
-        label: "Combined Classes",
+        label: "Combined Time Table",
         href: "/timetables/combined",
         icon: GitMerge,
         permissions: ["combined_timetable.view"],

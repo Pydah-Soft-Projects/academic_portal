@@ -453,7 +453,9 @@ timetablesRouter.post("/combine-slot", requirePermission("timetable.edit", "comb
       dayOfWeek: string;
       timingSlotIds: number[];
       entries: unknown[];
-      targets: Array<{ courseId: number; branchId: number; section?: string | null; year?: number | null; semester?: number | null }>;
+      targets: Array<{ collegeId?: number | null; courseId: number; branchId: number; section?: string | null; year?: number | null; semester?: number | null }>;
+      sourceBranchId?: number | null;
+      sourceSection?: string | null;
     };
 
     if (!body.collegeId || !body.academicYear || body.semester == null || !body.dayOfWeek) {
@@ -461,7 +463,14 @@ timetablesRouter.post("/combine-slot", requirePermission("timetable.edit", "comb
       return;
     }
 
+    const targetsList = Array.isArray(body.targets) ? body.targets : [];
     scopedFilters(req, { collegeId: Number(body.collegeId) });
+    for (const t of targetsList) {
+      scopedFilters(req, {
+        collegeId: t.collegeId != null ? Number(t.collegeId) : Number(body.collegeId),
+        branchId: Number(t.branchId),
+      });
+    }
 
     const result = await applySlotToCombinedBranches({
       collegeId: Number(body.collegeId),
@@ -473,6 +482,8 @@ timetablesRouter.post("/combine-slot", requirePermission("timetable.edit", "comb
       timingSlotIds: (body.timingSlotIds ?? []).map(Number),
       entries: (body.entries ?? []) as never[],
       targets: Array.isArray(body.targets) ? body.targets : [],
+      sourceBranchId: body.sourceBranchId != null ? Number(body.sourceBranchId) : null,
+      sourceSection: body.sourceSection ? String(body.sourceSection) : null,
       actorUserId: req.authUser?.id,
       ipAddress: req.ip,
     });

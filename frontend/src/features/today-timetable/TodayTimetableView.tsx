@@ -24,6 +24,7 @@ import {
   CheckCircle,
   CalendarOff,
   ArrowRightLeft,
+  GitMerge,
   Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -41,6 +42,7 @@ import {
   timingSlotCellClass,
 } from "@/features/timetables/timing-slot-utils";
 import { GiveHolidayModal } from "./GiveHolidayModal";
+import { CombineSlotSelect } from "@/features/timetables/CombineSlotSelect";
 
 function TimetableScheduleSkeleton() {
   return (
@@ -747,6 +749,17 @@ function ActivityDetailsModal({
  * Period Comparison & Edit Modal: Displays Actual Period (Master) and Changed Period (Today) side by side in 2 cards.
  * Master Timetable is untouched and used as baseline comparison.
  */
+type CombineSlotEntryPreview = {
+  subjectId: string;
+  subjectCode: string;
+  subjectName: string;
+  customLabel?: string;
+  hrmsEmployeeId: string;
+  facultyName: string;
+  isSplit?: boolean;
+  batches?: PeriodOverrideBatch[];
+};
+
 function PeriodEditModal({
   slot,
   date,
@@ -754,6 +767,7 @@ function PeriodEditModal({
   masterCell,
   masterEntry,
   currentOverride,
+  class1DayEntries,
   candidateSlots = [],
   subjects,
   faculty,
@@ -768,6 +782,7 @@ function PeriodEditModal({
   masterCell?: SlotCell | null;
   masterEntry: SlotCellEntry | null;
   currentOverride: PeriodOverride | null;
+  class1DayEntries?: Record<number, CombineSlotEntryPreview>;
   subjects: PlannerResponse["subjects"];
   faculty: PlannerResponse["faculty"];
   canEdit?: boolean;
@@ -781,9 +796,314 @@ function PeriodEditModal({
     batches?: PeriodOverrideBatch[];
     masterSubjectName?: string;
     masterFacultyName?: string;
+    combinedTargets?: Array<{
+      collegeId: number;
+      courseId: number;
+      courseName: string;
+      branchId: number;
+      branchName: string;
+      year: number | null;
+      semester: number | null;
+      section: string;
+    }>;
+    combineSourceMode?: "class1" | "class2" | "configure_new";
+    combineRangeSlotIds?: number[];
+    class2DayEntries?: Record<number, CombineSlotEntryPreview>;
   }) => void;
   onClose: () => void;
 }) {
+  const { filters: academicFilters, masters: academicMasters } = useAcademicContext();
+  const [combineBranches, setCombineBranches] = useState(false);
+  const [combineCourseId, setCombineCourseId] = useState<number | "">("");
+  const [combineBranchId, setCombineBranchId] = useState<number | "">("");
+  const [combineYear, setCombineYear] = useState<number | "">("");
+  const [combineSemester, setCombineSemester] = useState<number | "">("");
+  const [combineSection, setCombineSection] = useState<string>("All");
+  const [combinedTargets, setCombinedTargets] = useState<
+    Array<{
+      collegeId: number;
+      courseId: number;
+      courseName: string;
+      branchId: number;
+      branchName: string;
+      year: number | null;
+      semester: number | null;
+      section: string;
+    }>
+  >([]);
+  const [combineFromSlotId, setCombineFromSlotId] = useState<number>(slot.id);
+  const [combineToSlotId, setCombineToSlotId] = useState<number>(slot.id);
+  const [combineSourceMode, setCombineSourceMode] = useState<"class1" | "class2" | "configure_new">("configure_new");
+  const [class2DayEntries, setClass2DayEntries] = useState<Record<number, CombineSlotEntryPreview>>({});
+  const [loadingClass2, setLoadingClass2] = useState(false);
+  const [combineSlotDrafts, setCombineSlotDrafts] = useState<
+    Record<number, { subjectId: string; customLabel: string; hrmsEmployeeId: string }>
+  >({});
+  const [combineSubjectSearch, setCombineSubjectSearch] = useState("");
+  const [allCatalogSubjects, setAllCatalogSubjects] = useState<
+    Array<{ id: number; code: string; name: string; type: string }>
+  >([]);
+
+  useEffect(() => {
+    if (!combineBranches || allCatalogSubjects.length > 0) return;
+    apiFetch("/catalog/subjects")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { data?: Array<{ id: string | number; code?: string; name?: string; type?: string }> } | null) => {
+        const rows = json?.data ?? [];
+        setAllCatalogSubjects(
+          rows
+            .map((r) => ({
+              id: Number(r.id),
+              code: String(r.code ?? "").trim(),
+              name: String(r.name ?? "").trim(),
+              type: String(r.type ?? "theory").trim(),
+            }))
+            .filter((r) => Number.isFinite(r.id) && r.id > 0 && r.name),
+        );
+      })
+      .catch(() => {});
+  }, [combineBranches, allCatalogSubjects.length]);
+
+  const combineMergedSubjects = useMemo(() => {
+    const map = new Map<number, { id: number; code: string; name: string; type: string }>();
+    for (const s of subjects ?? []) {
+      map.set(Number(s.id), {
+        id: Number(s.id),
+        code: s.code || "",
+        name: s.name || "",
+        type: s.type || "theory",
+      });
+    }
+    for (const s of allCatalogSubjects) {
+      if (!map.has(s.id)) {
+        map.set(s.id, s);
+      }
+    }
+    return Array.from(map.values());
+  }, [subjects, allCatalogSubjects]);
+
+  const combineFilteredSubjects = useMemo(() => {
+    const q = combineSubjectSearch.trim().toLowerCase();
+    if (!q) return combineMergedSubjects;
+    return combineMergedSubjects.filter((s) =>
+      `${s.code} ${s.name}`.toLowerCase().includes(q),
+    );
+  }, [combineMergedSubjects, combineSubjectSearch]);
+
+  const dayAssignableSlots = useMemo(() => {
+    const list: Array<{ id: number; label: string; startTime: string; endTime: string; slotType?: string }> =
+      candidateSlots && candidateSlots.length > 0 ? candidateSlots : [slot];
+    return list.filter((s) => !isNonClassTimingSlot({ label: s.label, slotType: s.slotType ?? "CLASS" }));
+  }, [candidateSlots, slot]);
+
+  const combineRangeSlotIds = useMemo(() => {
+    if (!combineBranches || dayAssignableSlots.length === 0) return [];
+    const fromIdx = dayAssignableSlots.findIndex((s) => s.id === combineFromSlotId);
+    const toIdx = dayAssignableSlots.findIndex((s) => s.id === combineToSlotId);
+    if (fromIdx < 0) return [slot.id];
+    const endIdx = toIdx >= fromIdx ? toIdx : fromIdx;
+    return dayAssignableSlots.slice(fromIdx, endIdx + 1).map((s) => s.id);
+  }, [combineBranches, dayAssignableSlots, combineFromSlotId, combineToSlotId, slot.id]);
+
+  useEffect(() => {
+    const firstTarget = combinedTargets[0];
+    if (!combineBranches || !firstTarget) {
+      setClass2DayEntries({});
+      return;
+    }
+    let cancelled = false;
+    setLoadingClass2(true);
+    const semVal = String(firstTarget.semester ?? (academicFilters.semester !== "all" ? academicFilters.semester : 1));
+    const params = new URLSearchParams({
+      collegeId: String(firstTarget.collegeId),
+      courseId: String(firstTarget.courseId),
+      branchId: String(firstTarget.branchId),
+      academicYear: academicFilters.academicYear || "",
+      semester: semVal,
+    });
+    let resolvedBatch = "";
+    if (firstTarget.year != null) {
+      params.set("year", String(firstTarget.year));
+      if (academicFilters.academicYear) {
+        const startY = Number(String(academicFilters.academicYear).slice(0, 4));
+        if (Number.isFinite(startY) && startY > 2000) {
+          resolvedBatch = String(startY - (firstTarget.year - 1));
+          params.set("batch", resolvedBatch);
+        }
+      }
+    }
+    if (firstTarget.section && firstTarget.section !== "All") {
+      params.set("section", firstTarget.section);
+    }
+
+    const todayParams = new URLSearchParams(params);
+    todayParams.set("date", date);
+
+    Promise.all([
+      apiFetch(`/timetables/planner?${params.toString()}`, { cache: "no-store" }).then((r) =>
+        r.ok ? r.json() : null,
+      ),
+      apiFetch(`/today-timetable?${todayParams.toString()}`, { cache: "no-store" }).then((r) =>
+        r.ok ? r.json() : null,
+      ),
+    ])
+      .then(([plannerJson, todayJson]: [PlannerResponse | null, { overrides?: Record<number, PeriodOverride> } | null]) => {
+        if (cancelled) return;
+        const dayGrid = plannerJson?.grid?.[dayLabel] ?? {};
+        const overMap = todayJson?.overrides ?? {};
+        const map: Record<number, CombineSlotEntryPreview> = {};
+
+        for (const s of dayAssignableSlots) {
+          const over = overMap[s.id];
+          if (over) {
+            map[s.id] = {
+              subjectId: over.subjectId || "",
+              subjectCode: over.subjectCode || "",
+              subjectName: over.customLabel || over.subjectName || "",
+              customLabel: over.customLabel,
+              hrmsEmployeeId: over.hrmsEmployeeId || "",
+              facultyName: over.facultyName || "",
+              isSplit: Boolean(over.isSplit),
+              batches: over.batches,
+            };
+          } else {
+            const cell = dayGrid[s.id];
+            const ent = cell?.entries?.[0] ?? cell?.entry ?? null;
+            if (ent) {
+              map[s.id] = {
+                subjectId: ent.subjectId != null ? String(ent.subjectId) : "",
+                subjectCode: ent.subjectCode || "",
+                subjectName: ent.customLabel || ent.subjectName || "",
+                customLabel: ent.customLabel ?? undefined,
+                hrmsEmployeeId: ent.facultyHrmsId || "",
+                facultyName: ent.facultyName || "",
+              };
+            }
+          }
+        }
+        setClass2DayEntries(map);
+      })
+      .catch(() => {
+        if (!cancelled) setClass2DayEntries({});
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingClass2(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [combineBranches, combinedTargets, academicFilters.academicYear, academicFilters.semester, date, dayLabel, dayAssignableSlots]);
+
+  useEffect(() => {
+    if (!combineBranches) return;
+    const nextDrafts: Record<number, { subjectId: string; customLabel: string; hrmsEmployeeId: string }> = {};
+    for (const s of dayAssignableSlots) {
+      if (combineSourceMode === "class1") {
+        const c1 = class1DayEntries?.[s.id];
+        nextDrafts[s.id] = {
+          subjectId: c1?.subjectId ? String(c1.subjectId) : (c1?.customLabel ? `__special__:${c1.customLabel}` : ""),
+          customLabel: c1?.customLabel || "",
+          hrmsEmployeeId: c1?.hrmsEmployeeId || "",
+        };
+      } else if (combineSourceMode === "class2") {
+        const c2 = class2DayEntries[s.id];
+        nextDrafts[s.id] = {
+          subjectId: c2?.subjectId ? String(c2.subjectId) : (c2?.customLabel ? `__special__:${c2.customLabel}` : ""),
+          customLabel: c2?.customLabel || "",
+          hrmsEmployeeId: c2?.hrmsEmployeeId || "",
+        };
+      } else {
+        nextDrafts[s.id] = {
+          subjectId: periodType === "special" && customLabel ? `__special__:${customLabel}` : (subjectId || ""),
+          customLabel: periodType === "special" ? (customLabel || "") : "",
+          hrmsEmployeeId: hrmsEmployeeId || "",
+        };
+      }
+    }
+    setCombineSlotDrafts(nextDrafts);
+  }, [combineBranches, combineSourceMode, dayAssignableSlots, class1DayEntries, class2DayEntries]);
+
+  const resolvedCombineCollegeId = useMemo(() => {
+    if (academicFilters.collegeId !== "all" && academicFilters.collegeId != null) {
+      return Number(academicFilters.collegeId);
+    }
+    return academicMasters?.defaults?.collegeId ?? academicMasters?.colleges?.[0]?.id ?? null;
+  }, [academicFilters.collegeId, academicMasters?.defaults?.collegeId, academicMasters?.colleges]);
+
+  const combineCoursesForCollege = useMemo(() => {
+    if (!academicMasters?.courses) return [];
+    const nonExcluded = academicMasters.courses.filter((c) => !c.isExcludedFromTimetable);
+    if (!resolvedCombineCollegeId) return nonExcluded;
+    return [...nonExcluded].sort((a, b) => {
+      const aMatch = Number(a.collegeId) === Number(resolvedCombineCollegeId) ? 0 : 1;
+      const bMatch = Number(b.collegeId) === Number(resolvedCombineCollegeId) ? 0 : 1;
+      return aMatch - bMatch;
+    });
+  }, [academicMasters?.courses, resolvedCombineCollegeId]);
+
+  const combineBranchesForCourse = useMemo(() => {
+    if (!academicMasters?.branches || !combineCourseId) return [];
+    return academicMasters.branches.filter(
+      (b) => Number(b.courseId) === Number(combineCourseId),
+    );
+  }, [academicMasters?.branches, combineCourseId]);
+
+  const combineSectionsForBranch = useMemo(() => {
+    if (!academicMasters?.sections || !combineBranchId) return [];
+    const isSameBranch = Number(combineBranchId) === Number(academicFilters.branchId);
+    const activeSec = academicFilters.section !== "all" ? String(academicFilters.section).trim().toLowerCase() : "";
+    const set = new Set<string>();
+    for (const s of academicMasters.sections) {
+      if (Number(s.branchId) === Number(combineBranchId) && s.name?.trim()) {
+        const name = s.name.trim();
+        if (isSameBranch && activeSec && name.toLowerCase() === activeSec) continue;
+        set.add(name);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [academicMasters?.sections, combineBranchId, academicFilters.branchId, academicFilters.section]);
+
+  useEffect(() => {
+    if (!combineCoursesForCollege.length) {
+      setCombineCourseId("");
+      return;
+    }
+    setCombineCourseId((prev) =>
+      prev && combineCoursesForCollege.some((c) => Number(c.id) === Number(prev))
+        ? prev
+        : (academicFilters.courseId !== "all" ? Number(academicFilters.courseId) : combineCoursesForCollege[0].id),
+    );
+  }, [combineCoursesForCollege, academicFilters.courseId]);
+
+  useEffect(() => {
+    if (!combineBranchesForCourse.length) {
+      setCombineBranchId("");
+      return;
+    }
+    setCombineBranchId((prev) =>
+      prev && combineBranchesForCourse.some((b) => Number(b.id) === Number(prev))
+        ? prev
+        : combineBranchesForCourse[0].id,
+    );
+  }, [combineBranchesForCourse]);
+
+  useEffect(() => {
+    setCombineSection("All");
+  }, [combineBranchId]);
+
+  useEffect(() => {
+    if (academicFilters.year !== "all" && academicFilters.year != null) {
+      setCombineYear(Number(academicFilters.year));
+    } else if (academicMasters?.yearOptions?.length) {
+      setCombineYear(academicMasters.yearOptions[0]);
+    }
+    if (academicFilters.semester !== "all" && academicFilters.semester != null) {
+      setCombineSemester(Number(academicFilters.semester));
+    } else if (academicMasters?.semesterOptions?.length) {
+      setCombineSemester(academicMasters.semesterOptions[0]);
+    }
+  }, [academicFilters.year, academicFilters.semester, academicMasters?.yearOptions, academicMasters?.semesterOptions]);
   const masterEntries = useMemo(() => {
     if (masterCell?.entries && masterCell.entries.length > 0) {
       return masterCell.entries;
@@ -1063,6 +1383,42 @@ function PeriodEditModal({
         ? "Moved split sections to single class"
         : "");
 
+    if (combineBranches) {
+      const builtDraftEntries: Record<number, CombineSlotEntryPreview> = {};
+      const rangeIds = combineRangeSlotIds.length > 0 ? combineRangeSlotIds : [slot.id];
+      for (const sid of rangeIds) {
+        const d = combineSlotDrafts[sid] ?? { subjectId: "", customLabel: "", hrmsEmployeeId: "" };
+        const isSpecialVal = d.subjectId.startsWith("__special__:");
+        const specialText = isSpecialVal ? d.subjectId.slice("__special__:".length) : d.customLabel.trim();
+        const sub = !isSpecialVal && d.subjectId ? combineMergedSubjects.find((x) => String(x.id) === d.subjectId) : null;
+        const fObj = d.hrmsEmployeeId ? faculty.find((x) => x.hrmsEmployeeId === d.hrmsEmployeeId) : null;
+        builtDraftEntries[sid] = {
+          subjectId: sub ? String(sub.id) : "",
+          subjectCode: sub?.code ?? "",
+          subjectName: sub?.name ?? specialText,
+          customLabel: specialText || undefined,
+          hrmsEmployeeId: fObj?.hrmsEmployeeId ?? "",
+          facultyName: fObj?.name ?? "",
+        };
+      }
+      onSave({
+        override: null,
+        isRevert: false,
+        remarks: autoRemarks || `Combined slots (${combineSourceMode === "class1" ? "Class 1" : combineSourceMode === "class2" ? "Class 2" : "Configured"})`,
+        slotIds: rangeIds,
+        combinedTargets,
+        combineSourceMode,
+        combineRangeSlotIds: rangeIds,
+        class2DayEntries: builtDraftEntries,
+      });
+      return;
+    }
+
+    const effectiveSlotIds =
+      combineBranches && combineRangeSlotIds.length > 0
+        ? combineRangeSlotIds
+        : selectedSlotIds;
+
     if (periodType === "holiday" && !isSplit) {
       const cleanHoliday = holidayTitle.trim() || "Declared Holiday";
       onSave({
@@ -1081,11 +1437,12 @@ function PeriodEditModal({
         },
         isRevert: false,
         remarks: autoRemarks || `Holiday: ${cleanHoliday}`,
-        slotIds: selectedSlotIds,
+        slotIds: effectiveSlotIds,
         isMoveSplitToSingle: isMasterSplit,
         isSplit: false,
         masterSubjectName: masterSplitSubjectSummary,
         masterFacultyName: masterSplitFacultySummary,
+        combinedTargets: combineBranches ? combinedTargets : [],
       });
       return;
     }
@@ -1131,11 +1488,12 @@ function PeriodEditModal({
         },
         isRevert: false,
         remarks: autoRemarks,
-        slotIds: selectedSlotIds,
+        slotIds: effectiveSlotIds,
         isSplit: true,
         batches: formattedBatches,
         masterSubjectName: masterSplitSubjectSummary,
         masterFacultyName: masterSplitFacultySummary,
+        combinedTargets: combineBranches ? combinedTargets : [],
       });
       return;
     }
@@ -1162,11 +1520,12 @@ function PeriodEditModal({
         },
         isRevert: false,
         remarks: autoRemarks,
-        slotIds: selectedSlotIds,
+        slotIds: effectiveSlotIds,
         isMoveSplitToSingle: isMasterSplit,
         isSplit: false,
         masterSubjectName: masterSplitSubjectSummary,
         masterFacultyName: masterSplitFacultySummary,
+        combinedTargets: combineBranches ? combinedTargets : [],
       });
       return;
     }
@@ -1194,11 +1553,12 @@ function PeriodEditModal({
       },
       isRevert: false,
       remarks: autoRemarks,
-      slotIds: selectedSlotIds,
+      slotIds: effectiveSlotIds,
       isMoveSplitToSingle: isMasterSplit,
       isSplit: false,
       masterSubjectName: masterSplitSubjectSummary,
       masterFacultyName: masterSplitFacultySummary,
+      combinedTargets: combineBranches ? combinedTargets : [],
     });
   };
 
@@ -1220,13 +1580,13 @@ function PeriodEditModal({
       <div
         className={cn(
           "relative z-10 w-full flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden transition-all duration-200",
-          isSplit
+          isSplit || combineBranches
             ? "max-w-5xl lg:max-w-6xl xl:max-w-7xl 2xl:max-w-[1400px] max-h-[95vh]"
             : "max-w-4xl lg:max-w-5xl max-h-[92vh]"
         )}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200/80 bg-white px-5 sm:px-6 py-4 shrink-0">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-5 sm:px-6 py-4 shrink-0">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="font-bold text-slate-900 text-base sm:text-lg">Period Details ({slot.label})</h3>
@@ -1244,19 +1604,437 @@ function PeriodEditModal({
               {dayLabel}, {formatDate(fromYMD(date))}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {canEdit && (
+              <Button
+                type="button"
+                size="sm"
+                variant={combineBranches ? "primary" : "secondary"}
+                onClick={() => {
+                  const next = !combineBranches;
+                  setCombineBranches(next);
+                  if (!next) {
+                    setCombinedTargets([]);
+                    setCombineSourceMode("class1");
+                  } else {
+                    setCombineFromSlotId(slot.id);
+                    setCombineToSlotId(slot.id);
+                    setCombineSourceMode("class1");
+                  }
+                }}
+                className="gap-1.5"
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                {combineBranches ? "Hide Combine Branches" : "Combine Branches / Sections"}
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Body Content */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
-          {/* Status Banner */}
-          {isCurrentHoliday ? (
+          {/* Full-width Combine branches / sections studio */}
+          {canEdit && combineBranches && (
+            <div className="w-full rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs sm:text-sm font-bold text-indigo-950 flex items-center gap-1.5">
+                  <GitMerge className="h-4 w-4 text-indigo-600" />
+                  Combine Branches / Sections
+                </span>
+                <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 rounded-full">
+                  {combineRangeSlotIds.length} slot{combineRangeSlotIds.length === 1 ? "" : "s"} &bull;{" "}
+                  {combinedTargets.length > 0
+                    ? `+${combinedTargets.length} target${combinedTargets.length === 1 ? "" : "s"}`
+                    : "Select targets"}
+                </span>
+              </div>
+
+              {/* Target Slot Range */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg border border-indigo-200/70 bg-white p-2.5">
+                <div>
+                  <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                    From Slot
+                  </label>
+                  <select
+                    value={combineFromSlotId}
+                    onChange={(e) => {
+                      const nextFrom = Number(e.target.value);
+                      setCombineFromSlotId(nextFrom);
+                      const fromIdx = dayAssignableSlots.findIndex((s) => s.id === nextFrom);
+                      const toIdx = dayAssignableSlots.findIndex((s) => s.id === combineToSlotId);
+                      if (toIdx < fromIdx) {
+                        setCombineToSlotId(nextFrom);
+                      }
+                    }}
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {dayAssignableSlots.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label} ({s.startTime}–{s.endTime})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                    Combine Upto Slot
+                  </label>
+                  <select
+                    value={combineToSlotId}
+                    onChange={(e) => setCombineToSlotId(Number(e.target.value))}
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {dayAssignableSlots
+                      .filter((_, idx) => {
+                        const fromIdx = dayAssignableSlots.findIndex((s) => s.id === combineFromSlotId);
+                        return idx >= Math.max(0, fromIdx);
+                      })
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label} ({s.startTime}–{s.endTime})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-end">
+                <div className="col-span-2 sm:col-span-3">
+                  <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                    Course
+                  </label>
+                  <select
+                    value={combineCourseId}
+                    onChange={(e) => setCombineCourseId(e.target.value ? Number(e.target.value) : "")}
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {combineCoursesForCollege.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-2 sm:col-span-3">
+                  <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                    Branch
+                  </label>
+                  <select
+                    value={combineBranchId}
+                    onChange={(e) => setCombineBranchId(e.target.value ? Number(e.target.value) : "")}
+                    disabled={combineBranchesForCourse.length === 0}
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {combineBranchesForCourse.length === 0 ? (
+                      <option value="">No branches</option>
+                    ) : (
+                      combineBranchesForCourse.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                <div className="col-span-1 sm:col-span-2">
+                  <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                    Year
+                  </label>
+                  <select
+                    value={combineYear}
+                    onChange={(e) => setCombineYear(e.target.value ? Number(e.target.value) : "")}
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {(academicMasters?.yearOptions ?? [1, 2, 3, 4]).map((y) => (
+                      <option key={y} value={y}>
+                        Y{y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-1 sm:col-span-2">
+                  <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                    Sem
+                  </label>
+                  <select
+                    value={combineSemester}
+                    onChange={(e) => setCombineSemester(e.target.value ? Number(e.target.value) : "")}
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {(academicMasters?.semesterOptions ?? [1, 2]).map((sem) => (
+                      <option key={sem} value={sem}>
+                        S{sem}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-1 sm:col-span-1">
+                  <label className="mb-1 block text-[10.5px] font-bold uppercase text-slate-600">
+                    Sec
+                  </label>
+                  <select
+                    value={combineSection}
+                    onChange={(e) => setCombineSection(e.target.value)}
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-white px-1.5 text-xs font-semibold text-navy-900 focus:border-indigo-600 focus:outline-none"
+                  >
+                    <option value="All">All</option>
+                    {combineSectionsForBranch.map((sec) => (
+                      <option key={sec} value={sec}>
+                        {sec}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-1 sm:col-span-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={!combineCourseId || !combineBranchId}
+                    onClick={() => {
+                      const courseObj = combineCoursesForCollege.find(
+                        (c) => Number(c.id) === Number(combineCourseId),
+                      );
+                      const branchObj = combineBranchesForCourse.find(
+                        (b) => Number(b.id) === Number(combineBranchId),
+                      );
+                      if (!courseObj || !branchObj) return;
+                      const targetYear = combineYear !== "" ? Number(combineYear) : null;
+                      const targetSem = combineSemester !== "" ? Number(combineSemester) : null;
+                      setCombinedTargets((prev) => {
+                        const exists = prev.some(
+                          (t) =>
+                            t.branchId === branchObj.id &&
+                            t.year === targetYear &&
+                            t.semester === targetSem &&
+                            t.section === combineSection,
+                        );
+                        if (exists) return prev;
+                        return [
+                          ...prev,
+                          {
+                            collegeId: courseObj.collegeId,
+                            courseId: courseObj.id,
+                            courseName: courseObj.code || courseObj.name,
+                            branchId: branchObj.id,
+                            branchName: branchObj.code || branchObj.name,
+                            year: targetYear,
+                            semester: targetSem,
+                            section: combineSection,
+                          },
+                        ];
+                      });
+                    }}
+                    className="h-8 w-full text-xs px-2"
+                  >
+                    + Add
+                  </Button>
+                </div>
+              </div>
+
+              {combinedTargets.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {combinedTargets.map((t) => (
+                    <span
+                      key={`${t.branchId}-${t.year}-${t.semester}-${t.section}`}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-indigo-900"
+                    >
+                      <span>
+                        {t.courseName} &bull; {t.branchName}
+                        {t.year != null ? ` Y${t.year}` : ""}
+                        {t.semester != null ? ` S${t.semester}` : ""} ({t.section})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCombinedTargets((prev) =>
+                            prev.filter(
+                              (item) =>
+                                !(
+                                  item.branchId === t.branchId &&
+                                  item.year === t.year &&
+                                  item.semester === t.semester &&
+                                  item.section === t.section
+                                ),
+                            ),
+                          )
+                        }
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                        aria-label="Remove branch"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Day Timetable Row Preview & Schedule Source Options */}
+              <div className="rounded-xl border border-indigo-200 bg-white p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                      {dayLabel} Time Table
+                    </span>
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={combineSubjectSearch}
+                        onChange={(e) => setCombineSubjectSearch(e.target.value)}
+                        placeholder="Search all subjects..."
+                        className="h-7 w-44 rounded-md border border-slate-200 bg-slate-50 pl-6 pr-2 text-[11px] font-medium text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                    {(
+                      [
+                        { id: "class1", label: "Class 1 Time Table" },
+                        { id: "class2", label: "Class 2 Time Table" },
+                        { id: "configure_new", label: "Configure New" },
+                      ] as const
+                    ).map((opt) => {
+                      const disabledOpt = opt.id === "class2" && combinedTargets.length === 0;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={disabledOpt}
+                          onClick={() => setCombineSourceMode(opt.id)}
+                          className={cn(
+                            "rounded-md px-2.5 py-1 text-[11px] font-bold transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
+                            combineSourceMode === opt.id
+                              ? "bg-indigo-600 text-white shadow-2xs"
+                              : "text-slate-600 hover:text-slate-900",
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex gap-2 overflow-x-auto pb-1">
+                  {dayAssignableSlots.map((s) => {
+                    const inRange = combineRangeSlotIds.includes(s.id);
+                    const draft = combineSlotDrafts[s.id] ?? {
+                      subjectId: "",
+                      customLabel: "",
+                      hrmsEmployeeId: "",
+                    };
+
+                    const subjectOptions = [
+                      ...["Library", "Sports", "CRT", "Seminar"].map((sp) => ({
+                        value: `__special__:${sp}`,
+                        label: `${sp} (Special)`,
+                      })),
+                      ...combineFilteredSubjects.map((sub) => ({
+                        value: String(sub.id),
+                        label: sub.code ? `${sub.code} · ${sub.name}` : sub.name,
+                      })),
+                    ];
+                    if (
+                      draft.subjectId &&
+                      !subjectOptions.some((o) => o.value === draft.subjectId)
+                    ) {
+                      const found = combineMergedSubjects.find((sub) => String(sub.id) === draft.subjectId);
+                      subjectOptions.unshift({
+                        value: draft.subjectId,
+                        label: found
+                          ? found.code
+                            ? `${found.code} · ${found.name}`
+                            : found.name
+                          : draft.subjectId.replace(/^__special__:?/, ""),
+                      });
+                    }
+
+                    const facultyOptions = faculty.map((f) => ({
+                      value: f.hrmsEmployeeId,
+                      label: f.name,
+                    }));
+
+                    return (
+                      <div
+                        key={s.id}
+                        className={cn(
+                          "shrink-0 rounded-lg border p-1.5 text-left transition",
+                          inRange
+                            ? "w-[155px] min-w-[155px] border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300 space-y-1"
+                            : "w-[92px] min-w-[92px] border-slate-200 bg-slate-50/60 opacity-55",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold text-slate-600">
+                          <span className="truncate">{s.label}</span>
+                          <span>{s.startTime}</span>
+                        </div>
+
+                        {inRange ? (
+                          loadingClass2 && combineSourceMode === "class2" ? (
+                            <p className="py-1.5 text-[10.5px] font-medium text-slate-500">Loading...</p>
+                          ) : (
+                            <>
+                              <CombineSlotSelect
+                                value={draft.subjectId}
+                                placeholder="-- Free --"
+                                options={subjectOptions}
+                                onChange={(val) =>
+                                  setCombineSlotDrafts((prev) => ({
+                                    ...prev,
+                                    [s.id]: {
+                                      ...draft,
+                                      subjectId: val,
+                                      customLabel: val.startsWith("__special__:") ? val.slice("__special__:".length) : "",
+                                    },
+                                  }))
+                                }
+                              />
+                              <CombineSlotSelect
+                                value={draft.hrmsEmployeeId}
+                                placeholder="-- Faculty --"
+                                options={facultyOptions}
+                                onChange={(val) =>
+                                  setCombineSlotDrafts((prev) => ({
+                                    ...prev,
+                                    [s.id]: {
+                                      ...draft,
+                                      hrmsEmployeeId: val,
+                                    },
+                                  }))
+                                }
+                              />
+                            </>
+                          )
+                        ) : (
+                          <p className="mt-1 truncate text-[10px] font-semibold text-slate-500">
+                            Outside
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+          {/* Status Banner & Period Cards (hidden when Combine Branches / Sections is active) */}
+          {!combineBranches && (
+            <>
+              {isCurrentHoliday ? (
             <div className="rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-xs text-amber-950 flex items-start gap-2.5 shadow-2xs">
               <CalendarOff className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
               <div>
@@ -2209,11 +2987,13 @@ function PeriodEditModal({
               </div>
             </div>
           </div>
+            </>
+          )}
         </div>
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/90 px-5 sm:px-6 py-3.5 shrink-0">
-          {canEdit && currentOverride ? (
+          {!combineBranches && canEdit && currentOverride ? (
             <button
               type="button"
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
@@ -3424,6 +4204,19 @@ export function TodayTimetableView() {
     masterFacultyName?: string;
     isSplit?: boolean;
     batches?: PeriodOverrideBatch[];
+    combinedTargets?: Array<{
+      collegeId: number;
+      courseId: number;
+      courseName: string;
+      branchId: number;
+      branchName: string;
+      year: number | null;
+      semester: number | null;
+      section: string;
+    }>;
+    combineSourceMode?: "class1" | "class2" | "configure_new";
+    combineRangeSlotIds?: number[];
+    class2DayEntries?: Record<number, CombineSlotEntryPreview>;
   }) => {
     if (!editingSlot || isPastDate || !canChangeTimetable) return;
     const { slot, masterCell, masterEntry, cohort } = editingSlot;
@@ -3441,6 +4234,90 @@ export function TodayTimetableView() {
       ? filters.section
       : null;
 
+    const targetCollegeId =
+      cohort?.collegeId ||
+      (cohort?.planner?.context as { collegeId?: number } | undefined)?.collegeId ||
+      (filters.collegeId !== "all" ? Number(filters.collegeId) : (masters?.colleges[0]?.id ?? 1));
+    const targetBranchId =
+      cohort?.branchId ||
+      (cohort?.planner?.context as { branchId?: number } | undefined)?.branchId ||
+      (filters.branchId !== "all" ? Number(filters.branchId) : (masters?.branches[0]?.id ?? 1));
+    const targetCourseId =
+      cohort?.courseId ||
+      (cohort?.planner?.context as { courseId?: number } | undefined)?.courseId ||
+      (filters.courseId !== "all" ? Number(filters.courseId) : (selectedBranch?.courseId || 1));
+
+    // Handle combine range save using editable draft entries (works for Class 1, Class 2, and Configure New)
+    if (
+      payload.combineSourceMode &&
+      payload.combineRangeSlotIds &&
+      payload.combineRangeSlotIds.length > 0
+    ) {
+      setEditingSlot(null);
+      try {
+        const rangeIds = payload.combineRangeSlotIds;
+        for (const sid of rangeIds) {
+          const src = payload.class2DayEntries?.[sid];
+          const slotMeta = daySlots.find((s) => s.id === sid) ?? slot;
+          const slotBody = {
+            date: selectedDate,
+            collegeId: targetCollegeId,
+            courseId: targetCourseId,
+            branchId: targetBranchId,
+            batch: targetBatch,
+            semester: targetSemester,
+            section: targetSection,
+            academicYear: filters.academicYear,
+            slotId: sid,
+            slotIds: [sid],
+            slotLabel: slotMeta.label,
+            slotTime: `${slotMeta.startTime}–${slotMeta.endTime}`,
+            newSubjectId: src?.subjectId ? Number(src.subjectId) : null,
+            newSubjectCode: src?.subjectCode ?? null,
+            newSubjectName: src?.customLabel || src?.subjectName || null,
+            newFacultyHrmsId: src?.hrmsEmployeeId || null,
+            newFacultyName: src?.facultyName || null,
+            isSplit: Boolean(src?.isSplit),
+            batches: src?.batches ?? null,
+            remarks: payload.remarks,
+            changeType: src?.isSplit ? "SPLIT_SLOT" : "PERIOD_CHANGE",
+          };
+
+          await apiFetch("/today-timetable/override", {
+            method: "POST",
+            body: JSON.stringify(slotBody),
+          });
+
+          if (payload.combinedTargets && payload.combinedTargets.length > 0) {
+            await apiFetch("/today-timetable/combine-override", {
+              method: "POST",
+              body: JSON.stringify({
+                ...slotBody,
+                targets: payload.combinedTargets.map((t) => ({
+                  collegeId: t.collegeId,
+                  courseId: t.courseId,
+                  branchId: t.branchId,
+                  year: t.year,
+                  semester: t.semester,
+                  section: t.section,
+                })),
+                sourceBranchId: targetBranchId,
+                sourceSection: targetSection,
+              }),
+            });
+          }
+        }
+
+        if (isAllBatchesMode) {
+          void loadAllBatches();
+        } else {
+          void loadDailyOverridesAndActivities();
+        }
+      } catch (e) {
+        console.error("Failed to combine timetable range:", e);
+      }
+      return;
+    }
     // Optimistically update local state for all target slot IDs
     if (cohort) {
       setAllBatchesData((prev) =>
@@ -3571,6 +4448,25 @@ export function TodayTimetableView() {
         method: "POST",
         body: JSON.stringify(body),
       });
+
+      if (res.ok && payload.combinedTargets && payload.combinedTargets.length > 0) {
+        await apiFetch("/today-timetable/combine-override", {
+          method: "POST",
+          body: JSON.stringify({
+            ...body,
+            targets: payload.combinedTargets.map((t) => ({
+              collegeId: t.collegeId,
+              courseId: t.courseId,
+              branchId: t.branchId,
+              year: t.year,
+              semester: t.semester,
+              section: t.section,
+            })),
+            sourceBranchId: targetBranchId,
+            sourceSection: targetSection,
+          }),
+        });
+      }
 
       if (res.ok) {
         if (isAllBatchesMode) {
@@ -4040,6 +4936,45 @@ export function TodayTimetableView() {
               ? editingSlot.cohort.overrides?.[editingSlot.slot.id] ?? null
               : overrides[editingSlot.slot.id] ?? null
           }
+          class1DayEntries={(() => {
+            const c1: Record<number, CombineSlotEntryPreview> = {};
+            const cSlots = editingSlot.cohort
+              ? (editingSlot.cohort.planner?.slotsByDay?.[selectedDayName] ?? []).filter(
+                  (s) => s.isActive !== false,
+                )
+              : daySlots;
+            const dGrid = (editingSlot.cohort ? editingSlot.cohort.planner?.grid?.[selectedDayName] : planner?.grid?.[selectedDayName]) ?? {};
+            const oMap = (editingSlot.cohort ? editingSlot.cohort.overrides : overrides) ?? {};
+            for (const cs of cSlots) {
+              const ov = oMap[cs.id];
+              if (ov) {
+                c1[cs.id] = {
+                  subjectId: ov.subjectId || "",
+                  subjectCode: ov.subjectCode || "",
+                  subjectName: ov.customLabel || ov.subjectName || "",
+                  customLabel: ov.customLabel,
+                  hrmsEmployeeId: ov.hrmsEmployeeId || "",
+                  facultyName: ov.facultyName || "",
+                  isSplit: Boolean(ov.isSplit),
+                  batches: ov.batches,
+                };
+              } else {
+                const cell = dGrid[cs.id];
+                const ent = cell?.entries?.[0] ?? cell?.entry ?? null;
+                if (ent) {
+                  c1[cs.id] = {
+                    subjectId: ent.subjectId != null ? String(ent.subjectId) : "",
+                    subjectCode: ent.subjectCode || "",
+                    subjectName: ent.customLabel || ent.subjectName || "",
+                    customLabel: ent.customLabel ?? undefined,
+                    hrmsEmployeeId: ent.facultyHrmsId || "",
+                    facultyName: ent.facultyName || "",
+                  };
+                }
+              }
+            }
+            return c1;
+          })()}
           subjects={
             editingSlot.cohort
               ? editingSlot.cohort.planner.subjects || []
