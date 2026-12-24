@@ -158,6 +158,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Users,
         permissions: ["today_timetable.view", "timetable.view", "faculty.view", "workload.view"],
       },
+      {
+        label: "Academic Planning",
+        href: "/academic-planning",
+        icon: CalendarDays,
+        permissions: ["attendance_calendar.view", "semester_dates.view"],
+      },
     ],
   },
   {
