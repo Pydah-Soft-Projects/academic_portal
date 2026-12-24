@@ -368,6 +368,174 @@ todayTimetableRouter.post("/override", requirePermission("today_timetable.edit",
   }
 });
 
+// POST /api/today-timetable/combine-override - Apply the same period override to additional branches/sections
+todayTimetableRouter.post("/combine-override", requirePermission("today_timetable.edit", "timetable.edit", "combined_timetable.edit"), async (req: AuthedRequest, res, next) => {
+  try {
+    const body = req.body || {};
+    const timetableDate = str(body.date || body.timetableDate);
+    const collegeId = num(body.collegeId);
+    const academicYear = str(body.academicYear);
+    const fallbackSemester = num(body.semester);
+    const fallbackBatch = str(body.batch);
+    const targets = Array.isArray(body.targets)
+      ? (body.targets as Array<{
+          collegeId?: number | null;
+          courseId: number;
+          branchId: number;
+          year?: number | null;
+          semester?: number | null;
+          section?: string | null;
+        }>)
+      : [];
+    const sourceBranchId = num(body.sourceBranchId);
+    const sourceSection = str(body.sourceSection);
+
+    if (!timetableDate || !collegeId || targets.length === 0) {
+      res.status(400).json({ message: "date, collegeId, and targets are required." });
+      return;
+    }
+
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    if (timetableDate < todayStr) {
+      res.status(400).json({
+        message: "Past days timetable cannot be changed. Previous days are view-only.",
+      });
+      return;
+    }
+
+    scopedFilters(req, { collegeId });
+    for (const t of targets) {
+      scopedFilters(req, {
+        collegeId: t.collegeId != null ? Number(t.collegeId) : collegeId,
+        branchId: Number(t.branchId),
+      });
+    }
+
+    const timingSlotId = num(body.slotId || body.timingSlotId);
+    const targetSlotIds: number[] =
+      Array.isArray(body.slotIds) && body.slotIds.length > 0
+        ? (body.slotIds as unknown[])
+            .map((id) => Number(id))
+            .filter((id) => !isNaN(id) && id > 0)
+        : timingSlotId
+          ? [timingSlotId]
+          : [];
+
+    if (targetSlotIds.length === 0) {
+      res.status(400).json({ message: "Invalid timing slot ID" });
+      return;
+    }
+
+    const isSplit = Boolean(body.isSplit);
+    const rawBatches = Array.isArray(body.batches)
+      ? body.batches
+      : Array.isArray(body.splitDetails)
+      ? body.splitDetails
+      : null;
+
+    const splitDetails = rawBatches
+      ? (rawBatches as Array<Record<string, unknown>>).map((b) => ({
+          batchLabel: str(b.batchLabel) || "Batch",
+          subjectId: num(b.subjectId) ?? null,
+          subjectCode: str(b.subjectCode) ?? null,
+          subjectName: str(b.customLabel) || str(b.subjectName) || null,
+          customLabel: str(b.customLabel) ?? null,
+          hrmsEmployeeId: str(b.hrmsEmployeeId) ?? null,
+          facultyName: str(b.facultyName) ?? null,
+          roomLabel: str(b.roomLabel) ?? null,
+        }))
+      : null;
+
+    const { queryStudent } = await import("../db/pools.js");
+    const branchIds = [...new Set(targets.map((t) => Number(t.branchId)).filter((id) => id > 0))];
+    const branchRows = branchIds.length
+      ? await queryStudent<Array<{ id: number; metadata?: string | unknown }>>(
+          `SELECT id, metadata FROM course_branches WHERE id IN (${branchIds.map(() => "?").join(",")})`,
+          branchIds,
+        )
+      : [];
+    const branchSectionsMap = new Map<number, string[]>();
+    for (const row of branchRows) {
+      try {
+        const meta = typeof row.metadata === "string" ? JSON.parse(row.metadata) : (row.metadata as Record<string, unknown> | null);
+        const sectionsObj = meta?.sections as { enabled?: boolean; items?: Array<{ name?: string }> } | undefined;
+        if (sectionsObj?.enabled && Array.isArray(sectionsObj.items)) {
+          branchSectionsMap.set(
+            Number(row.id),
+            sectionsObj.items.map((i) => String(i.name || "").trim()).filter(Boolean),
+          );
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    let appliedCount = 0;
+    for (const target of targets) {
+      const tCollegeId = target.collegeId != null ? Number(target.collegeId) : collegeId;
+      const bId = Number(target.branchId);
+      const cId = Number(target.courseId);
+      const tYear = target.year != null ? Number(target.year) : undefined;
+      const tSem = target.semester != null ? Number(target.semester) : fallbackSemester;
+      const tBatch =
+        academicYear && tYear
+          ? String(Number(academicYear.slice(0, 4)) - (tYear - 1))
+          : fallbackBatch;
+
+      const knownSections = branchSectionsMap.get(bId) ?? [];
+      const reqSec = target.section?.trim();
+      let targetSections: (string | undefined)[] = [undefined];
+      if (reqSec && reqSec.toLowerCase() !== "all") {
+        targetSections = [reqSec];
+      } else if (knownSections.length > 0) {
+        targetSections = knownSections;
+      }
+
+      if (sourceBranchId && bId === sourceBranchId && sourceSection) {
+        const srcLower = sourceSection.toLowerCase();
+        targetSections = targetSections.filter((s) => !s || s.toLowerCase() !== srcLower);
+      }
+
+      for (const sec of targetSections) {
+        for (const tSlotId of targetSlotIds) {
+          await recordDailyTimetableChange({
+            timetableDate,
+            collegeId: tCollegeId,
+            courseId: cId,
+            branchId: bId,
+            batch: tBatch,
+            semester: tSem ?? 1,
+            sectionName: sec,
+            academicYear: academicYear ?? "",
+            timingSlotId: tSlotId,
+            slotLabel: str(body.slotLabel),
+            slotTime: str(body.slotTime),
+            newSubjectId: num(body.newSubjectId),
+            newSubjectCode: str(body.newSubjectCode),
+            newSubjectName: str(body.newSubjectName),
+            newFacultyHrmsId: str(body.newFacultyHrmsId),
+            newFacultyName: str(body.newFacultyName),
+            remarks: str(body.remarks) || "Combined slot across branches/sections",
+            changeType: body.changeType === "REVERTED_TO_MASTER" ? "REVERTED_TO_MASTER" : "PERIOD_CHANGE",
+            actorUserId: req.authUser?.id,
+            actorName: req.authUser?.name || req.authUser?.username || "Authorized User",
+            isSplit,
+            splitDetails,
+          });
+          appliedCount++;
+        }
+      }
+    }
+
+    invalidateDashboardCache();
+    invalidateTodayStaffCache(timetableDate);
+    res.json({ success: true, appliedCount });
+  } catch (error) {
+    sendAuthzError(res, error, next);
+  }
+});
+
 // POST /api/today-timetable/holiday
 todayTimetableRouter.post("/holiday", requirePermission("today_timetable.edit", "timetable.edit", "attendance_calendar.edit"), async (req: AuthedRequest, res, next) => {
   try {

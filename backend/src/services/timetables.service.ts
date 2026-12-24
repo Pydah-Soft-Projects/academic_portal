@@ -5246,12 +5246,15 @@ export async function applySlotToCombinedBranches(input: {
   timingSlotIds: number[];
   entries: AssignmentInput[];
   targets: Array<{
+    collegeId?: number | null;
     courseId: number;
     branchId: number;
     section?: string | null;
     year?: number | null;
     semester?: number | null;
   }>;
+  sourceBranchId?: number | null;
+  sourceSection?: string | null;
   actorUserId?: number | null;
   ipAddress?: string | null;
 }) {
@@ -5291,6 +5294,7 @@ export async function applySlotToCombinedBranches(input: {
   }> = [];
 
   for (const target of input.targets) {
+    const targetCollegeId = target.collegeId != null ? Number(target.collegeId) : input.collegeId;
     const branchId = Number(target.branchId);
     const courseId = Number(target.courseId);
     const targetYear = target.year != null ? Number(target.year) : (input.year ?? null);
@@ -5314,6 +5318,18 @@ export async function applySlotToCombinedBranches(input: {
       targetSections = branchSectionNames;
     }
 
+    // If combining sections of the same source branch, skip the already-saved source section
+    if (
+      input.sourceBranchId &&
+      Number(input.sourceBranchId) === branchId &&
+      input.sourceSection
+    ) {
+      const srcSecLower = input.sourceSection.trim().toLowerCase();
+      targetSections = targetSections.filter(
+        (s) => s == null || s.trim().toLowerCase() !== srcSecLower,
+      );
+    }
+
     for (const sec of targetSections) {
       const existingPlans = await queryAcademic<PlanRow[]>(
         `
@@ -5332,7 +5348,7 @@ export async function applySlotToCombinedBranches(input: {
         `,
         [
           input.academicYear,
-          input.collegeId,
+          targetCollegeId,
           courseId,
           branchId,
           targetBatch,
@@ -5388,7 +5404,7 @@ export async function applySlotToCombinedBranches(input: {
       }
 
       const saved = await saveTimetableDraft({
-        collegeId: input.collegeId,
+        collegeId: targetCollegeId,
         courseId,
         branchId,
         academicYear: input.academicYear,

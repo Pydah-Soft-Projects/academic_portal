@@ -37,7 +37,7 @@ export function CombinedClassesPageView() {
             )}
           >
             <GitMerge className="h-3.5 w-3.5" />
-            Combined Classes
+            Combined Time Table
           </button>
           <button
             type="button"
