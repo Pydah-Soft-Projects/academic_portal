@@ -2847,8 +2847,9 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
     }
   };
 
-  const clearLocalAssignment = () => {
+  const clearLocalAssignment = async () => {
     if (!selected) return;
+    const prevAssignments = assignments;
     const dayCode = DAY_LABEL_TO_CODE[selected.day] ?? selected.day;
     const targetSlotIds = new Set(
       selectedPeriodSlotIds.length > 0 ? selectedPeriodSlotIds : [selected.slotId],
@@ -2860,7 +2861,10 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
     setSelected(null);
     setLabModalOpen(false);
     setError(null);
-    void saveDraft(next);
+    const saved = await saveDraft(next);
+    if (!saved) {
+      setAssignments(prevAssignments);
+    }
   };
 
   const scopeBody = (overrideAssignments?: LocalAssignment[]) => {
@@ -2919,6 +2923,8 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
         setInfo(
           `Timetable is already published (plan #${data.planId}, version ${data.versionNo ?? "—"}) with no changes.`,
         );
+      } else if (viewPublishedOnly) {
+        setViewPublishedOnly(false);
       }
       if (!options?.skipReload) {
         await loadPlanner();
