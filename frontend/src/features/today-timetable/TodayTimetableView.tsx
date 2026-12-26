@@ -840,29 +840,6 @@ function PeriodEditModal({
     Record<number, { subjectId: string; customLabel: string; hrmsEmployeeId: string }>
   >({});
   const [combineSubjectSearch, setCombineSubjectSearch] = useState("");
-  const [allCatalogSubjects, setAllCatalogSubjects] = useState<
-    Array<{ id: number; code: string; name: string; type: string }>
-  >([]);
-
-  useEffect(() => {
-    if (!combineBranches || allCatalogSubjects.length > 0) return;
-    apiFetch("/catalog/subjects")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { data?: Array<{ id: string | number; code?: string; name?: string; type?: string }> } | null) => {
-        const rows = json?.data ?? [];
-        setAllCatalogSubjects(
-          rows
-            .map((r) => ({
-              id: Number(r.id),
-              code: String(r.code ?? "").trim(),
-              name: String(r.name ?? "").trim(),
-              type: String(r.type ?? "theory").trim(),
-            }))
-            .filter((r) => Number.isFinite(r.id) && r.id > 0 && r.name),
-        );
-      })
-      .catch(() => {});
-  }, [combineBranches, allCatalogSubjects.length]);
 
   const combineMergedSubjects = useMemo(() => {
     const map = new Map<number, { id: number; code: string; name: string; type: string }>();
@@ -874,13 +851,8 @@ function PeriodEditModal({
         type: s.type || "theory",
       });
     }
-    for (const s of allCatalogSubjects) {
-      if (!map.has(s.id)) {
-        map.set(s.id, s);
-      }
-    }
     return Array.from(map.values());
-  }, [subjects, allCatalogSubjects]);
+  }, [subjects]);
 
   const combineFilteredSubjects = useMemo(() => {
     const q = combineSubjectSearch.trim().toLowerCase();
@@ -1895,7 +1867,7 @@ function PeriodEditModal({
                         type="text"
                         value={combineSubjectSearch}
                         onChange={(e) => setCombineSubjectSearch(e.target.value)}
-                        placeholder="Search all subjects..."
+                        placeholder="Search subjects..."
                         className="h-7 w-44 rounded-md border border-slate-200 bg-slate-50 pl-6 pr-2 text-[11px] font-medium text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none"
                       />
                     </div>
@@ -1939,13 +1911,17 @@ function PeriodEditModal({
                     };
 
                     const subjectOptions = [
-                      ...["Library", "Sports", "CRT", "Seminar"].map((sp) => ({
+                      ...["Aptitude", "Soft Skills"].map((sp) => ({
+                        value: `__special__:${sp}`,
+                        label: sp,
+                      })),
+                      ...["Library", "Sports"].map((sp) => ({
                         value: `__special__:${sp}`,
                         label: `${sp} (Special)`,
                       })),
                       ...combineFilteredSubjects.map((sub) => ({
                         value: String(sub.id),
-                        label: sub.code ? `${sub.code} · ${sub.name}` : sub.name,
+                        label: sub.name || sub.code,
                       })),
                     ];
                     if (
@@ -1956,9 +1932,7 @@ function PeriodEditModal({
                       subjectOptions.unshift({
                         value: draft.subjectId,
                         label: found
-                          ? found.code
-                            ? `${found.code} · ${found.name}`
-                            : found.name
+                          ? found.name || found.code
                           : draft.subjectId.replace(/^__special__:?/, ""),
                       });
                     }
@@ -1972,10 +1946,10 @@ function PeriodEditModal({
                       <div
                         key={s.id}
                         className={cn(
-                          "shrink-0 rounded-lg border p-1.5 text-left transition",
+                          "rounded-lg border p-1.5 text-left transition",
                           inRange
-                            ? "w-[155px] min-w-[155px] border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300 space-y-1"
-                            : "w-[92px] min-w-[92px] border-slate-200 bg-slate-50/60 opacity-55",
+                            ? "flex-1 min-w-[165px] border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300 space-y-1"
+                            : "shrink-0 w-[92px] min-w-[92px] border-slate-200 bg-slate-50/60 opacity-55",
                         )}
                       >
                         <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold text-slate-600">

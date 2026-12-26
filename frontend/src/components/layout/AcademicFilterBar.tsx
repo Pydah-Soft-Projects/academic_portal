@@ -16,7 +16,7 @@ import { SectionMultiSelectFilter } from "@/features/timetables/SectionMultiSele
 import { CheckCircle2 } from "lucide-react";
 
 const selectClassName =
-  "h-11 sm:h-9 w-full sm:w-auto sm:min-w-[105px] xl:min-w-0 xl:max-w-[165px] rounded-md border border-border-strong bg-surface px-2 text-xs sm:text-sm text-text-main outline-none focus:border-primary";
+  "h-11 sm:h-9 w-full min-w-0 rounded-md border border-border-strong bg-surface px-2.5 text-xs sm:text-sm text-text-main outline-none focus:border-primary";
 
 const searchClassName =
   "h-11 sm:h-9 w-full sm:min-w-[150px] rounded-md border border-border-strong bg-surface px-2.5 text-sm text-text-main outline-none focus:border-primary";

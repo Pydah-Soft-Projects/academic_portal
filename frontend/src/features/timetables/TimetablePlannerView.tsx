@@ -1505,9 +1505,6 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
     Record<number, { subjectId: string; customLabel: string; hrmsEmployeeId: string }>
   >({});
   const [combineSubjectSearch, setCombineSubjectSearch] = useState("");
-  const [allCatalogSubjects, setAllCatalogSubjects] = useState<
-    Array<{ id: number; code: string; name: string; type: string }>
-  >([]);
 
   useEffect(() => {
     if (planner?.classTeacher !== undefined) {
@@ -1628,26 +1625,6 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
     return (planner.slotsByDay?.[selected.day] ?? []).filter((s) => !isNonClassTimingSlot(s));
   }, [selected, planner]);
 
-  useEffect(() => {
-    if (!combineBranches || allCatalogSubjects.length > 0) return;
-    apiFetch("/catalog/subjects")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { data?: Array<{ id: string | number; code?: string; name?: string; type?: string }> } | null) => {
-        const rows = json?.data ?? [];
-        setAllCatalogSubjects(
-          rows
-            .map((r) => ({
-              id: Number(r.id),
-              code: String(r.code ?? "").trim(),
-              name: String(r.name ?? "").trim(),
-              type: String(r.type ?? "theory").trim(),
-            }))
-            .filter((r) => Number.isFinite(r.id) && r.id > 0 && r.name),
-        );
-      })
-      .catch(() => {});
-  }, [combineBranches, allCatalogSubjects.length]);
-
   const combineMergedSubjects = useMemo(() => {
     const map = new Map<number, { id: number; code: string; name: string; type: string }>();
     for (const s of planner?.subjects ?? []) {
@@ -1658,13 +1635,8 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
         type: s.type || "theory",
       });
     }
-    for (const s of allCatalogSubjects) {
-      if (!map.has(s.id)) {
-        map.set(s.id, s);
-      }
-    }
     return Array.from(map.values());
-  }, [planner?.subjects, allCatalogSubjects]);
+  }, [planner?.subjects]);
 
   const combineFilteredSubjects = useMemo(() => {
     const q = combineSubjectSearch.trim().toLowerCase();
@@ -4302,7 +4274,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                 aria-labelledby="assign-class-title"
                 className={cn(
                   "relative z-10 flex w-full flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl transition-all",
-                  isSplit || combineBranches ? "max-w-5xl" : "max-w-2xl",
+                  isSplit || combineBranches ? "max-w-5xl max-h-[95vh]" : "max-w-2xl",
                 )}
               >
                 <div className="border-b border-border px-5 py-3.5">
@@ -4637,7 +4609,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                                 type="text"
                                 value={combineSubjectSearch}
                                 onChange={(e) => setCombineSubjectSearch(e.target.value)}
-                                placeholder="Search all subjects..."
+                                placeholder="Search subjects..."
                                 className="h-7 w-44 rounded-md border border-slate-200 bg-slate-50 pl-6 pr-2 text-[11px] font-medium text-slate-900 focus:border-indigo-600 focus:bg-white focus:outline-none"
                               />
                             </div>
@@ -4680,7 +4652,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                               hrmsEmployeeId: "",
                             };
 
-                            const extraSpecialOpts = ["Library", "Sports", "Seminar"].map((sp) => ({
+                            const extraSpecialOpts = SPECIAL_PERIOD_SUGGESTIONS.map((sp) => ({
                               value: `__special__${sp}`,
                               label: `${sp} (Special)`,
                             }));
@@ -4692,7 +4664,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                               ...extraSpecialOpts,
                               ...combineFilteredSubjects.map((sub) => ({
                                 value: String(sub.id),
-                                label: sub.code ? `${sub.code} · ${sub.name}` : sub.name,
+                                label: sub.name || sub.code,
                               })),
                             ];
                             if (
@@ -4703,9 +4675,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                               subjectOptions.unshift({
                                 value: draft.subjectId,
                                 label: found
-                                  ? found.code
-                                    ? `${found.code} · ${found.name}`
-                                    : found.name
+                                  ? found.name || found.code
                                   : draft.subjectId.replace(/^__special__:?/, ""),
                               });
                             }
@@ -4719,10 +4689,10 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                               <div
                                 key={s.id}
                                 className={cn(
-                                  "shrink-0 rounded-lg border p-1.5 text-left transition",
+                                  "rounded-lg border p-1.5 text-left transition",
                                   inRange
-                                    ? "w-[155px] min-w-[155px] border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300 space-y-1"
-                                    : "w-[92px] min-w-[92px] border-slate-200 bg-slate-50/60 opacity-55",
+                                    ? "flex-1 min-w-[165px] border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-300 space-y-1"
+                                    : "shrink-0 w-[92px] min-w-[92px] border-slate-200 bg-slate-50/60 opacity-55",
                                 )}
                               >
                                 <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold text-slate-600">
