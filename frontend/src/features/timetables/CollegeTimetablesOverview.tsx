@@ -23,7 +23,10 @@ import {
   Users,
   UserCheck,
   UserPlus,
+  RotateCcw,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { RevokeTimetableModal } from "./RevokeTimetableModal";
 import {
   AssignClassTeacherModal,
   type TargetSectionScope,
@@ -127,6 +130,8 @@ export function CollegeTimetablesOverview({
   onSelectClass,
   onSelectCollege,
 }: Props) {
+  const { hasAnyPermission } = useAuth();
+  const canRevoke = hasAnyPermission("timetable.publish", "timetable.edit");
   const [data, setData] = useState<TimetableOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -135,6 +140,7 @@ export function CollegeTimetablesOverview({
   const [expandedYearSems, setExpandedYearSems] = useState<Set<string>>(new Set());
   const [assignModalOpen, setAssignModalOpen] = useState(false);
   const [assignSection, setAssignSection] = useState<TargetSectionScope | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<{ planId: number; title: string } | null>(null);
 
   const loadOverview = async () => {
     setLoading(true);
@@ -1366,48 +1372,67 @@ export function CollegeTimetablesOverview({
                                                       </div>
                                                     </td>
                                                     <td className="py-2.5 px-3 text-right">
-                                                      {onSelectClass ? (
-                                                        <Button
-                                                          size="sm"
-                                                          variant="secondary"
-                                                          onClick={() =>
-                                                            onSelectClass({
-                                                              collegeId: col.collegeId,
-                                                              courseId: cls.courseId,
-                                                              branchId: cls.branchId,
-                                                              batch: cls.batch,
-                                                              year: cls.year,
-                                                              semester: cls.semester,
-                                                              section: cls.hasSections === false || !cls.section ? "all" : cls.section,
-                                                            })
-                                                          }
-                                                          className={`text-xs h-7.5 px-3 font-semibold cursor-pointer shadow-2xs transition-all ${
-                                                            cls.status === "published" && !cls.hasPendingDraft
-                                                              ? "bg-emerald-50/70 border-emerald-300 text-emerald-800 hover:bg-emerald-100 hover:border-emerald-400"
-                                                              : cls.status === "drafted" || cls.hasPendingDraft
-                                                              ? "bg-amber-50/70 border-amber-300 text-amber-900 hover:bg-amber-100 hover:border-amber-400"
-                                                              : "bg-indigo-50/70 border-indigo-300 text-indigo-900 hover:bg-indigo-100 hover:border-indigo-400"
-                                                          }`}
-                                                        >
-                                                          {cls.hasPendingDraft ? (
-                                                            <>
-                                                              Edit Draft v{cls.draftVersionNo ?? ""} <ArrowRight className="ml-1 h-3.5 w-3.5 text-amber-600" />
-                                                            </>
-                                                          ) : cls.status === "published" ? (
-                                                            <>
-                                                              Open Timetable <ArrowRight className="ml-1 h-3.5 w-3.5 text-emerald-600" />
-                                                            </>
-                                                          ) : cls.status === "drafted" ? (
-                                                            <>
-                                                              Edit Draft <ArrowRight className="ml-1 h-3.5 w-3.5 text-amber-600" />
-                                                            </>
-                                                          ) : (
-                                                            <>
-                                                              <PlusCircle className="mr-1 h-3.5 w-3.5 text-indigo-600" /> Configure Timetable
-                                                            </>
-                                                          )}
-                                                        </Button>
-                                                      ) : null}
+                                                      <div className="inline-flex items-center justify-end gap-1.5">
+                                                        {canRevoke && (cls.planId || cls.draftPlanId) ? (
+                                                          <Button
+                                                            size="sm"
+                                                            variant="secondary"
+                                                            onClick={() =>
+                                                              setRevokeTarget({
+                                                                planId: (cls.planId ?? cls.draftPlanId)!,
+                                                                title: `${cls.courseName} • ${cls.branchName} Y${cls.year} S${cls.semester}${cls.section ? ` (${cls.section})` : ""}`,
+                                                              })
+                                                            }
+                                                            className="text-xs h-7.5 px-2.5 font-semibold cursor-pointer border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-100 hover:border-rose-300"
+                                                            title="Revoke timetable or restore a version"
+                                                          >
+                                                            <RotateCcw className="mr-1 h-3 w-3" />
+                                                            Revoke
+                                                          </Button>
+                                                        ) : null}
+                                                        {onSelectClass ? (
+                                                          <Button
+                                                            size="sm"
+                                                            variant="secondary"
+                                                            onClick={() =>
+                                                              onSelectClass({
+                                                                collegeId: col.collegeId,
+                                                                courseId: cls.courseId,
+                                                                branchId: cls.branchId,
+                                                                batch: cls.batch,
+                                                                year: cls.year,
+                                                                semester: cls.semester,
+                                                                section: cls.hasSections === false || !cls.section ? "all" : cls.section,
+                                                              })
+                                                            }
+                                                            className={`text-xs h-7.5 px-3 font-semibold cursor-pointer shadow-2xs transition-all ${
+                                                              cls.status === "published" && !cls.hasPendingDraft
+                                                                ? "bg-emerald-50/70 border-emerald-300 text-emerald-800 hover:bg-emerald-100 hover:border-emerald-400"
+                                                                : cls.status === "drafted" || cls.hasPendingDraft
+                                                                ? "bg-amber-50/70 border-amber-300 text-amber-900 hover:bg-amber-100 hover:border-amber-400"
+                                                                : "bg-indigo-50/70 border-indigo-300 text-indigo-900 hover:bg-indigo-100 hover:border-indigo-400"
+                                                            }`}
+                                                          >
+                                                            {cls.hasPendingDraft ? (
+                                                              <>
+                                                                Edit Draft v{cls.draftVersionNo ?? ""} <ArrowRight className="ml-1 h-3.5 w-3.5 text-amber-600" />
+                                                              </>
+                                                            ) : cls.status === "published" ? (
+                                                              <>
+                                                                Open Timetable <ArrowRight className="ml-1 h-3.5 w-3.5 text-emerald-600" />
+                                                              </>
+                                                            ) : cls.status === "drafted" ? (
+                                                              <>
+                                                                Edit Draft <ArrowRight className="ml-1 h-3.5 w-3.5 text-amber-600" />
+                                                              </>
+                                                            ) : (
+                                                              <>
+                                                                <PlusCircle className="mr-1 h-3.5 w-3.5 text-indigo-600" /> Configure Timetable
+                                                              </>
+                                                            )}
+                                                          </Button>
+                                                        ) : null}
+                                                      </div>
                                                     </td>
                                                   </tr>
                                                 ))
@@ -1446,6 +1471,16 @@ export function CollegeTimetablesOverview({
           }}
         />
       )}
+
+      <RevokeTimetableModal
+        open={revokeTarget != null}
+        planId={revokeTarget?.planId ?? null}
+        title={revokeTarget?.title}
+        onClose={() => setRevokeTarget(null)}
+        onSuccess={() => {
+          void loadOverview();
+        }}
+      />
     </div>
   );
 }

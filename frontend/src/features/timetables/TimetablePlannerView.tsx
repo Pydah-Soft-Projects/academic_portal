@@ -28,6 +28,7 @@ import {
   Layers,
   Plus,
   Printer,
+  RotateCcw,
   Scale,
   Search,
   Send,
@@ -43,6 +44,7 @@ import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { AcademicFilterBar } from "@/components/layout/AcademicFilterBar";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { apiFetch } from "@/lib/api";
+import { RevokeTimetableModal } from "./RevokeTimetableModal";
 import { TimingEditorDrawer } from "@/features/timetables/TimingEditorDrawer";
 import { CombineSlotSelect } from "@/features/timetables/CombineSlotSelect";
 import { CombineSectionsModal } from "@/features/timetables/CombineSectionsModal";
@@ -1505,6 +1507,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
     Record<number, { subjectId: string; customLabel: string; hrmsEmployeeId: string }>
   >({});
   const [combineSubjectSearch, setCombineSubjectSearch] = useState("");
+  const [revokeOpen, setRevokeOpen] = useState(false);
 
   useEffect(() => {
     if (planner?.classTeacher !== undefined) {
@@ -3879,6 +3882,18 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                     Back to Draft
                   </Button>
                 ) : null}
+                {planner.context.planId && (canEdit || canPublish) ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setRevokeOpen(true)}
+                    className="border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 font-semibold gap-1.5"
+                    title="Revoke timetable or restore a specific version to Draft / Published"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Revoke
+                  </Button>
+                ) : null}
               </div>
               {planner.context.status === "draft" && (planner.context.versionNo ?? 1) > 1 ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-xs font-bold text-amber-900">
@@ -5622,6 +5637,32 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                 .join(" • ")
             : undefined
         }
+      />
+      <RevokeTimetableModal
+        open={revokeOpen}
+        planId={planner?.context.planId ?? null}
+        title={
+          planner?.context
+            ? [
+                planner.context.branch,
+                planner.context.year ? `Y${planner.context.year}` : null,
+                planner.context.semester ? `S${planner.context.semester}` : null,
+                planner.context.section ? `Sec ${planner.context.section}` : null,
+              ]
+                .filter(Boolean)
+                .join(" • ")
+            : undefined
+        }
+        onClose={() => setRevokeOpen(false)}
+        onSuccess={(res) => {
+          setViewPublishedOnly(false);
+          setInfo(
+            res.status === "draft"
+              ? `Version ${res.versionNo} moved to Draft.`
+              : `Version ${res.versionNo} published successfully.`,
+          );
+          void loadPlanner();
+        }}
       />
     </div>
   );

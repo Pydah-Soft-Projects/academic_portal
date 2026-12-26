@@ -19,15 +19,18 @@ import {
   getTimetablePlanScope,
   getTimetablePlanner,
   getTimetableOverview,
+  getTimetablePlanPreview,
   getTimetableVersions,
   getTimingTemplateForFilters,
   getTimetableRoster,
   listFacultyOptions,
   listSubjectsForPlanner,
   listTimetableReportRows,
+  listTimetableScopeVersions,
   listTimetableSections,
   publishTimetablePlan,
   reviewTimetablePlan,
+  revokeTimetablePlan,
   saveCombinedTimetable,
   saveTimetableDraft,
 } from "../services/timetables.service.js";
@@ -647,6 +650,84 @@ timetablesRouter.get("/:planId/versions", requirePermission("timetable.view"), a
   } catch (error) {
     const status = statusFromAuthzError(error);
     if (status === 401 || status === 403 || status === 404) {
+      res.status(status).json({ message: (error as Error).message || "Forbidden" });
+      return;
+    }
+    next(error);
+  }
+});
+
+timetablesRouter.get("/:planId/scope-versions", requirePermission("timetable.view"), async (req: AuthedRequest, res, next) => {
+  try {
+    await assertPlanInScope(req, Number(req.params.planId));
+    res.json(await listTimetableScopeVersions(Number(req.params.planId)));
+  } catch (error) {
+    const status = statusFromAuthzError(error);
+    if (status === 401 || status === 403 || status === 404) {
+      res.status(status).json({ message: (error as Error).message || "Forbidden" });
+      return;
+    }
+    next(error);
+  }
+});
+
+timetablesRouter.get("/:planId/preview", requirePermission("timetable.view"), async (req: AuthedRequest, res, next) => {
+  try {
+    await assertPlanInScope(req, Number(req.params.planId));
+    res.json(await getTimetablePlanPreview(Number(req.params.planId)));
+  } catch (error) {
+    const status = statusFromAuthzError(error);
+    if (status === 401 || status === 403 || status === 404) {
+      res.status(status).json({ message: (error as Error).message || "Forbidden" });
+      return;
+    }
+    next(error);
+  }
+});
+
+timetablesRouter.post("/:planId/revoke", requirePermission("timetable.publish", "timetable.edit"), async (req: AuthedRequest, res, next) => {
+  try {
+    const planId = Number(req.params.planId);
+    await assertPlanInScope(req, planId);
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const targetPlanId = body.targetPlanId != null ? Number(body.targetPlanId) : undefined;
+    if (targetPlanId != null && Number.isFinite(targetPlanId)) {
+      await assertPlanInScope(req, targetPlanId);
+    }
+
+    const rawStatus = String(body.targetStatus ?? "draft").trim().toLowerCase();
+    const targetStatus: "draft" | "published" = rawStatus === "published" ? "published" : "draft";
+    const reason = typeof body.reason === "string" ? body.reason.trim() : null;
+
+    const result = await revokeTimetablePlan({
+      planId,
+      targetPlanId: targetPlanId ?? null,
+      targetStatus,
+      reason,
+      actorUserId: req.authUser?.id ?? null,
+      ipAddress: req.ip,
+    });
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      action: targetStatus === "published" ? "timetable.revoked_to_published" : "timetable.revoked_to_draft",
+      entityType: "ap_timetable_plans",
+      entityId: result.planId,
+      newValue: {
+        fromPlanId: planId,
+        targetPlanId: result.planId,
+        versionNo: result.versionNo,
+        status: result.status,
+        reason,
+      },
+      ipAddress: req.ip,
+    });
+
+    res.json(result);
+  } catch (error) {
+    const status = statusFromAuthzError(error);
+    if (status === 400 || status === 401 || status === 403 || status === 404) {
       res.status(status).json({ message: (error as Error).message || "Forbidden" });
       return;
     }

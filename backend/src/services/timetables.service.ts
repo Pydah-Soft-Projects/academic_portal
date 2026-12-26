@@ -3015,6 +3015,400 @@ export async function getTimetableVersions(planId: number) {
   return rows;
 }
 
+export async function listTimetableScopeVersions(planId: number) {
+  const plans = await queryAcademic<PlanRow[]>(
+    `SELECT * FROM ap_timetable_plans WHERE id = ? LIMIT 1`,
+    [planId],
+  );
+  const plan = plans[0];
+  if (!plan) {
+    throw Object.assign(new Error("Timetable plan not found"), { status: 404 });
+  }
+
+  const rows = await queryAcademic<
+    (PlanRow & { entry_count: number })[]
+  >(
+    `
+    SELECT
+      p.*,
+      (SELECT COUNT(*) FROM ap_timetable_entries e WHERE e.plan_id = p.id) AS entry_count
+    FROM ap_timetable_plans p
+    WHERE p.academic_year_label = ?
+      AND p.college_id = ?
+      AND p.course_id = ?
+      AND p.branch_id = ?
+      AND p.batch = ?
+      AND p.year_of_study <=> ?
+      AND p.semester_number = ?
+      AND ((? IS NULL AND (p.section_name IS NULL OR p.section_name = '')) OR p.section_name = ?)
+    ORDER BY p.version_no DESC, p.id DESC
+    `,
+    [
+      plan.academic_year_label,
+      plan.college_id,
+      plan.course_id,
+      plan.branch_id,
+      plan.batch,
+      plan.year_of_study,
+      plan.semester_number,
+      plan.section_name,
+      plan.section_name,
+    ],
+  );
+
+  return {
+    scope: {
+      academicYear: plan.academic_year_label,
+      collegeId: Number(plan.college_id),
+      courseId: Number(plan.course_id),
+      branchId: Number(plan.branch_id),
+      batch: plan.batch,
+      year: plan.year_of_study != null ? Number(plan.year_of_study) : null,
+      semester: Number(plan.semester_number),
+      section: plan.section_name ?? null,
+    },
+    versions: rows.map((row) => ({
+      planId: Number(row.id),
+      versionNo: Number(row.version_no ?? 1),
+      status: String(row.status),
+      entryCount: Number(row.entry_count ?? 0),
+      publishedAt: row.published_at ? String(row.published_at) : null,
+      updatedAt: row.updated_at ? String(row.updated_at) : null,
+      createdAt: row.created_at ? String(row.created_at) : null,
+    })),
+  };
+}
+
+export async function getTimetablePlanPreview(planId: number) {
+  const plans = await queryAcademic<PlanRow[]>(
+    `SELECT * FROM ap_timetable_plans WHERE id = ? LIMIT 1`,
+    [planId],
+  );
+  const plan = plans[0];
+  if (!plan) {
+    throw Object.assign(new Error("Timetable plan not found"), { status: 404 });
+  }
+
+  const timingSlots = plan.timing_template_id
+    ? await listTimingSlots(plan.timing_template_id)
+    : [];
+  const entries = await loadEntries(planId);
+
+  const DAY_ORDER = ["MON", "TUE", "WED", "THUR", "FRI", "SAT"] as const;
+  const DAY_LABELS: Record<string, string> = {
+    MON: "Monday",
+    TUE: "Tuesday",
+    WED: "Wednesday",
+    THUR: "Thursday",
+    FRI: "Friday",
+    SAT: "Saturday",
+    SUN: "Sunday",
+  };
+  const daySet = new Set(timingSlots.map((s) => String(s.dayOfWeek)));
+  const days = DAY_ORDER.filter((d) => daySet.has(d));
+  const effectiveDays = days.length > 0 ? [...days] : [...DAY_ORDER];
+
+  const firstDay = effectiveDays[0] ?? "MON";
+  const headerSlots = timingSlots
+    .filter((s) => String(s.dayOfWeek) === firstDay)
+    .sort((a, b) => Number(a.slotOrder) - Number(b.slotOrder))
+    .map((s) => ({
+      id: Number(s.id),
+      label: String(s.label),
+      startTime: String(s.startTime).slice(0, 5),
+      endTime: String(s.endTime).slice(0, 5),
+      slotType: String(s.slotType || "CLASS"),
+      isBreak:
+        !s.isAssignable ||
+        ["BREAK", "LUNCH"].includes(String(s.slotType || "").toUpperCase()),
+    }));
+
+  return {
+    planId: Number(plan.id),
+    versionNo: Number(plan.version_no ?? 1),
+    status: String(plan.status),
+    days: effectiveDays.map((d) => DAY_LABELS[d] ?? d),
+    dayCodes: effectiveDays,
+    headerSlots,
+    slots: timingSlots.map((s) => ({
+      id: Number(s.id),
+      dayOfWeek: String(s.dayOfWeek),
+      dayLabel: String(s.dayLabel || DAY_LABELS[String(s.dayOfWeek)] || s.dayOfWeek),
+      label: String(s.label),
+      startTime: String(s.startTime).slice(0, 5),
+      endTime: String(s.endTime).slice(0, 5),
+      slotType: String(s.slotType || "CLASS"),
+      isBreak:
+        !s.isAssignable ||
+        ["BREAK", "LUNCH"].includes(String(s.slotType || "").toUpperCase()),
+    })),
+    entries: entries.map((e) => ({
+      id: Number(e.id),
+      timingSlotId: Number(e.timing_slot_id),
+      dayOfWeek: String(e.day_of_week),
+      subjectId: e.subject_id != null ? Number(e.subject_id) : null,
+      subjectCode: e.subject_code ?? null,
+      subjectName: e.subject_name ?? null,
+      customLabel: e.custom_label ?? null,
+      periodType: String(e.period_type || "subject"),
+      batchLabel: e.batch_label ?? null,
+      facultyName: e.faculty_name ?? null,
+      isCombined: Boolean(e.is_combined),
+    })),
+  };
+}
+
+export async function revokeTimetablePlan(input: {
+  planId: number;
+  targetPlanId?: number | null;
+  targetStatus: "draft" | "published";
+  reason?: string | null;
+  actorUserId?: number | null;
+  ipAddress?: string | null;
+}) {
+  const basePlans = await queryAcademic<PlanRow[]>(
+    `SELECT * FROM ap_timetable_plans WHERE id = ? LIMIT 1`,
+    [input.planId],
+  );
+  const basePlan = basePlans[0];
+  if (!basePlan) {
+    throw Object.assign(new Error("Timetable plan not found"), { status: 404 });
+  }
+
+  const targetPlanId = input.targetPlanId ?? input.planId;
+  const targetPlans = await queryAcademic<PlanRow[]>(
+    `SELECT * FROM ap_timetable_plans WHERE id = ? LIMIT 1`,
+    [targetPlanId],
+  );
+  const targetPlan = targetPlans[0];
+  if (!targetPlan) {
+    throw Object.assign(new Error("Selected timetable version not found"), { status: 404 });
+  }
+
+  const sameScope =
+    targetPlan.academic_year_label === basePlan.academic_year_label &&
+    Number(targetPlan.college_id) === Number(basePlan.college_id) &&
+    Number(targetPlan.course_id) === Number(basePlan.course_id) &&
+    Number(targetPlan.branch_id) === Number(basePlan.branch_id) &&
+    targetPlan.batch === basePlan.batch &&
+    (targetPlan.year_of_study ?? null) === (basePlan.year_of_study ?? null) &&
+    Number(targetPlan.semester_number) === Number(basePlan.semester_number) &&
+    (targetPlan.section_name || null) === (basePlan.section_name || null);
+
+  if (!sameScope) {
+    throw Object.assign(new Error("Selected version does not belong to this timetable"), {
+      status: 400,
+    });
+  }
+
+  const reason = input.reason?.trim() || null;
+
+  const result = await withAcademicTransaction(async (conn) => {
+    if (input.targetStatus === "draft") {
+      // Mark any currently published plans in this scope as superseded
+      await conn.execute(
+        `
+        UPDATE ap_timetable_plans
+        SET status = 'superseded'
+        WHERE academic_year_label = ?
+          AND college_id = ?
+          AND course_id = ?
+          AND branch_id = ?
+          AND batch = ?
+          AND year_of_study <=> ?
+          AND semester_number = ?
+          AND ((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)
+          AND status = 'published'
+          AND id <> ?
+        `,
+        [
+          targetPlan.academic_year_label,
+          targetPlan.college_id,
+          targetPlan.course_id,
+          targetPlan.branch_id,
+          targetPlan.batch,
+          targetPlan.year_of_study,
+          targetPlan.semester_number,
+          targetPlan.section_name,
+          targetPlan.section_name,
+          targetPlanId,
+        ],
+      );
+
+      // Archive any other active drafts so the selected version becomes the single active draft
+      await conn.execute(
+        `
+        UPDATE ap_timetable_plans
+        SET status = 'archived'
+        WHERE academic_year_label = ?
+          AND college_id = ?
+          AND course_id = ?
+          AND branch_id = ?
+          AND batch = ?
+          AND year_of_study <=> ?
+          AND semester_number = ?
+          AND ((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)
+          AND status IN ('draft', 'in_review')
+          AND id <> ?
+        `,
+        [
+          targetPlan.academic_year_label,
+          targetPlan.college_id,
+          targetPlan.course_id,
+          targetPlan.branch_id,
+          targetPlan.batch,
+          targetPlan.year_of_study,
+          targetPlan.semester_number,
+          targetPlan.section_name,
+          targetPlan.section_name,
+          targetPlanId,
+        ],
+      );
+
+      await conn.execute(
+        `
+        UPDATE ap_timetable_plans
+        SET status = 'draft', published_at = NULL
+        WHERE id = ?
+        `,
+        [targetPlanId],
+      );
+
+      // Cancel unposted scheduled sessions for all non-published plans in this scope
+      await conn.execute(
+        `
+        UPDATE ap_class_sessions cs
+        INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+        SET cs.status = 'cancelled'
+        WHERE p.academic_year_label = ?
+          AND p.college_id = ?
+          AND p.course_id = ?
+          AND p.branch_id = ?
+          AND p.batch = ?
+          AND p.year_of_study <=> ?
+          AND p.semester_number = ?
+          AND ((? IS NULL AND (p.section_name IS NULL OR p.section_name = '')) OR p.section_name = ?)
+          AND p.status <> 'published'
+          AND cs.status = 'scheduled'
+          AND NOT EXISTS (
+            SELECT 1 FROM ap_attendance_posts ap WHERE ap.class_session_id = cs.id
+          )
+        `,
+        [
+          targetPlan.academic_year_label,
+          targetPlan.college_id,
+          targetPlan.course_id,
+          targetPlan.branch_id,
+          targetPlan.batch,
+          targetPlan.year_of_study,
+          targetPlan.semester_number,
+          targetPlan.section_name,
+          targetPlan.section_name,
+        ],
+      );
+
+      await writeVersion(
+        conn,
+        targetPlanId,
+        "revoked_to_draft",
+        {
+          fromPlanId: input.planId,
+          actorUserId: input.actorUserId ?? null,
+          reason,
+        },
+        reason || "Revoked to draft",
+      );
+
+      return {
+        planId: targetPlanId,
+        versionNo: Number(targetPlan.version_no ?? 1),
+        status: "draft" as const,
+      };
+    }
+
+    // targetStatus === "published": mark other published plans as superseded and publish selected version
+    await conn.execute(
+      `
+      UPDATE ap_timetable_plans
+      SET status = 'superseded'
+      WHERE academic_year_label = ?
+        AND college_id = ?
+        AND course_id = ?
+        AND branch_id = ?
+        AND batch = ?
+        AND year_of_study <=> ?
+        AND semester_number = ?
+        AND ((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)
+        AND status = 'published'
+        AND id <> ?
+      `,
+      [
+        targetPlan.academic_year_label,
+        targetPlan.college_id,
+        targetPlan.course_id,
+        targetPlan.branch_id,
+        targetPlan.batch,
+        targetPlan.year_of_study,
+        targetPlan.semester_number,
+        targetPlan.section_name,
+        targetPlan.section_name,
+        targetPlanId,
+      ],
+    );
+
+    await conn.execute(
+      `
+      UPDATE ap_class_sessions cs
+      INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      SET cs.status = 'cancelled'
+      WHERE p.status = 'superseded'
+        AND cs.status = 'scheduled'
+        AND NOT EXISTS (
+          SELECT 1 FROM ap_attendance_posts ap WHERE ap.class_session_id = cs.id
+        )
+      `,
+    );
+
+    await conn.execute(
+      `
+      UPDATE ap_timetable_plans
+      SET status = 'published', published_at = NOW()
+      WHERE id = ?
+      `,
+      [targetPlanId],
+    );
+
+    await writeVersion(
+      conn,
+      targetPlanId,
+      "republished",
+      {
+        fromPlanId: input.planId,
+        actorUserId: input.actorUserId ?? null,
+        reason,
+      },
+      reason || `Version ${targetPlan.version_no ?? 1} published via revoke`,
+    );
+
+    return {
+      planId: targetPlanId,
+      versionNo: Number(targetPlan.version_no ?? 1),
+      status: "published" as const,
+    };
+  });
+
+  if (result.status === "published") {
+    try {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      await ensureSessionsForDate(todayIso, { publishedTimetablePlanId: result.planId });
+    } catch (err) {
+      console.warn("Could not generate class sessions after timetable republish", err);
+    }
+  }
+
+  return result;
+}
+
 export async function copyTimetablePlan(input: {
   sourcePlanId: number;
   target: {
