@@ -515,6 +515,7 @@ export async function listSubjectsForPlanner(filters: TimetablePlannerFilters) {
       code: string;
       name: string;
       type: string;
+      credits: number | null;
       semester: number | null;
       yearOfStudy: number | null;
       branchName: string | null;
@@ -531,6 +532,7 @@ export async function listSubjectsForPlanner(filters: TimetablePlannerFilters) {
       s.code,
       s.name,
       s.type,
+      s.credits,
       sme.semester,
       sme.yearOfStudy,
       sme.branchName,
@@ -555,6 +557,7 @@ export async function listSubjectsForPlanner(filters: TimetablePlannerFilters) {
     code: string;
     name: string;
     type: string;
+    credits: number | null;
     semester: number | null;
     year: number | null;
     branch: string | null;
@@ -574,6 +577,7 @@ export async function listSubjectsForPlanner(filters: TimetablePlannerFilters) {
       code: row.code,
       name: row.name,
       type: row.type,
+      credits: row.credits != null ? Number(row.credits) : null,
       semester: row.semester,
       year: row.yearOfStudy,
       branch: row.branchName,
@@ -4087,6 +4091,7 @@ export async function getCombinedSubjects(filters: {
       code: string;
       name: string;
       type: string;
+      credits: number | null;
       semester: number | null;
       yearOfStudy: number | null;
       branchId: number;
@@ -4099,6 +4104,7 @@ export async function getCombinedSubjects(filters: {
       s.code,
       s.name,
       s.type,
+      s.credits,
       sme.semester,
       sme.yearOfStudy,
       sme.branchId,
@@ -4119,6 +4125,7 @@ export async function getCombinedSubjects(filters: {
       code: string;
       name: string;
       type: string;
+      credits: number | null;
       semester: number | null;
       year: number | null;
       branchIds: number[];
@@ -4135,6 +4142,7 @@ export async function getCombinedSubjects(filters: {
         code: r.code,
         name: r.name,
         type: r.type,
+        credits: null,
         semester: r.semester,
         year: r.yearOfStudy,
         branchIds: [r.branchId],
@@ -6085,11 +6093,8 @@ export async function getSandboxOverview(input: { targets: SandboxTargetInput[] 
           year,
         })) ?? "";
     }
-    if (!batch && academicYear) {
-      batch = year ? String(Number(academicYear.slice(0, 4)) - (year - 1)) : academicYear.slice(0, 4);
-    }
 
-    const [timing, subjects, plan, outerPublishedPlan] = await Promise.all([
+    const [timing, initialSubjects, plan, initialOuterPublishedPlan] = await Promise.all([
       getActiveTimingForContext({ collegeId, academicYear, semester }),
       listSubjectsForPlanner({
         collegeId,
@@ -6099,6 +6104,7 @@ export async function getSandboxOverview(input: { targets: SandboxTargetInput[] 
         batch: batch || undefined,
         year: year ?? undefined,
         semester,
+        section: section ?? undefined,
       }),
       findPlan({
         collegeId,
@@ -6126,10 +6132,59 @@ export async function getSandboxOverview(input: { targets: SandboxTargetInput[] 
       ),
     ]);
 
-    const [entries, outerPublishedEntries] = await Promise.all([
+    let subjects = initialSubjects;
+    if (subjects.length === 0) {
+      // Fallback: try without batch/section filter so master subjects for the course/branch/year/sem are still shown
+      subjects = await listSubjectsForPlanner({
+        collegeId,
+        courseId,
+        branchId,
+        year: year ?? undefined,
+        semester,
+      });
+    }
+    if (subjects.length === 0) {
+      // Second fallback: try without year filter in case mapping uses cumulative semester (e.g. sem 6 instead of Y3 S2)
+      subjects = await listSubjectsForPlanner({
+        collegeId,
+        courseId,
+        branchId,
+      });
+    }
+
+    let outerPublishedPlan = initialOuterPublishedPlan;
+    if (!outerPublishedPlan && batch) {
+      outerPublishedPlan = await findPublishedPlanForScope(
+        {
+          academic_year_label: academicYear,
+          college_id: collegeId,
+          course_id: courseId,
+          branch_id: branchId,
+          batch: "",
+          year,
+          semester_number: semester,
+          section_name: section,
+        },
+        false,
+      );
+    }
+
+    const [entries, outerPublishedEntries, semRangeMap] = await Promise.all([
       plan ? loadEntries(plan.id) : Promise.resolve([]),
       outerPublishedPlan ? loadEntries(outerPublishedPlan.id) : Promise.resolve([]),
+      loadSemesterDateRangesForPlans([
+        {
+          id: 1,
+          college_id: collegeId,
+          course_id: courseId,
+          academic_year_label: academicYear,
+          batch: batch || null,
+          year_of_study: year,
+          semester_number: semester,
+        },
+      ]).catch(() => new Map<number, SemesterDateRange>()),
     ]);
+    const semesterDates = semRangeMap.get(1) ?? { startDate: null, endDate: null };
 
     const mapEntries = (rows: EntryRow[]) =>
       rows.map((e) => ({
@@ -6167,6 +6222,7 @@ export async function getSandboxOverview(input: { targets: SandboxTargetInput[] 
           }
         : null,
       subjects,
+      semesterDates,
       plan: plan
         ? {
             id: Number(plan.id),

@@ -52,6 +52,7 @@ type SandboxSubject = {
   code: string;
   name: string;
   type: string;
+  credits?: number | null;
 };
 
 type FacultyOption = {
@@ -98,6 +99,7 @@ type SandboxTargetLoaded = {
     slots: TimingSlot[];
   } | null;
   subjects: SandboxSubject[];
+  semesterDates?: { startDate: string | null; endDate: string | null };
   plan: {
     id: number;
     status: string;
@@ -121,6 +123,49 @@ type SandboxOverlap = {
   timeRange: string;
   subjectLabel: string;
 };
+
+const SPECIAL_PERIOD_SUGGESTIONS = ["Library", "Sports"] as const;
+
+const SUBJECT_SPECIAL_CLASSES = [
+  { value: "__special__Aptitude", label: "Aptitude" },
+  { value: "__special__Soft Skills", label: "Soft Skills" },
+] as const;
+
+function resolveSpecialSubjectLabel(subjectValue: string): string | null {
+  const found = SUBJECT_SPECIAL_CLASSES.find((s) => s.value === subjectValue);
+  return found ? found.label : null;
+}
+
+function toSpecialSubjectValue(customLabel: string | null | undefined): string | null {
+  const norm = (customLabel || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (norm === "aptitude" || norm === "crt") return "__special__Aptitude";
+  if (norm === "softskills" || norm === "softskill") return "__special__Soft Skills";
+  return null;
+}
+
+function getSpecialSlotConflict(item: {
+  subjectId?: number | null;
+  customLabel?: string | null;
+  hrmsEmployeeId?: string | null;
+  facultyName?: string | null;
+}): string | null {
+  if (item.subjectId || !item.customLabel) return null;
+  const raw = item.customLabel.trim();
+  if (!raw) return null;
+  const norm = raw.toLowerCase().replace(/\s+/g, "");
+  const hasFaculty = Boolean(item.hrmsEmployeeId?.trim() || item.facultyName?.trim());
+
+  if (norm === "library" || norm === "sports") {
+    return hasFaculty ? `Remove faculty from "${raw}" (no faculty needed for Library / Sports)` : null;
+  }
+  if (norm === "aptitude" || norm === "softskills" || norm === "softskill") {
+    return !hasFaculty ? `Assign faculty for "${raw}"` : null;
+  }
+  if (norm === "crt") {
+    return `Update legacy "CRT" slot to "Aptitude" (with faculty)`;
+  }
+  return `Invalid special period "${raw}" — update to Library/Sports (no faculty) or a Subject / Aptitude / Soft Skills (with faculty)`;
+}
 
 function parseMinutes(t: string | undefined | null): number {
   if (!t) return 0;
@@ -166,7 +211,7 @@ export function TimetableSandboxView() {
     slot: TimingSlot;
   } | null>(null);
   const [slotMode, setSlotMode] = useState<"subject" | "custom">("subject");
-  const [slotSubjectId, setSlotSubjectId] = useState<number | "">("");
+  const [slotSubjectId, setSlotSubjectId] = useState<string>("");
   const [slotFacultySearch, setSlotFacultySearch] = useState("");
   const [slotHrmsId, setSlotHrmsId] = useState("");
   const [slotFacultyName, setSlotFacultyName] = useState("");
@@ -322,6 +367,7 @@ export function TimetableSandboxView() {
           key: string;
           timing: SandboxTargetLoaded["timing"];
           subjects: SandboxSubject[];
+          semesterDates?: { startDate: string | null; endDate: string | null };
           plan: {
             id: number;
             status: string;
@@ -365,6 +411,7 @@ export function TimetableSandboxView() {
           key: item.key,
           timing: item.timing,
           subjects: item.subjects ?? [],
+          semesterDates: item.semesterDates ?? { startDate: null, endDate: null },
           plan: item.plan
             ? {
                 id: item.plan.id,
@@ -508,7 +555,7 @@ export function TimetableSandboxView() {
                 facultyName: a.facultyName || a.hrmsEmployeeId,
                 hrmsEmployeeId: a.hrmsEmployeeId,
                 timeRange: `${String(slotB.startTime).slice(0, 5)}-${String(slotB.endTime).slice(0, 5)}`,
-                subjectLabel: b.subjectCode || b.subjectName || b.customLabel || "Class",
+                subjectLabel: b.subjectName || b.subjectCode || b.customLabel || "Class",
               });
               map.set(cellKey, list);
             }
@@ -519,13 +566,108 @@ export function TimetableSandboxView() {
     return map;
   }, [targets, loadedMap, assignmentsByTarget, targetLabel]);
 
-  const totalSandboxOverlaps = useMemo(() => {
-    let count = 0;
-    for (const list of sandboxOverlapsByCell.values()) {
-      count += list.length;
+  const { sandboxOverlapIssues, specialValidationIssues } = useMemo(() => {
+    const overlapIssues: Array<{
+      id: string;
+      dayOfWeek: string;
+      facultyName: string;
+      hrmsEmployeeId: string;
+      keyA: string;
+      labelA: string;
+      timeA: string;
+      subjectA: string;
+      keyB: string;
+      labelB: string;
+      timeB: string;
+      subjectB: string;
+    }> = [];
+    const seenPairs = new Set<string>();
+
+    for (let i = 0; i < targets.length; i++) {
+      const tA = targets[i]!;
+      const slotsA = loadedMap[tA.key]?.timing?.slots ?? [];
+      const slotMapA = new Map(slotsA.map((s) => [s.id, s]));
+      const entriesA = assignmentsByTarget[tA.key] ?? [];
+
+      for (const a of entriesA) {
+        if (!a.hrmsEmployeeId) continue;
+        const slotA = slotMapA.get(a.timingSlotId);
+        if (!slotA) continue;
+        const startA = parseMinutes(slotA.startTime);
+        const endA = parseMinutes(slotA.endTime);
+
+        for (let j = i + 1; j < targets.length; j++) {
+          const tB = targets[j]!;
+          const slotsB = loadedMap[tB.key]?.timing?.slots ?? [];
+          const slotMapB = new Map(slotsB.map((s) => [s.id, s]));
+          const entriesB = assignmentsByTarget[tB.key] ?? [];
+
+          for (const b of entriesB) {
+            if (b.dayOfWeek !== a.dayOfWeek || b.hrmsEmployeeId !== a.hrmsEmployeeId) continue;
+            const slotB = slotMapB.get(b.timingSlotId);
+            if (!slotB) continue;
+            const startB = parseMinutes(slotB.startTime);
+            const endB = parseMinutes(slotB.endTime);
+            if (startA < endB && startB < endA) {
+              const pairId = `${tA.key}|${a.dayOfWeek}|${a.timingSlotId}__${tB.key}|${b.timingSlotId}|${a.hrmsEmployeeId}`;
+              if (seenPairs.has(pairId)) continue;
+              seenPairs.add(pairId);
+              overlapIssues.push({
+                id: pairId,
+                dayOfWeek: a.dayOfWeek,
+                facultyName: a.facultyName || a.hrmsEmployeeId,
+                hrmsEmployeeId: a.hrmsEmployeeId,
+                keyA: tA.key,
+                labelA: targetLabel(tA),
+                timeA: `${String(slotA.startTime).slice(0, 5)}–${String(slotA.endTime).slice(0, 5)}`,
+                subjectA: a.customLabel || a.subjectName || a.subjectCode || "Class",
+                keyB: tB.key,
+                labelB: targetLabel(tB),
+                timeB: `${String(slotB.startTime).slice(0, 5)}–${String(slotB.endTime).slice(0, 5)}`,
+                subjectB: b.customLabel || b.subjectName || b.subjectCode || "Class",
+              });
+            }
+          }
+        }
+      }
     }
-    return Math.floor(count / 2);
-  }, [sandboxOverlapsByCell]);
+
+    const specialIssues: Array<{
+      id: string;
+      targetKey: string;
+      targetLabel: string;
+      dayOfWeek: string;
+      slotLabel: string;
+      message: string;
+    }> = [];
+    for (const t of targets) {
+      const slots = loadedMap[t.key]?.timing?.slots ?? [];
+      const slotMap = new Map(slots.map((s) => [s.id, s]));
+      for (const entry of assignmentsByTarget[t.key] ?? []) {
+        const msg = getSpecialSlotConflict(entry);
+        if (msg) {
+          const sl = slotMap.get(entry.timingSlotId);
+          specialIssues.push({
+            id: `${t.key}|${entry.dayOfWeek}|${entry.timingSlotId}`,
+            targetKey: t.key,
+            targetLabel: targetLabel(t),
+            dayOfWeek: entry.dayOfWeek,
+            slotLabel: sl
+              ? `${timingSlotDisplayLabel(sl)} (${String(sl.startTime).slice(0, 5)}–${String(sl.endTime).slice(0, 5)})`
+              : `Slot ${entry.timingSlotId}`,
+            message: msg,
+          });
+        }
+      }
+    }
+
+    return { sandboxOverlapIssues: overlapIssues, specialValidationIssues: specialIssues };
+  }, [targets, loadedMap, assignmentsByTarget, targetLabel]);
+
+  const totalSandboxOverlaps = sandboxOverlapIssues.length;
+  const totalSpecialIssues = specialValidationIssues.length;
+  const totalValidationIssues = totalSandboxOverlaps + totalSpecialIssues;
+  const canPublishSandbox = targets.length >= 2 && totalSpecialIssues === 0;
 
   // Modal live sandbox-only overlap check for the currently selected faculty
   const modalSandboxOverlaps = useMemo(() => {
@@ -551,7 +693,7 @@ export function TimetableSandboxView() {
             facultyName: slotFacultyName || slotHrmsId,
             hrmsEmployeeId: slotHrmsId,
             timeRange: `${String(slotB.startTime).slice(0, 5)}-${String(slotB.endTime).slice(0, 5)}`,
-            subjectLabel: b.subjectCode || b.subjectName || b.customLabel || "Class",
+            subjectLabel: b.subjectName || b.subjectCode || b.customLabel || "Class",
           });
         }
       }
@@ -579,15 +721,29 @@ export function TimetableSandboxView() {
     setEditingCell({ targetKey, dayOfWeek, slot });
     if (existing) {
       if (existing.customLabel && !existing.subjectId) {
-        setSlotMode("custom");
-        setSlotCustomLabel(existing.customLabel);
-        setSlotSubjectId("");
-        setSlotHrmsId("");
-        setSlotFacultyName("");
-        setSlotFacultySearch("");
+        const specialSubjectVal = toSpecialSubjectValue(existing.customLabel);
+        if (specialSubjectVal) {
+          setSlotMode("subject");
+          setSlotSubjectId(specialSubjectVal);
+          setSlotHrmsId(existing.hrmsEmployeeId);
+          setSlotFacultyName(existing.facultyName);
+          setSlotFacultySearch(existing.facultyName ? `${existing.facultyName} (${existing.hrmsEmployeeId})` : "");
+          setSlotCustomLabel("");
+        } else {
+          setSlotMode("custom");
+          setSlotCustomLabel(
+            existing.customLabel === "Library" || existing.customLabel === "Sports"
+              ? existing.customLabel
+              : "Library",
+          );
+          setSlotSubjectId("");
+          setSlotHrmsId("");
+          setSlotFacultyName("");
+          setSlotFacultySearch("");
+        }
       } else {
         setSlotMode("subject");
-        setSlotSubjectId(existing.subjectId ?? "");
+        setSlotSubjectId(existing.subjectId != null ? String(existing.subjectId) : "");
         setSlotHrmsId(existing.hrmsEmployeeId);
         setSlotFacultyName(existing.facultyName);
         setSlotFacultySearch(existing.facultyName ? `${existing.facultyName} (${existing.hrmsEmployeeId})` : "");
@@ -603,7 +759,7 @@ export function TimetableSandboxView() {
       setSlotFacultySearch("");
       setSlotRoom("");
       setSlotBatch("");
-      setSlotCustomLabel("");
+      setSlotCustomLabel("Library");
     }
   };
 
@@ -614,7 +770,7 @@ export function TimetableSandboxView() {
 
     let nextEntry: SandboxAssignment | null = null;
     if (slotMode === "custom") {
-      if (!slotCustomLabel.trim()) return;
+      if (!SPECIAL_PERIOD_SUGGESTIONS.some((s) => s.toLowerCase() === slotCustomLabel.trim().toLowerCase())) return;
       nextEntry = {
         dayOfWeek,
         timingSlotId: slot.id,
@@ -629,22 +785,40 @@ export function TimetableSandboxView() {
         customLabel: slotCustomLabel.trim(),
       };
     } else {
-      const subj = loaded?.subjects.find((s) => s.id === Number(slotSubjectId));
-      if (!subj || !slotHrmsId) return;
-      const isLab = String(subj.type || "").toLowerCase().includes("lab");
-      nextEntry = {
-        dayOfWeek,
-        timingSlotId: slot.id,
-        subjectId: subj.id,
-        subjectCode: subj.code,
-        subjectName: subj.name,
-        entryType: isLab ? "lab" : "theory",
-        hrmsEmployeeId: slotHrmsId,
-        facultyName: slotFacultyName,
-        roomLabel: slotRoom.trim(),
-        batchLabel: slotBatch.trim(),
-        customLabel: "",
-      };
+      const specialLabel = resolveSpecialSubjectLabel(slotSubjectId);
+      if (specialLabel) {
+        if (!slotHrmsId) return;
+        nextEntry = {
+          dayOfWeek,
+          timingSlotId: slot.id,
+          subjectId: null,
+          subjectCode: "",
+          subjectName: "",
+          entryType: "other",
+          hrmsEmployeeId: slotHrmsId,
+          facultyName: slotFacultyName,
+          roomLabel: slotRoom.trim(),
+          batchLabel: slotBatch.trim(),
+          customLabel: specialLabel,
+        };
+      } else {
+        const subj = loaded?.subjects.find((s) => String(s.id) === slotSubjectId);
+        if (!subj || !slotHrmsId) return;
+        const isLab = String(subj.type || "").toLowerCase().includes("lab");
+        nextEntry = {
+          dayOfWeek,
+          timingSlotId: slot.id,
+          subjectId: subj.id,
+          subjectCode: subj.code,
+          subjectName: subj.name,
+          entryType: isLab ? "lab" : "theory",
+          hrmsEmployeeId: slotHrmsId,
+          facultyName: slotFacultyName,
+          roomLabel: slotRoom.trim(),
+          batchLabel: slotBatch.trim(),
+          customLabel: "",
+        };
+      }
     }
 
     setAssignmentsByTarget((prev) => {
@@ -753,11 +927,99 @@ export function TimetableSandboxView() {
     const slots = activeLoaded?.timing?.slots ?? [];
     const uniqueOrders = new Map<string, TimingSlot>();
     for (const s of slots) {
+      if (isNonClassTimingSlot(s) || !s.isAssignable) continue;
       const k = `${s.startTime}-${s.endTime}-${s.label}`;
       if (!uniqueOrders.has(k)) uniqueOrders.set(k, s);
     }
     return [...uniqueOrders.values()];
   }, [activeLoaded]);
+
+  const activeAllocationsSummary = useMemo(() => {
+    if (!activeTarget || !activeLoaded) return [];
+    const entries = assignmentsByTarget[activeTarget.key] ?? [];
+    const subjectMap = new Map<number, SandboxSubject>();
+    for (const s of activeLoaded.subjects) subjectMap.set(s.id, s);
+
+    type AllocRow = {
+      key: string;
+      subjectName: string;
+      subjectCode: string;
+      credits: number | null;
+      facultyName: string;
+      batchLabel: string;
+      weeklyPeriods: number;
+      dayCounts: Record<string, number>;
+    };
+    const grouped = new Map<string, AllocRow>();
+
+    for (const e of entries) {
+      const subj = e.subjectId != null ? subjectMap.get(e.subjectId) : undefined;
+      const subjectName = e.customLabel || subj?.name || e.subjectName || e.subjectCode || "Class";
+      const subjectCode = subj?.code || e.subjectCode || "";
+      const credits = subj?.credits != null ? Number(subj.credits) : null;
+      const facultyName = e.facultyName || "—";
+      const batchLabel = e.batchLabel || "";
+      const gKey = `${e.subjectId ?? e.customLabel}|${facultyName}|${batchLabel}`;
+
+      let row = grouped.get(gKey);
+      if (!row) {
+        row = {
+          key: gKey,
+          subjectName,
+          subjectCode,
+          credits,
+          facultyName,
+          batchLabel,
+          weeklyPeriods: 0,
+          dayCounts: {},
+        };
+        grouped.set(gKey, row);
+      }
+      row.weeklyPeriods += 1;
+      row.dayCounts[e.dayOfWeek] = (row.dayCounts[e.dayOfWeek] ?? 0) + 1;
+    }
+
+    const startIso = activeLoaded.semesterDates?.startDate ?? null;
+    const endIso = activeLoaded.semesterDates?.endDate ?? null;
+    const hasSemDates = Boolean(startIso && endIso && startIso <= endIso);
+    const jsDayToCode: Record<number, string> = {
+      1: "MON",
+      2: "TUE",
+      3: "WED",
+      4: "THUR",
+      5: "FRI",
+      6: "SAT",
+    };
+
+    return Array.from(grouped.values())
+      .map((row) => {
+        let givenHours = row.weeklyPeriods * 16;
+        let isEstimated = true;
+        if (hasSemDates && startIso && endIso) {
+          const cur = new Date(`${startIso}T00:00:00Z`);
+          const end = new Date(`${endIso}T00:00:00Z`);
+          if (!Number.isNaN(cur.getTime()) && !Number.isNaN(end.getTime())) {
+            let total = 0;
+            while (cur <= end) {
+              const utcDay = cur.getUTCDay();
+              if (utcDay !== 0) {
+                const code = jsDayToCode[utcDay];
+                if (code) total += row.dayCounts[code] ?? 0;
+              }
+              cur.setUTCDate(cur.getUTCDate() + 1);
+            }
+            givenHours = total;
+            isEstimated = false;
+          }
+        }
+        return {
+          ...row,
+          givenHours,
+          isEstimated,
+        };
+      })
+      .sort((a, b) => a.subjectName.localeCompare(b.subjectName));
+  }, [activeTarget, activeLoaded, assignmentsByTarget]);
 
   return (
     <div className="space-y-5">
@@ -802,19 +1064,21 @@ export function TimetableSandboxView() {
             )}
             Save Sandbox Draft
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={targets.length < 2 || saving}
-            onClick={() => void handleSaveOrPublish(true)}
-          >
-            {saving ? (
-              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Send className="mr-1.5 h-3.5 w-3.5" />
-            )}
-            Publish Sandbox (No Conflict Block)
-          </Button>
+          {canPublishSandbox && (
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={saving}
+              onClick={() => void handleSaveOrPublish(true)}
+            >
+              {saving ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Send className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Publish Sandbox
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1105,25 +1369,43 @@ export function TimetableSandboxView() {
                 "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer",
                 activeTab === "compare"
                   ? "bg-primary text-white shadow-xs"
-                  : "bg-surface-subtle text-text-secondary hover:text-text-primary",
+                  : totalValidationIssues > 0
+                    ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
+                    : "bg-surface-subtle text-text-secondary hover:text-text-primary",
               )}
             >
               <GitCompare className="h-3.5 w-3.5" />
-              Compare Sandbox ({totalSandboxOverlaps} Overlaps)
+              Compare Sandbox ({totalValidationIssues} {totalValidationIssues === 1 ? "Issue" : "Issues"})
             </button>
           </div>
 
           {activeTab === "compare" ? (
             <Card className="p-4 space-y-4">
-              <div>
-                <h3 className="text-sm font-bold text-text-primary">
-                  Sandbox-Only Comparison Matrix
-                </h3>
-                <p className="text-xs text-text-secondary">
-                  Comparing only the {targets.length} selected sandbox timetables against each other.
-                  Outer published timetables are completely excluded. Overlaps shown here are
-                  informational and do not block publishing.
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-text-primary">
+                    Sandbox-Only Comparison Matrix
+                  </h3>
+                  <p className="text-xs text-text-secondary">
+                    Comparing only the {targets.length} selected sandbox timetables against each other.
+                    Outer published timetables are completely excluded. Same faculty in the same slot
+                    across different sections or courses is allowed in the Sandbox and does not block
+                    publishing.
+                  </p>
+                </div>
+                {totalSpecialIssues > 0 ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-900">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    {totalSpecialIssues} special slot issue{totalSpecialIssues === 1 ? "" : "s"} must be resolved before publishing
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {totalSandboxOverlaps > 0
+                      ? `${totalSandboxOverlaps} sandbox overlap${totalSandboxOverlaps === 1 ? "" : "s"} (Allowed) — Ready to Publish`
+                      : "No sandbox overlaps — Ready to Publish"}
+                  </span>
+                )}
               </div>
 
               <div className="overflow-x-auto">
@@ -1134,6 +1416,7 @@ export function TimetableSandboxView() {
                       <th className="p-2.5 font-bold">Status</th>
                       <th className="p-2.5 font-bold">Assigned Slots</th>
                       <th className="p-2.5 font-bold">Sandbox Overlaps</th>
+                      <th className="p-2.5 font-bold">Slot Issues</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1144,6 +1427,9 @@ export function TimetableSandboxView() {
                       for (const [k, list] of sandboxOverlapsByCell.entries()) {
                         if (k.startsWith(`${t.key}|`)) overlapsCount += list.length;
                       }
+                      const targetSpecialIssues = specialValidationIssues.filter(
+                        (si) => si.targetKey === t.key,
+                      ).length;
                       return (
                         <tr key={t.key} className="border-b border-border/60">
                           <td className="p-2.5 font-semibold text-text-primary">
@@ -1169,10 +1455,20 @@ export function TimetableSandboxView() {
                             {overlapsCount > 0 ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
                                 <AlertTriangle className="h-3 w-3" />
-                                {overlapsCount} in sandbox
+                                {overlapsCount} overlap{overlapsCount === 1 ? "" : "s"}
                               </span>
                             ) : (
                               <span className="text-emerald-700 font-medium">No overlaps</span>
+                            )}
+                          </td>
+                          <td className="p-2.5">
+                            {targetSpecialIssues > 0 ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 font-semibold text-rose-800">
+                                <AlertTriangle className="h-3 w-3" />
+                                {targetSpecialIssues} issue{targetSpecialIssues === 1 ? "" : "s"}
+                              </span>
+                            ) : (
+                              <span className="text-emerald-700 font-medium">Valid</span>
                             )}
                           </td>
                         </tr>
@@ -1181,6 +1477,93 @@ export function TimetableSandboxView() {
                   </tbody>
                 </table>
               </div>
+
+              {totalValidationIssues > 0 && (
+                <div className="space-y-3">
+                  {targets.map((t) => {
+                    const tOverlaps = sandboxOverlapIssues.filter(
+                      (o) => o.keyA === t.key || o.keyB === t.key,
+                    );
+                    const tSpecials = specialValidationIssues.filter(
+                      (s) => s.targetKey === t.key,
+                    );
+                    const tIssueCount = tOverlaps.length + tSpecials.length;
+                    if (tIssueCount === 0) return null;
+
+                    return (
+                      <div
+                        key={t.key}
+                        className="rounded-xl border border-border bg-surface-subtle/60 overflow-hidden"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-subtle px-4 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-text-primary">
+                              {targetLabel(t)}
+                            </span>
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                              {tIssueCount} {tIssueCount === 1 ? "issue" : "issues"}
+                            </span>
+                          </div>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setActiveTab(t.key)}
+                          >
+                            Edit Timetable
+                          </Button>
+                        </div>
+
+                        <div className="divide-y divide-border/60 bg-white">
+                          {tOverlaps.map((issue) => {
+                            const isA = issue.keyA === t.key;
+                            const mySubject = isA ? issue.subjectA : issue.subjectB;
+                            const myTime = isA ? issue.timeA : issue.timeB;
+                            const otherLabel = isA ? issue.labelB : issue.labelA;
+                            const otherSubject = isA ? issue.subjectB : issue.subjectA;
+                            const otherTime = isA ? issue.timeB : issue.timeA;
+                            return (
+                              <div
+                                key={`${t.key}-${issue.id}`}
+                                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                              >
+                                <div className="flex items-start gap-2">
+                                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                                  <div>
+                                    <div className="font-semibold text-text-primary">
+                                      {DAY_LABELS[issue.dayOfWeek] ?? issue.dayOfWeek} · {myTime} ({mySubject})
+                                    </div>
+                                    <div className="text-[11px] text-amber-800">
+                                      Faculty overlap: <strong>{issue.facultyName}</strong> ({issue.hrmsEmployeeId}) is also in{" "}
+                                      <strong>{otherLabel}</strong> ({otherSubject}, {otherTime})
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {tSpecials.map((issue) => (
+                            <div
+                              key={issue.id}
+                              className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                            >
+                              <div className="flex items-start gap-2">
+                                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                                <div>
+                                  <div className="font-semibold text-text-primary">
+                                    {DAY_LABELS[issue.dayOfWeek] ?? issue.dayOfWeek} · {issue.slotLabel}
+                                  </div>
+                                  <div className="text-[11px] text-rose-700">{issue.message}</div>
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </Card>
           ) : activeTarget ? (
             <Card className="p-4 space-y-3">
@@ -1218,16 +1601,16 @@ export function TimetableSandboxView() {
               </div>
 
               {activeLoaded?.timing ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-xs">
+                <div>
+                  <table className="w-full table-fixed border-collapse text-[11px]">
                     <thead>
                       <tr className="border-b border-border bg-surface-subtle">
-                        <th className="w-28 p-2 text-left font-bold">Day</th>
+                        <th className="w-20 p-1.5 text-left font-bold">Day</th>
                         {maxSlotsPerDay.map((slot) => (
-                          <th key={slot.id} className="min-w-[130px] p-2 text-left font-bold">
-                            <div>{timingSlotDisplayLabel(slot)}</div>
-                            <div className="text-[10px] font-normal text-text-secondary">
-                              {String(slot.startTime).slice(0, 5)} – {String(slot.endTime).slice(0, 5)}
+                          <th key={slot.id} className="p-1.5 text-left font-bold">
+                            <div className="truncate">{timingSlotDisplayLabel(slot)}</div>
+                            <div className="text-[10px] font-normal text-text-secondary truncate">
+                              {String(slot.startTime).slice(0, 5)}–{String(slot.endTime).slice(0, 5)}
                             </div>
                           </th>
                         ))}
@@ -1238,7 +1621,7 @@ export function TimetableSandboxView() {
                         const daySlots = activeSlotsByDay[day] ?? [];
                         return (
                           <tr key={day} className="border-b border-border/60">
-                            <td className="p-2 font-bold text-text-primary">
+                            <td className="p-1.5 font-bold text-text-primary truncate">
                               {DAY_LABELS[day] ?? day}
                             </td>
                             {maxSlotsPerDay.map((headerSlot) => {
@@ -1249,35 +1632,27 @@ export function TimetableSandboxView() {
                                     ds.endTime === headerSlot.endTime,
                                 ) ?? headerSlot;
 
-                              if (isNonClassTimingSlot(slot) || !slot.isAssignable) {
-                                return (
-                                  <td
-                                    key={slot.id}
-                                    className="bg-surface-subtle/60 p-2 text-center text-[10px] font-semibold uppercase text-text-muted"
-                                  >
-                                    {slot.slotType || slot.label}
-                                  </td>
-                                );
-                              }
-
                               const entry = (assignmentsByTarget[activeTarget.key] ?? []).find(
                                 (a) => a.dayOfWeek === day && a.timingSlotId === slot.id,
                               );
                               const cellOverlaps =
                                 sandboxOverlapsByCell.get(`${activeTarget.key}|${day}|${slot.id}`) ??
                                 [];
+                              const specialConflict = entry ? getSpecialSlotConflict(entry) : null;
 
                               return (
-                                <td key={slot.id} className="p-1.5 align-top">
+                                <td key={slot.id} className="p-1 align-top">
                                   <button
                                     type="button"
                                     onClick={() => openCellEditor(activeTarget.key, day, slot)}
                                     className={cn(
-                                      "w-full rounded-lg border p-2 text-left transition cursor-pointer min-h-[64px]",
+                                      "w-full rounded-lg border p-1.5 text-left transition cursor-pointer min-h-[52px]",
                                       entry
-                                        ? cellOverlaps.length > 0
-                                          ? "border-amber-300 bg-amber-50/70 hover:border-amber-400"
-                                          : "border-primary/30 bg-primary/5 hover:border-primary"
+                                        ? specialConflict
+                                          ? "border-rose-300 bg-rose-50/70 hover:border-rose-400"
+                                          : cellOverlaps.length > 0
+                                            ? "border-amber-300 bg-amber-50/70 hover:border-amber-400"
+                                            : "border-primary/30 bg-primary/5 hover:border-primary"
                                         : "border-dashed border-border hover:border-primary/50 hover:bg-surface-subtle",
                                     )}
                                   >
@@ -1285,8 +1660,8 @@ export function TimetableSandboxView() {
                                       <div className="space-y-0.5">
                                         <div className="font-bold text-text-primary truncate">
                                           {entry.customLabel ||
-                                            entry.subjectCode ||
-                                            entry.subjectName}
+                                            entry.subjectName ||
+                                            entry.subjectCode}
                                         </div>
                                         {entry.facultyName && (
                                           <div className="text-[11px] text-text-secondary truncate">
@@ -1296,6 +1671,12 @@ export function TimetableSandboxView() {
                                         {entry.roomLabel && (
                                           <div className="text-[10px] text-text-muted">
                                             Room: {entry.roomLabel}
+                                          </div>
+                                        )}
+                                        {specialConflict && (
+                                          <div className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-rose-700">
+                                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                                            {specialConflict}
                                           </div>
                                         )}
                                         {cellOverlaps.length > 0 && (
@@ -1321,6 +1702,79 @@ export function TimetableSandboxView() {
                   </table>
                 </div>
               ) : null}
+
+              {/* Subject, Faculty & Academic Planning Hours Summary (live with sandbox edits) */}
+              {activeAllocationsSummary.length > 0 && (
+                <div className="pt-3 border-t border-border space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-text-primary">
+                      Subject, Faculty & Academic Planning Hours ({activeAllocationsSummary.length})
+                    </h4>
+                    <span className="text-[11px] text-text-secondary">
+                      {activeLoaded?.semesterDates?.startDate && activeLoaded?.semesterDates?.endDate
+                        ? `Academic Planning: ${activeLoaded.semesterDates.startDate} to ${activeLoaded.semesterDates.endDate} (Mon–Sat, Sundays excluded)`
+                        : "Semester dates not configured — estimated at 16 weeks (Mon–Sat)"}
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="w-full border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-border bg-surface-subtle text-left text-[11px] font-bold uppercase text-text-secondary">
+                          <th className="p-2 w-10 text-center">#</th>
+                          <th className="p-2">Subject Name</th>
+                          <th className="p-2">Faculty Name</th>
+                          <th className="p-2 w-20 text-center">Credits</th>
+                          <th className="p-2 w-24 text-center">Periods / Wk</th>
+                          <th className="p-2 w-32 text-center">Given Hours</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/60">
+                        {activeAllocationsSummary.map((row, idx) => (
+                          <tr key={row.key} className="hover:bg-surface-subtle/50">
+                            <td className="p-2 text-center text-text-muted font-semibold">{idx + 1}</td>
+                            <td className="p-2 font-semibold text-text-primary">
+                              {row.subjectName}
+                              {row.batchLabel ? (
+                                <span className="ml-1.5 rounded bg-surface-subtle px-1.5 py-0.5 text-[10px] font-medium text-text-secondary">
+                                  {row.batchLabel}
+                                </span>
+                              ) : null}
+                            </td>
+                            <td className="p-2 text-text-secondary">{row.facultyName}</td>
+                            <td className="p-2 text-center font-semibold text-text-primary">
+                              {row.credits != null ? row.credits : "—"}
+                            </td>
+                            <td className="p-2 text-center font-semibold text-text-primary">
+                              {row.weeklyPeriods}
+                            </td>
+                            <td className="p-2 text-center font-bold text-primary">
+                              {row.isEstimated ? "~" : ""}
+                              {row.givenHours} hrs
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-border bg-surface-subtle font-bold text-text-primary">
+                          <td colSpan={3} className="p-2 text-right">
+                            Total
+                          </td>
+                          <td className="p-2 text-center">
+                            {activeAllocationsSummary.reduce((acc, r) => acc + (r.credits ?? 0), 0) || "—"}
+                          </td>
+                          <td className="p-2 text-center">
+                            {activeAllocationsSummary.reduce((acc, r) => acc + r.weeklyPeriods, 0)}
+                          </td>
+                          <td className="p-2 text-center text-primary">
+                            {activeAllocationsSummary[0]?.isEstimated ? "~" : ""}
+                            {activeAllocationsSummary.reduce((acc, r) => acc + r.givenHours, 0)} hrs
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </div>
+              )}
             </Card>
           ) : null}
         </div>
@@ -1365,7 +1819,12 @@ export function TimetableSandboxView() {
               </button>
               <button
                 type="button"
-                onClick={() => setSlotMode("custom")}
+                onClick={() => {
+                  setSlotMode("custom");
+                  if (!SPECIAL_PERIOD_SUGGESTIONS.some((s) => s.toLowerCase() === slotCustomLabel.trim().toLowerCase())) {
+                    setSlotCustomLabel("Library");
+                  }
+                }}
                 className={cn(
                   "flex-1 rounded-lg border py-2 text-xs font-bold cursor-pointer",
                   slotMode === "custom"
@@ -1373,7 +1832,7 @@ export function TimetableSandboxView() {
                     : "border-border text-text-secondary",
                 )}
               >
-                Custom / Free Label
+                Free / Special
               </button>
             </div>
 
@@ -1385,18 +1844,23 @@ export function TimetableSandboxView() {
                   </label>
                   <select
                     value={slotSubjectId}
-                    onChange={(e) =>
-                      setSlotSubjectId(e.target.value ? Number(e.target.value) : "")
-                    }
+                    onChange={(e) => setSlotSubjectId(e.target.value)}
                     className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs"
                   >
                     <option value="">Select subject...</option>
                     {(loadedMap[editingCell.targetKey]?.subjects ?? []).map((s) => (
-                      <option key={s.id} value={s.id}>
+                      <option key={s.id} value={String(s.id)}>
                         {s.code ? `${s.code} — ` : ""}
                         {s.name} ({s.type})
                       </option>
                     ))}
+                    <optgroup label="Special Classes (Faculty Required)">
+                      {SUBJECT_SPECIAL_CLASSES.map((sp) => (
+                        <option key={sp.value} value={sp.value}>
+                          {sp.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
 
@@ -1453,17 +1917,30 @@ export function TimetableSandboxView() {
                 )}
               </div>
             ) : (
-              <div>
+              <div className="space-y-2">
                 <label className="mb-1 block text-xs font-semibold text-text-secondary">
-                  Custom / Free Period Label
+                  Period Type
                 </label>
-                <input
-                  type="text"
-                  value={slotCustomLabel}
-                  onChange={(e) => setSlotCustomLabel(e.target.value)}
-                  placeholder="e.g. CRT, Games, Library, Seminar"
-                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-xs"
-                />
+                <div className="grid grid-cols-2 gap-2">
+                  {SPECIAL_PERIOD_SUGGESTIONS.map((label) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => setSlotCustomLabel(label)}
+                      className={cn(
+                        "rounded-lg border px-3 py-2 text-xs font-bold transition cursor-pointer",
+                        slotCustomLabel.trim().toLowerCase() === label.toLowerCase()
+                          ? "border-primary bg-primary text-white shadow-xs"
+                          : "border-border bg-surface text-text-primary hover:bg-surface-subtle",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-text-secondary">
+                  No faculty selection needed for Library / Sports periods.
+                </p>
               </div>
             )}
 
@@ -1509,7 +1986,9 @@ export function TimetableSandboxView() {
                   disabled={
                     slotMode === "subject"
                       ? !slotSubjectId || !slotHrmsId
-                      : !slotCustomLabel.trim()
+                      : !SPECIAL_PERIOD_SUGGESTIONS.some(
+                          (s) => s.toLowerCase() === slotCustomLabel.trim().toLowerCase(),
+                        )
                   }
                 >
                   Save Slot
