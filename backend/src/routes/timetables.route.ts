@@ -16,6 +16,7 @@ import {
   copyTimetablePlan,
   getCombinedBranchesOverview,
   getCombinedSubjects,
+  getSandboxOverview,
   getTimetablePlanScope,
   getTimetablePlanner,
   getTimetableOverview,
@@ -32,6 +33,7 @@ import {
   reviewTimetablePlan,
   revokeTimetablePlan,
   saveCombinedTimetable,
+  saveSandboxTimetables,
   saveTimetableDraft,
 } from "../services/timetables.service.js";
 import {
@@ -829,6 +831,86 @@ timetablesRouter.post("/combine-sections", requirePermission("timetable.edit"), 
       newValue: {
         mainSection: body.mainSection,
         targetSections: body.targetSections,
+        results: result.results,
+      },
+      ipAddress: req.ip,
+    });
+    res.json(result);
+  } catch (error) {
+    sendAuthzError(res, error, next);
+  }
+});
+
+timetablesRouter.post("/sandbox/overview", requirePermission("timetable.view", "combined_timetable.view"), async (req: AuthedRequest, res, next) => {
+  try {
+    const body = req.body as {
+      targets?: Array<{
+        key: string;
+        collegeId: number;
+        courseId: number;
+        branchId: number;
+        academicYear: string;
+        year?: number | null;
+        semester: number;
+        section?: string | null;
+        batch?: string | null;
+      }>;
+    };
+    const targets = Array.isArray(body.targets) ? body.targets : [];
+    for (const t of targets) {
+      scopedFilters(req, {
+        collegeId: Number(t.collegeId),
+        branchId: Number(t.branchId),
+      });
+    }
+    const data = await getSandboxOverview({ targets });
+    res.json(data);
+  } catch (error) {
+    sendAuthzError(res, error, next);
+  }
+});
+
+timetablesRouter.post("/sandbox/save", requirePermission("timetable.edit", "timetable.publish", "combined_timetable.edit", "combined_timetable.publish"), async (req: AuthedRequest, res, next) => {
+  try {
+    const body = req.body as {
+      targets?: Array<{
+        key: string;
+        collegeId: number;
+        courseId: number;
+        branchId: number;
+        academicYear: string;
+        year?: number | null;
+        semester: number;
+        section?: string | null;
+        batch?: string | null;
+        notes?: string | null;
+        assignments: unknown[];
+      }>;
+      publish?: boolean;
+    };
+    const targets = Array.isArray(body.targets) ? body.targets : [];
+    for (const t of targets) {
+      scopedFilters(req, {
+        collegeId: Number(t.collegeId),
+        branchId: Number(t.branchId),
+      });
+    }
+    const result = await saveSandboxTimetables({
+      targets: targets.map((t) => ({
+        ...t,
+        assignments: (t.assignments ?? []) as never[],
+      })),
+      publish: Boolean(body.publish),
+      actorUserId: req.authUser?.id,
+      ipAddress: req.ip,
+    });
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      action: body.publish ? "timetable.sandbox_published" : "timetable.sandbox_draft_saved",
+      entityType: "ap_timetable_plans",
+      entityId: result.results[0]?.planId ?? 0,
+      newValue: {
+        published: Boolean(body.publish),
         results: result.results,
       },
       ipAddress: req.ip,

@@ -309,7 +309,7 @@ async function loadClassSlotsByDay(
     `
     SELECT DISTINCT p.timing_template_id
     FROM ap_timetable_entries e
-    INNER JOIN ap_timetable_plans p ON p.id = e.plan_id AND p.status = 'published'
+    INNER JOIN ap_timetable_plans p ON p.id = e.plan_id AND p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0
     WHERE e.faculty_staff_link_id = ?
       AND p.timing_template_id IS NOT NULL
       ${planFilter}

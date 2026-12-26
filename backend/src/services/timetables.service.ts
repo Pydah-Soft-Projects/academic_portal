@@ -76,9 +76,33 @@ type PlanRow = RowDataPacket & {
   section_name: string | null;
   timing_template_id: number | null;
   status: string;
+  is_sandbox?: number | null;
   version_no: number;
   notes: string | null;
 };
+
+let sandboxColumnEnsured = false;
+async function ensureSandboxColumn(): Promise<void> {
+  if (sandboxColumnEnsured) return;
+  try {
+    const cols = await queryAcademic<RowDataPacket[]>(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE()
+         AND TABLE_NAME = 'ap_timetable_plans'
+         AND COLUMN_NAME = 'is_sandbox'
+       LIMIT 1`,
+    );
+    if (cols.length === 0) {
+      await executeAcademic(
+        `ALTER TABLE ap_timetable_plans ADD COLUMN is_sandbox TINYINT(1) NOT NULL DEFAULT 0 AFTER status`,
+      );
+    }
+    sandboxColumnEnsured = true;
+  } catch (err) {
+    console.warn("Could not ensure is_sandbox column on ap_timetable_plans:", err);
+    sandboxColumnEnsured = true;
+  }
+}
 
 type EntryRow = RowDataPacket & {
   id: number;
@@ -757,7 +781,8 @@ async function findPlan(filters: Required<
     TimetablePlannerFilters,
     "collegeId" | "courseId" | "branchId" | "academicYear" | "semester"
   >
-> & { batch?: string; section?: string | null; year?: number | null; statuses?: string[]; preferPublished?: boolean }) {
+> & { batch?: string; section?: string | null; year?: number | null; statuses?: string[]; preferPublished?: boolean; isSandbox?: boolean }) {
+  await ensureSandboxColumn();
   const statuses = filters.statuses ?? ["draft", "in_review", "published"];
   const statusOrderSql = filters.preferPublished
     ? "FIELD(status,'published','in_review','draft')"
@@ -771,6 +796,7 @@ async function findPlan(filters: Required<
     "semester_number = ?",
     "((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)",
     `status IN (${statuses.map(() => "?").join(",")})`,
+    "COALESCE(is_sandbox, 0) = ?",
   ];
   const params: unknown[] = [
     filters.academicYear,
@@ -781,6 +807,7 @@ async function findPlan(filters: Required<
     filters.section ?? null,
     filters.section ?? null,
     ...statuses,
+    filters.isSandbox ? 1 : 0,
   ];
 
   if (filters.year != null) {
@@ -881,7 +908,8 @@ function planScopeFromDraftInput(input: {
   };
 }
 
-async function findPublishedPlanForScope(scope: PlanScope): Promise<PlanRow | null> {
+async function findPublishedPlanForScope(scope: PlanScope, isSandbox = false): Promise<PlanRow | null> {
+  await ensureSandboxColumn();
   const where: string[] = [
     "academic_year_label = ?",
     "college_id = ?",
@@ -890,6 +918,7 @@ async function findPublishedPlanForScope(scope: PlanScope): Promise<PlanRow | nu
     "semester_number = ?",
     "((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)",
     "status = 'published'",
+    "COALESCE(is_sandbox, 0) = ?",
   ];
   const params: unknown[] = [
     scope.academic_year_label,
@@ -899,6 +928,7 @@ async function findPublishedPlanForScope(scope: PlanScope): Promise<PlanRow | nu
     scope.semester_number,
     scope.section_name,
     scope.section_name,
+    isSandbox ? 1 : 0,
   ];
 
   if (scope.year != null) {
@@ -1807,7 +1837,7 @@ export async function validatePlanAssignments(
   let currentPlanSemRange: SemesterDateRange | undefined;
   const otherPlanSemRanges = new Map<number, SemesterDateRange>();
 
-  if (facultyIds.length > 0) {
+  if (facultyIds.length > 0 && !plan.is_sandbox) {
     const [companionDraftPlans, companionDraftEntries] = await Promise.all([
       queryAcademic<
         (RowDataPacket & {
@@ -1825,6 +1855,7 @@ export async function validatePlanAssignments(
         SELECT id, college_id, course_id, branch_id, batch, year_of_study, semester_number, section_name
         FROM ap_timetable_plans
         WHERE status IN ('draft', 'in_review')
+          AND COALESCE(is_sandbox, 0) = 0
           AND college_id = ?
           AND academic_year_label = ?
           AND id <> ?
@@ -1851,6 +1882,7 @@ export async function validatePlanAssignments(
         INNER JOIN ap_timetable_plans p ON p.id = e.plan_id
         INNER JOIN ap_timing_template_slots s ON s.id = COALESCE(e.timing_slot_id, e.period_slot_id)
         WHERE p.status IN ('draft', 'in_review')
+          AND COALESCE(p.is_sandbox, 0) = 0
           AND p.college_id = ?
           AND p.academic_year_label = ?
           AND p.id <> ?
@@ -1891,6 +1923,7 @@ export async function validatePlanAssignments(
         AND p.id <> ?
         AND p.college_id = ?
         AND p.status = 'published'
+        AND COALESCE(p.is_sandbox, 0) = 0
         AND NOT (
           p.academic_year_label = ?
           AND p.college_id = ?
@@ -2073,7 +2106,8 @@ export async function validatePlanAssignments(
          INNER JOIN ap_timing_template_slots s ON s.id = COALESCE(e.timing_slot_id, e.period_slot_id)
          WHERE e.faculty_staff_link_id IN (${targetFacultyIds.map(() => "?").join(",")})
            AND p.college_id = ?
-           AND p.status = 'published'`,
+           AND p.status = 'published'
+           AND COALESCE(p.is_sandbox, 0) = 0`,
         [...targetFacultyIds, plan.college_id],
       ).catch(() => []),
     ]);
@@ -2335,7 +2369,10 @@ export async function saveTimetableDraft(input: {
   assignments: AssignmentInput[];
   actorUserId?: number | null;
   ipAddress?: string | null;
+  isSandbox?: boolean;
 }) {
+  await ensureSandboxColumn();
+  const isSandbox = Boolean(input.isSandbox);
   if (await isCourseExcludedFromTimetable(input.courseId)) {
     throw new Error("This course is excluded from timetable configuration in Settings.");
   }
@@ -2385,7 +2422,7 @@ export async function saveTimetableDraft(input: {
   }
 
   for (const [key, list] of slotMap.entries()) {
-    if (list.length > 1) {
+    if (list.length > 1 && !isSandbox) {
       const seenStaff = new Set<string>();
       const seenBatches = new Set<string>();
       for (const a of list) {
@@ -2428,7 +2465,7 @@ export async function saveTimetableDraft(input: {
     ipAddress: input.ipAddress,
   };
 
-  const publishedPlan = await findPublishedPlanForScope(planScopeFromDraftInput(input));
+  const publishedPlan = await findPublishedPlanForScope(planScopeFromDraftInput(input), isSandbox);
   const timingSlots = await listTimingSlots(timing.id);
   const resolvedAssignments: Array<AssignmentInput & { facultyStaffLinkId: number | null }> = [];
   for (const assignment of verifiedAssignments) {
@@ -2460,6 +2497,7 @@ export async function saveTimetableDraft(input: {
       AND semester_number = ?
       AND ((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)
       AND status IN ('draft','in_review')
+      AND COALESCE(is_sandbox, 0) = ?
     ORDER BY id DESC
     LIMIT 1
     `,
@@ -2475,6 +2513,7 @@ export async function saveTimetableDraft(input: {
       input.semester,
       input.section ?? null,
       input.section ?? null,
+      isSandbox ? 1 : 0,
     ],
   );
 
@@ -2509,6 +2548,7 @@ export async function saveTimetableDraft(input: {
         AND semester_number = ?
         AND ((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)
         AND status IN ('draft','in_review')
+        AND COALESCE(is_sandbox, 0) = ?
       ORDER BY id DESC
       LIMIT 1
       `,
@@ -2524,6 +2564,7 @@ export async function saveTimetableDraft(input: {
         input.semester,
         input.section ?? null,
         input.section ?? null,
+        isSandbox ? 1 : 0,
       ],
     );
 
@@ -2543,6 +2584,7 @@ export async function saveTimetableDraft(input: {
           AND semester_number = ?
           AND ((? IS NULL AND (section_name IS NULL OR section_name = '')) OR section_name = ?)
           AND status = 'published'
+          AND COALESCE(is_sandbox, 0) = ?
         ORDER BY version_no DESC
         LIMIT 1
         `,
@@ -2558,6 +2600,7 @@ export async function saveTimetableDraft(input: {
           input.semester,
           input.section ?? null,
           input.section ?? null,
+          isSandbox ? 1 : 0,
         ],
       );
       versionNo = (publishedRows[0]?.version_no ?? 0) + 1;
@@ -2566,8 +2609,8 @@ export async function saveTimetableDraft(input: {
         `
         INSERT INTO ap_timetable_plans
           (academic_year_label, college_id, course_id, branch_id, batch, year_of_study,
-           semester_number, section_name, timing_template_id, status, version_no, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?)
+           semester_number, section_name, timing_template_id, status, is_sandbox, version_no, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)
         `,
         [
           input.academicYear,
@@ -2579,6 +2622,7 @@ export async function saveTimetableDraft(input: {
           input.semester,
           input.section ?? null,
           timing.id,
+          isSandbox ? 1 : 0,
           versionNo,
           input.notes ?? null,
         ],
@@ -2756,6 +2800,7 @@ export async function publishTimetablePlan(
     remarks?: string | null;
   },
 ) {
+  await ensureSandboxColumn();
   const plans = await queryAcademic<PlanRow[]>(
     `SELECT * FROM ap_timetable_plans WHERE id = ? LIMIT 1`,
     [planId],
@@ -2769,19 +2814,35 @@ export async function publishTimetablePlan(
     throw new Error(`Cannot publish plan in status ${plan.status}`);
   }
 
+  const isSandboxPlan = Boolean(plan.is_sandbox);
+
   // 1. Validate FIRST: fast failure in milliseconds without unnecessary writes
+  // For sandbox plans, no conflict validation is needed between them or outer timetables.
   const entries = await loadEntries(planId);
-  const review = await validatePlanAssignments(plan, entries, {
-    requireComplete: true,
-  });
-  if (review.unchanged) {
+  const review = isSandboxPlan
+    ? {
+        ok: true,
+        assignedCount: entries.filter((e) => isAssignedEntry(e)).length,
+        unassignedSlots: [] as string[],
+        sectionClashes: [] as string[],
+        facultyClashes: [] as string[],
+        facultyClashDetails: [],
+        roomClashes: [] as string[],
+        warnings: [] as string[],
+        unchanged: false,
+        message: undefined as string | undefined,
+      }
+    : await validatePlanAssignments(plan, entries, {
+        requireComplete: true,
+      });
+  if (!isSandboxPlan && review.unchanged) {
     const err = new Error(
       review.message ?? "This timetable is already published with no changes.",
     );
     (err as Error & { review?: unknown }).review = review;
     throw err;
   }
-  if (!review.ok) {
+  if (!isSandboxPlan && !review.ok) {
     if (options?.force) {
       console.warn(`Publishing plan #${planId} with force=true override. Validation had ${review.facultyClashes.length} faculty clashes.`);
     } else {
@@ -2834,6 +2895,7 @@ export async function publishTimetablePlan(
         AND p.semester_number = ?
         AND (? IS NULL OR p.section_name = ? OR p.section_name IS NULL OR p.section_name = '')
         AND p.status = 'published'
+        AND COALESCE(p.is_sandbox, 0) = ?
         AND p.id <> ?
         AND e.faculty_staff_link_id IS NOT NULL
       `,
@@ -2848,6 +2910,7 @@ export async function publishTimetablePlan(
         plan.semester_number,
         plan.section_name,
         plan.section_name,
+        isSandboxPlan ? 1 : 0,
         planId,
       ],
     );
@@ -2868,6 +2931,7 @@ export async function publishTimetablePlan(
         AND semester_number = ?
         AND (? IS NULL OR section_name = ? OR section_name IS NULL OR section_name = '')
         AND status = 'published'
+        AND COALESCE(is_sandbox, 0) = ?
         AND id <> ?
       `,
       [
@@ -2881,6 +2945,7 @@ export async function publishTimetablePlan(
         plan.semester_number,
         plan.section_name,
         plan.section_name,
+        isSandboxPlan ? 1 : 0,
         planId,
       ],
     );
@@ -2962,26 +3027,29 @@ export async function publishTimetablePlan(
       candidateFacultyIds,
     };
   }).then(async (result) => {
-    // If faculty were teaching in the superseded plans, check if they have any remaining active teaching assignments
-    if (result.candidateFacultyIds?.length) {
-      try {
-        await syncStaffUserRolesForTimetableChanges({
-          collegeId: plan.college_id,
-          branchId: plan.branch_id,
-          candidateStaffLinkIds: result.candidateFacultyIds,
-          actorUserId: options?.actorUserId,
-          ipAddress: options?.ipAddress,
-        });
-      } catch (err) {
-        console.warn("Could not sync user roles after timetable publish", err);
+    // Sandbox plans are isolated from outer published timetables (do not alter live staff roles or class sessions)
+    if (!isSandboxPlan) {
+      // If faculty were teaching in the superseded plans, check if they have any remaining active teaching assignments
+      if (result.candidateFacultyIds?.length) {
+        try {
+          await syncStaffUserRolesForTimetableChanges({
+            collegeId: plan.college_id,
+            branchId: plan.branch_id,
+            candidateStaffLinkIds: result.candidateFacultyIds,
+            actorUserId: options?.actorUserId,
+            ipAddress: options?.ipAddress,
+          });
+        } catch (err) {
+          console.warn("Could not sync user roles after timetable publish", err);
+        }
       }
-    }
-    // Immediately generate and sync class sessions for today so staff see the published classes right away
-    try {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      await ensureSessionsForDate(todayIso, { publishedTimetablePlanId: result.planId });
-    } catch (err) {
-      console.warn("Could not generate class sessions after timetable publish", err);
+      // Immediately generate and sync class sessions for today so staff see the published classes right away
+      try {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        await ensureSessionsForDate(todayIso, { publishedTimetablePlanId: result.planId });
+      } catch (err) {
+        console.warn("Could not generate class sessions after timetable publish", err);
+      }
     }
 
     return {
@@ -3543,6 +3611,7 @@ export async function combineTimetableSections(input: CombineSectionsInput) {
       AND semester_number = ?
       AND section_name = ?
       AND status IN ('published', 'in_review', 'draft')
+      AND COALESCE(is_sandbox, 0) = 0
     ORDER BY CASE status WHEN 'published' THEN 1 WHEN 'in_review' THEN 2 ELSE 3 END, id DESC
     LIMIT 1
     `,
@@ -3817,6 +3886,7 @@ export async function getCombinedBranchesOverview(filters: CombinedBranchesOverv
         AND p.semester_number = ?
         AND ${sectionClause}
         AND p.status IN ('published', 'in_review', 'draft')
+        AND COALESCE(p.is_sandbox, 0) = 0
       ORDER BY FIELD(p.status, 'published', 'in_review', 'draft'), p.version_no DESC, p.id DESC
       `,
       [
@@ -4553,7 +4623,8 @@ export async function listTimetableSections(filters: TimetablePlannerFilters = {
 }
 
 export async function listTimetableReportRows(filters: TimetablePlannerFilters = {}) {
-  const where = ["p.academic_year_label = ?", "p.status NOT IN ('superseded', 'archived')"];
+  await ensureSandboxColumn();
+  const where = ["p.academic_year_label = ?", "p.status NOT IN ('superseded', 'archived')", "COALESCE(p.is_sandbox, 0) = 0"];
   const params: unknown[] = [filters.academicYear ?? ""];
   if (filters.collegeId) {
     where.push("p.college_id = ?");
@@ -5068,7 +5139,7 @@ export async function getTimetableOverview(
   );
 
   // 3. Fetch timetable plans from academic database
-  const planWhere: string[] = ["status IN ('published', 'draft', 'in_review')"];
+  const planWhere: string[] = ["status IN ('published', 'draft', 'in_review')", "COALESCE(is_sandbox, 0) = 0"];
   const planParams: unknown[] = [];
   if (academicYear) {
     planWhere.push("academic_year_label = ?");
@@ -5666,6 +5737,7 @@ export async function checkFacultySlotClash(input: {
       AND p.id <> ?
       AND p.college_id = ?
       AND p.status = 'published'
+      AND COALESCE(p.is_sandbox, 0) = 0
       AND s.day_of_week = ?
       AND NOT (
         p.academic_year_label = ?
@@ -5975,5 +6047,251 @@ export async function applySlotToCombinedBranches(input: {
 
   return { updated };
 }
+
+export type SandboxTargetInput = {
+  key: string;
+  collegeId: number;
+  courseId: number;
+  branchId: number;
+  academicYear: string;
+  year?: number | null;
+  semester: number;
+  section?: string | null;
+  batch?: string | null;
+};
+
+export async function getSandboxOverview(input: { targets: SandboxTargetInput[] }) {
+  await ensureSandboxColumn();
+  const targets = Array.isArray(input.targets) ? input.targets : [];
+  const results = [];
+
+  for (const target of targets) {
+    const collegeId = Number(target.collegeId);
+    const courseId = Number(target.courseId);
+    const branchId = Number(target.branchId);
+    const academicYear = String(target.academicYear || "").trim();
+    const year = target.year != null ? Number(target.year) : null;
+    const semester = Number(target.semester);
+    const section = target.section && target.section !== "all" ? String(target.section).trim() : null;
+
+    let batch = target.batch && target.batch !== "all" ? String(target.batch).trim() : "";
+    if (!batch && year && academicYear) {
+      batch =
+        (await resolveBatchForContext({
+          academicYear,
+          collegeId,
+          courseId,
+          branchId,
+          year,
+        })) ?? "";
+    }
+    if (!batch && academicYear) {
+      batch = year ? String(Number(academicYear.slice(0, 4)) - (year - 1)) : academicYear.slice(0, 4);
+    }
+
+    const [timing, subjects, plan, outerPublishedPlan] = await Promise.all([
+      getActiveTimingForContext({ collegeId, academicYear, semester }),
+      listSubjectsForPlanner({
+        collegeId,
+        courseId,
+        branchId,
+        academicYear,
+        batch: batch || undefined,
+        year: year ?? undefined,
+        semester,
+      }),
+      findPlan({
+        collegeId,
+        courseId,
+        branchId,
+        academicYear,
+        batch: batch || undefined,
+        year,
+        semester,
+        section,
+        isSandbox: true,
+      }),
+      findPublishedPlanForScope(
+        {
+          academic_year_label: academicYear,
+          college_id: collegeId,
+          course_id: courseId,
+          branch_id: branchId,
+          batch,
+          year,
+          semester_number: semester,
+          section_name: section,
+        },
+        false,
+      ),
+    ]);
+
+    const [entries, outerPublishedEntries] = await Promise.all([
+      plan ? loadEntries(plan.id) : Promise.resolve([]),
+      outerPublishedPlan ? loadEntries(outerPublishedPlan.id) : Promise.resolve([]),
+    ]);
+
+    const mapEntries = (rows: EntryRow[]) =>
+      rows.map((e) => ({
+        id: Number(e.id),
+        dayOfWeek: String(e.day_of_week),
+        timingSlotId: Number(e.timing_slot_id ?? e.period_slot_id),
+        subjectId: e.subject_id != null ? Number(e.subject_id) : null,
+        subjectCode: e.subject_code ?? null,
+        subjectName: e.subject_name ?? null,
+        subjectTypeSnapshot: e.subject_type_snapshot ?? null,
+        entryType: e.entry_type || "theory",
+        facultyStaffLinkId: e.faculty_staff_link_id != null ? Number(e.faculty_staff_link_id) : null,
+        hrmsEmployeeId: e.faculty_hrms_id ?? null,
+        facultyName: e.faculty_name ?? null,
+        roomLabel: e.room_label ?? null,
+        batchLabel: e.batch_label ?? null,
+        customLabel: e.custom_label ?? null,
+      }));
+
+    results.push({
+      key: target.key,
+      collegeId,
+      courseId,
+      branchId,
+      academicYear,
+      batch,
+      year,
+      semester,
+      section,
+      timing: timing
+        ? {
+            id: timing.id,
+            name: timing.name,
+            slots: timing.slots,
+          }
+        : null,
+      subjects,
+      plan: plan
+        ? {
+            id: Number(plan.id),
+            status: plan.status,
+            versionNo: Number(plan.version_no),
+            notes: plan.notes ?? null,
+            entries: mapEntries(entries),
+          }
+        : null,
+      publishedSource: outerPublishedPlan
+        ? {
+            id: Number(outerPublishedPlan.id),
+            versionNo: Number(outerPublishedPlan.version_no),
+            entriesCount: outerPublishedEntries.length,
+            entries: mapEntries(outerPublishedEntries),
+          }
+        : null,
+    });
+  }
+
+  return { targets: results };
+}
+
+export async function saveSandboxTimetables(input: {
+  targets: Array<
+    SandboxTargetInput & {
+      assignments: AssignmentInput[];
+      notes?: string | null;
+    }
+  >;
+  publish?: boolean;
+  actorUserId?: number | null;
+  ipAddress?: string | null;
+}) {
+  await ensureSandboxColumn();
+  if (!Array.isArray(input.targets) || input.targets.length < 2) {
+    throw new Error("Please select at least 2 timetables in the sandbox before saving or publishing.");
+  }
+
+  const results: Array<{
+    key: string;
+    courseId: number;
+    branchId: number;
+    section: string | null;
+    planId: number;
+    status: string;
+    versionNo: number;
+    assignedCount: number;
+  }> = [];
+
+  for (const target of input.targets) {
+    const collegeId = Number(target.collegeId);
+    const courseId = Number(target.courseId);
+    const branchId = Number(target.branchId);
+    const academicYear = String(target.academicYear || "").trim();
+    const year = target.year != null ? Number(target.year) : null;
+    const semester = Number(target.semester);
+    const section = target.section && target.section !== "all" ? String(target.section).trim() : null;
+
+    let batch = target.batch && target.batch !== "all" ? String(target.batch).trim() : "";
+    if (!batch && year && academicYear) {
+      batch =
+        (await resolveBatchForContext({
+          academicYear,
+          collegeId,
+          courseId,
+          branchId,
+          year,
+        })) ?? "";
+    }
+    if (!batch && academicYear) {
+      batch = year ? String(Number(academicYear.slice(0, 4)) - (year - 1)) : academicYear.slice(0, 4);
+    }
+
+    const draftResult = await saveTimetableDraft({
+      collegeId,
+      courseId,
+      branchId,
+      academicYear,
+      batch,
+      year,
+      semester,
+      section,
+      notes: target.notes ?? "Timetable Sandbox",
+      assignments: target.assignments ?? [],
+      actorUserId: input.actorUserId,
+      ipAddress: input.ipAddress,
+      isSandbox: true,
+    });
+
+    let finalStatus = draftResult.status;
+    let finalVersion = draftResult.versionNo;
+
+    if (input.publish) {
+      const pubResult = await publishTimetablePlan(draftResult.planId, {
+        actorUserId: input.actorUserId,
+        ipAddress: input.ipAddress,
+        force: true,
+      });
+      finalStatus = pubResult.status;
+      finalVersion = pubResult.versionNo;
+    }
+
+    results.push({
+      key: target.key,
+      courseId,
+      branchId,
+      section,
+      planId: Number(draftResult.planId),
+      status: finalStatus,
+      versionNo: Number(finalVersion),
+      assignedCount: (target.assignments ?? []).length,
+    });
+  }
+
+  return {
+    success: true,
+    published: Boolean(input.publish),
+    totalPlans: results.length,
+    results,
+    message: input.publish
+      ? `Published ${results.length} sandbox timetables (excluded from outer published timetables).`
+      : `Saved ${results.length} sandbox timetable drafts.`,
+  };
+}
+
 
 export { getTimingTemplateDetail };

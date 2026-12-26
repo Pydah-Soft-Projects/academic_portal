@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS ap_timetable_plans (
   semester_number TINYINT NULL,
   section_name VARCHAR(64) NULL,
   status ENUM('draft','in_review','published','superseded','archived') NOT NULL DEFAULT 'draft',
+  is_sandbox TINYINT(1) NOT NULL DEFAULT 0,
   version_no INT NOT NULL DEFAULT 1,
   published_at DATETIME NULL,
   published_by BIGINT UNSIGNED NULL,

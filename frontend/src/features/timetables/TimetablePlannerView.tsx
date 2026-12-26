@@ -3164,7 +3164,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
         };
         setReview(clientReview);
         setIsValidationModalOpen(true);
-        setError("Publish blocked: timetable has unassigned period slots");
+        setError("Publish blocked: timetable has unassigned hours");
         return;
       }
     }
@@ -3570,9 +3570,9 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
               disabled={!planner?.ready}
               onClick={() => setFacultySlotsModalOpen(true)}
               className="print:hidden border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100 hover:text-sky-950 font-semibold"
-              title="View faculty list and clear weekly slot counts for this timetable"
+              title="View faculty list and clear weekly hour counts for this timetable"
             >
-              <Users className="mr-1.5 h-4 w-4 text-sky-600" /> Faculty Weekly Slots
+              <Users className="mr-1.5 h-4 w-4 text-sky-600" /> Faculty Weekly Hours
             </Button>
             <Button
               variant="secondary"
@@ -3805,11 +3805,11 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                   type="button"
                   onClick={() => setFacultySlotsModalOpen(true)}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-sky-50 border border-sky-200 text-xs text-sky-800 font-medium hover:bg-sky-100 hover:text-sky-900 transition-colors cursor-pointer"
-                  title="Click to view faculty weekly slot counts breakdown"
+                  title="Click to view faculty weekly hour counts breakdown"
                 >
                   <Users className="h-3.5 w-3.5 text-sky-600" />
                   <span className="font-semibold">{assignedFacultySummary.facultyCount} Faculty Assigned</span>
-                  <span className="text-sky-600 font-medium">({assignedFacultySummary.assignedSlots} slots/wk)</span>
+                  <span className="text-sky-600 font-medium">({assignedFacultySummary.assignedSlots} hrs/wk)</span>
                 </button>
                 {classTeacher ? (
                   <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 font-medium">
@@ -4206,7 +4206,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                       <th className="py-2 px-3 print:py-1 print:px-2 print:text-[10px] border-r border-border">Subject Name</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 print:text-[10px] border-r border-border">Faculty Name</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 w-24 text-center print:text-[10px] border-r border-border">Periods / Wk</th>
-                      <th className="py-2 px-3 print:py-1 print:px-2 w-32 text-center print:text-[10px] border-r border-border">Total Assigned Slots</th>
+                      <th className="py-2 px-3 print:py-1 print:px-2 w-32 text-center print:text-[10px] border-r border-border">Total Assigned Hours</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 w-28 print:text-[10px]">Room / Special</th>
                     </tr>
                   </thead>
@@ -5066,7 +5066,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                   <p className="text-slate-600">{review.assignedCount}</p>
                 </div>
                 <div>
-                  <p className="font-medium text-navy-900">Unassigned Slots</p>
+                  <p className="font-medium text-navy-900">Unassigned Hours</p>
                   <ul className="mt-1 list-disc pl-4 text-slate-600">
                     {review.unassignedSlots.length === 0 ? (
                       <li>None</li>

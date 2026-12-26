@@ -432,6 +432,15 @@ export const PERMISSION_MATRIX_MODULES: MatrixModuleDef[] = [
   },
   {
     group: "Academics",
+    label: "Timetable Sandbox",
+    href: "/timetables/sandbox",
+    iconName: "FlaskConical",
+    sidebarUnlockPermissions: ["timetable.view", "combined_timetable.view"],
+    accessNote: "Isolated sandbox to create and compare 2+ timetables without outer conflict validation.",
+    permissions: [asDef("timetable.view"), asDef("timetable.edit"), asDef("timetable.publish")],
+  },
+  {
+    group: "Academics",
     label: "Today Timetable",
     href: "/today-timetable",
     iconName: "CalendarCheck",

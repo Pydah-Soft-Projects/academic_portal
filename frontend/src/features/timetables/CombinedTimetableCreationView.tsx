@@ -1101,7 +1101,7 @@ export function CombinedTimetableCreationView() {
     if (totalAssignedCount === 0) {
       setSaveStatus({
         type: "error",
-        message: "No periods have been assigned yet. Please assign at least one period slot before publishing.",
+        message: "No hours have been assigned yet. Please assign at least one hour before publishing.",
       });
       return;
     }
@@ -1184,7 +1184,7 @@ export function CombinedTimetableCreationView() {
     if (assignmentList.length === 0) {
       setSaveStatus({
         type: "error",
-        message: "No periods have been assigned yet. Please assign at least one period slot before saving.",
+        message: "No hours have been assigned yet. Please assign at least one hour before saving.",
       });
       return;
     }
@@ -1534,7 +1534,7 @@ export function CombinedTimetableCreationView() {
             <div className="flex items-center gap-2">
               <Clock className="h-3.5 w-3.5 text-indigo-600" />
               <span>
-                Active Timing: <strong className="text-navy-900">{timingTemplateName}</strong> ({timingSlots.length} slot definitions)
+                Active Timing: <strong className="text-navy-900">{timingTemplateName}</strong> ({timingSlots.length} hour definitions)
               </span>
             </div>
             <span className="text-[11px] text-slate-500 font-medium">
@@ -1855,7 +1855,7 @@ export function CombinedTimetableCreationView() {
                 size="sm"
                 onClick={() => setIsPublishModalOpen(true)}
                 className="text-xs h-8 gap-1.5"
-                title="View faculty working hours and subject slots breakdown"
+                title="View faculty working hours and subject hours breakdown"
               >
                 <Clock className="h-3.5 w-3.5 text-indigo-600" />
                 Workload & Slots
@@ -4257,7 +4257,7 @@ function PublishReviewModal({
                   <tr className="border-b border-slate-200 bg-slate-100/80 text-navy-950 font-bold uppercase text-[10.5px]">
                     <th className="py-2.5 px-3">Faculty Member</th>
                     <th className="py-2.5 px-3">Department</th>
-                    <th className="py-2.5 px-3 text-center">Total Assigned Slots</th>
+                    <th className="py-2.5 px-3 text-center">Total Assigned Hours</th>
                     <th className="py-2.5 px-3 text-center">Total Working Hours</th>
                     <th className="py-2.5 px-3">Subjects Taught</th>
                     <th className="py-2.5 px-3">Active Days</th>
@@ -4322,7 +4322,7 @@ function PublishReviewModal({
                     <th className="py-2.5 px-3">Subject Code</th>
                     <th className="py-2.5 px-3">Subject Name</th>
                     <th className="py-2.5 px-3">Type</th>
-                    <th className="py-2.5 px-3 text-center">Total Slots Allocated</th>
+                    <th className="py-2.5 px-3 text-center">Total Hours Allocated</th>
                     <th className="py-2.5 px-3 text-center">Weekly Duration</th>
                     <th className="py-2.5 px-3">Assigned Faculty</th>
                   </tr>

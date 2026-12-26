@@ -897,7 +897,7 @@ export async function getAllBatchesDailyTimetableData(filters: {
 
   // 1b. Fetch active plans from ap_timetable_plans (strictly exclude superseded / archived)
   // 1. Fetch plans from ap_timetable_plans (prefer published, then any)
-  const conds: string[] = ["academic_year_label = ?"];
+  const conds: string[] = ["academic_year_label = ?", "COALESCE(is_sandbox, 0) = 0"];
   const params: unknown[] = [filters.academicYear];
 
   if (filters.collegeId) {

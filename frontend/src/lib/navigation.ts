@@ -21,6 +21,7 @@ import {
   UserCheck,
   MessageSquare,
   FileSpreadsheet,
+  FlaskConical,
   FolderUp,
   ListChecks,
 } from "lucide-react";
@@ -145,6 +146,12 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/timetables/combined",
         icon: GitMerge,
         permissions: ["combined_timetable.view"],
+      },
+      {
+        label: "Timetable Sandbox",
+        href: "/timetables/sandbox",
+        icon: FlaskConical,
+        permissions: ["timetable.view", "combined_timetable.view"],
       },
       {
         label: "Today Timetable",

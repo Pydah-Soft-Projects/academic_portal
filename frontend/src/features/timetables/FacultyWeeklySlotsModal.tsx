@@ -386,7 +386,7 @@ export function FacultyWeeklySlotsModal({
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 id="faculty-slots-title" className="text-xl font-bold text-navy-900">
-                    Faculty List & Weekly Slots Breakdown
+                    Faculty List & Weekly Hours Breakdown
                   </h3>
                   <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
                     <Sparkles className="h-3.5 w-3.5 text-sky-600" />
@@ -394,7 +394,7 @@ export function FacultyWeeklySlotsModal({
                   </span>
                 </div>
                 <p className="mt-1 text-xs sm:text-sm text-slate-600">
-                  Comprehensive summary of weekly slot counts, teaching hours, and period schedules for this timetable.
+                  Comprehensive summary of weekly hour counts, teaching hours, and period schedules for this timetable.
                 </p>
               </div>
             </div>
@@ -482,7 +482,7 @@ export function FacultyWeeklySlotsModal({
 
           <div className="rounded-xl border border-sky-200/80 bg-sky-50/40 p-3 shadow-2xs">
             <span className="text-[11px] font-bold uppercase tracking-wider text-sky-800">
-              Weekly Teaching Slots
+              Weekly Teaching Hours
             </span>
             <div className="mt-1 flex items-baseline gap-1.5">
               <span className="text-2xl font-black text-sky-900">{stats.totalSlots}</span>
