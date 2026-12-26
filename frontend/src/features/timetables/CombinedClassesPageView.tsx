@@ -1,22 +1,29 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { GitMerge, Layers } from "lucide-react";
+import { Clock, GitMerge, Layers } from "lucide-react";
 import { CombinedTimetableCreationView } from "@/features/timetables/CombinedTimetableCreationView";
+import { CombinePeriodsView } from "@/features/timetables/CombinePeriodsView";
 import { CombineSubjectsView } from "@/features/timetables/CombineSubjectsView";
 import { cn } from "@/lib/cn";
 
 export function CombinedClassesPageView() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const activeTab = searchParams.get("tab") === "subjects" ? "subjects" : "classes";
+  const tabParam = searchParams.get("tab");
+  const activeTab =
+    tabParam === "subjects"
+      ? "subjects"
+      : tabParam === "periods"
+        ? "periods"
+        : "classes";
 
-  const switchTab = (tab: "classes" | "subjects") => {
+  const switchTab = (tab: "classes" | "periods" | "subjects") => {
     const params = new URLSearchParams(searchParams.toString());
     if (tab === "classes") {
       params.delete("tab");
     } else {
-      params.set("tab", "subjects");
+      params.set("tab", tab);
     }
     const qs = params.toString();
     router.replace(qs ? `/timetables/combined?${qs}` : "/timetables/combined");
@@ -41,6 +48,19 @@ export function CombinedClassesPageView() {
           </button>
           <button
             type="button"
+            onClick={() => switchTab("periods")}
+            className={cn(
+              "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer",
+              activeTab === "periods"
+                ? "bg-primary text-white shadow-xs"
+                : "text-text-secondary hover:text-text-primary",
+            )}
+          >
+            <Clock className="h-3.5 w-3.5" />
+            Combine Periods
+          </button>
+          <button
+            type="button"
             onClick={() => switchTab("subjects")}
             className={cn(
               "inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition cursor-pointer",
@@ -57,6 +77,8 @@ export function CombinedClassesPageView() {
 
       {activeTab === "classes" ? (
         <CombinedTimetableCreationView />
+      ) : activeTab === "periods" ? (
+        <CombinePeriodsView />
       ) : (
         <CombineSubjectsView />
       )}

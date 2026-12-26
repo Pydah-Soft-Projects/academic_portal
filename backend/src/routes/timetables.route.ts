@@ -206,6 +206,16 @@ timetablesRouter.get("/combined/overview", requirePermission("combined_timetable
       branchSections = req.query.branchSections as Record<number, string[]>;
     }
 
+    let extraCourses: Array<{ courseId: number; year?: number | null; semester?: number | null }> | undefined;
+    if (typeof req.query.extraCourses === "string") {
+      try {
+        const parsed = JSON.parse(req.query.extraCourses);
+        if (Array.isArray(parsed)) extraCourses = parsed;
+      } catch {
+        // ignore JSON parse error
+      }
+    }
+
     if (!collegeId || !courseId || !academicYear || semester == null) {
       res.status(400).json({ message: "collegeId, courseId, academicYear, and semester are required." });
       return;
@@ -223,6 +233,7 @@ timetablesRouter.get("/combined/overview", requirePermission("combined_timetable
       section: section ?? null,
       sections: sections ?? null,
       branchSections: branchSections ?? null,
+      extraCourses: extraCourses ?? null,
     });
     res.json(result);
   } catch (error) {
@@ -246,8 +257,18 @@ timetablesRouter.get("/combined/subjects", requirePermission("combined_timetable
       branchIds = (req.query.branchIds as string[]).map(Number).filter((n) => Number.isFinite(n) && n > 0);
     }
 
-    if (!collegeId || !courseId || semester == null || branchIds.length === 0) {
-      res.status(400).json({ message: "collegeId, courseId, semester, and branchIds are required." });
+    let targets: Array<{ courseId: number; branchId: number; year?: number | null; semester?: number | null }> | undefined;
+    if (typeof req.query.targets === "string") {
+      try {
+        const parsed = JSON.parse(req.query.targets);
+        if (Array.isArray(parsed)) targets = parsed;
+      } catch {
+        // ignore JSON parse error
+      }
+    }
+
+    if (!collegeId || !courseId || semester == null || (branchIds.length === 0 && (!targets || targets.length === 0))) {
+      res.status(400).json({ message: "collegeId, courseId, semester, and branchIds (or targets) are required." });
       return;
     }
 
@@ -261,6 +282,7 @@ timetablesRouter.get("/combined/subjects", requirePermission("combined_timetable
       year: year ?? null,
       semester,
       branchIds,
+      targets: targets ?? null,
     });
     res.json({ data: subjects });
   } catch (error) {
@@ -274,6 +296,14 @@ timetablesRouter.post("/combined/save", requirePermission("combined_timetable.ed
       collegeId: number;
       courseId: number;
       branchIds: number[];
+      targets?: Array<{
+        courseId: number;
+        branchId: number;
+        year?: number | null;
+        semester?: number | null;
+        batch?: string | null;
+        sections?: string[] | null;
+      }> | null;
       academicYear: string;
       batch?: string | null;
       year?: number | null;
@@ -295,6 +325,7 @@ timetablesRouter.post("/combined/save", requirePermission("combined_timetable.ed
       collegeId: Number(body.collegeId),
       courseId: Number(body.courseId),
       branchIds: (body.branchIds ?? []).map(Number),
+      targets: Array.isArray(body.targets) ? body.targets : null,
       academicYear: String(body.academicYear),
       batch: body.batch ? String(body.batch) : null,
       year: body.year != null ? Number(body.year) : null,
@@ -445,7 +476,7 @@ timetablesRouter.get("/faculty-clash-check", requirePermission("timetable.view",
   }
 });
 
-timetablesRouter.post("/combine-slot", requirePermission("timetable.edit", "combined_timetable.edit"), async (req: AuthedRequest, res, next) => {
+timetablesRouter.post("/combine-slot", requirePermission("timetable.edit", "combined_timetable.edit", "combined_timetable.publish", "timetable.publish"), async (req: AuthedRequest, res, next) => {
   try {
     const body = req.body as {
       collegeId: number;
@@ -459,6 +490,7 @@ timetablesRouter.post("/combine-slot", requirePermission("timetable.edit", "comb
       targets: Array<{ collegeId?: number | null; courseId: number; branchId: number; section?: string | null; year?: number | null; semester?: number | null }>;
       sourceBranchId?: number | null;
       sourceSection?: string | null;
+      publish?: boolean;
     };
 
     if (!body.collegeId || !body.academicYear || body.semester == null || !body.dayOfWeek) {
@@ -487,6 +519,7 @@ timetablesRouter.post("/combine-slot", requirePermission("timetable.edit", "comb
       targets: Array.isArray(body.targets) ? body.targets : [],
       sourceBranchId: body.sourceBranchId != null ? Number(body.sourceBranchId) : null,
       sourceSection: body.sourceSection ? String(body.sourceSection) : null,
+      publish: Boolean(body.publish),
       actorUserId: req.authUser?.id,
       ipAddress: req.ip,
     });

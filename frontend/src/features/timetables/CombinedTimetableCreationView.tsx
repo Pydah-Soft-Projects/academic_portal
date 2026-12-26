@@ -100,6 +100,9 @@ type BranchOverview = {
   branchId: number;
   branchName: string;
   branchCode: string | null;
+  courseId?: number;
+  courseName?: string;
+  courseCode?: string | null;
   hasSections?: boolean;
   sections?: string[];
   plan: null | {
@@ -112,6 +115,12 @@ type BranchOverview = {
     assignedCount: number;
     entries: BranchPlanEntry[];
   };
+};
+
+type ExtraCourseScope = {
+  courseId: number;
+  year: number;
+  semester: number;
 };
 
 type CombinedSubject = {
@@ -243,6 +252,12 @@ export function CombinedTimetableCreationView() {
   // Multi-selected branches checklist
   const [selectedBranchIds, setSelectedBranchIds] = useState<number[]>([]);
 
+  // Cross-course combination (additional courses to combine with primary course for overall semester)
+  const [extraCourses, setExtraCourses] = useState<ExtraCourseScope[]>([]);
+  const [addingCourseId, setAddingCourseId] = useState<number | "">("");
+  const [addingCourseYear, setAddingCourseYear] = useState<number>(1);
+  const [addingCourseSemester, setAddingCourseSemester] = useState<number>(1);
+
   // Remote data
   const [branchesOverview, setBranchesOverview] = useState<BranchOverview[]>([]);
   const [timingSlots, setTimingSlots] = useState<TimingSlot[]>([]);
@@ -364,11 +379,75 @@ export function CombinedTimetableCreationView() {
     return Array.from({ length: count }, (_, i) => i + 1);
   }, [selectedCourse, year]);
 
-  // All branches for course
+  // Active course scopes: Primary course + any added cross-courses
+  const activeCourseScopes = useMemo(() => {
+    const list: ExtraCourseScope[] = [];
+    if (courseId) {
+      list.push({ courseId, year, semester });
+    }
+    for (const ec of extraCourses) {
+      if (ec.courseId && ec.courseId !== courseId && !list.some((x) => x.courseId === ec.courseId)) {
+        list.push(ec);
+      }
+    }
+    return list;
+  }, [courseId, year, semester, extraCourses]);
+
+  // All branches across all active courses (primary + cross-courses)
   const branchesForCourse = useMemo(() => {
-    if (!masters || !courseId) return [];
-    return masters.branches.filter((b) => b.courseId === courseId);
-  }, [masters, courseId]);
+    if (!masters || activeCourseScopes.length === 0) return [];
+    const scopeIds = activeCourseScopes.map((s) => s.courseId);
+    const scopeSet = new Set(scopeIds);
+    return masters.branches
+      .filter((b) => scopeSet.has(b.courseId))
+      .sort((a, b) => {
+        const idxA = scopeIds.indexOf(a.courseId);
+        const idxB = scopeIds.indexOf(b.courseId);
+        if (idxA !== idxB) return idxA - idxB;
+        return a.name.localeCompare(b.name);
+      });
+  }, [masters, activeCourseScopes]);
+
+  // Lookup course info & scope per branch
+  const courseMap = useMemo(() => {
+    const map = new Map<number, { id: number; name: string; code: string | null }>();
+    for (const c of masters?.courses ?? []) {
+      map.set(c.id, { id: c.id, name: c.name, code: c.code ?? null });
+    }
+    return map;
+  }, [masters]);
+
+  const scopeByCourseId = useMemo(() => {
+    const map = new Map<number, ExtraCourseScope>();
+    for (const s of activeCourseScopes) {
+      map.set(s.courseId, s);
+    }
+    return map;
+  }, [activeCourseScopes]);
+
+  // Available extra courses to add in Step 1
+  const addableCourses = useMemo(() => {
+    const activeIds = new Set(activeCourseScopes.map((s) => s.courseId));
+    return coursesForCollege.filter((c) => !activeIds.has(c.id));
+  }, [coursesForCollege, activeCourseScopes]);
+
+  // Keep addingCourseId synced to first available addable course
+  useEffect(() => {
+    if (addableCourses.length > 0) {
+      if (!addingCourseId || !addableCourses.some((c) => c.id === addingCourseId)) {
+        setAddingCourseId(addableCourses[0].id);
+        setAddingCourseYear(year);
+        setAddingCourseSemester(semester);
+      }
+    } else {
+      setAddingCourseId("");
+    }
+  }, [addableCourses, addingCourseId, year, semester]);
+
+  // Clear extra courses if college changes
+  useEffect(() => {
+    setExtraCourses([]);
+  }, [collegeId]);
 
   // Selected branch objects helper
   const selectedBranches = useMemo(() => {
@@ -565,6 +644,9 @@ export function CombinedTimetableCreationView() {
         year: String(year),
         semester: String(semester),
       });
+      if (extraCourses.length > 0) {
+        params.set("extraCourses", JSON.stringify(extraCourses));
+      }
       if (Object.keys(branchSelectedSections).length > 0) {
         params.set("branchSections", JSON.stringify(branchSelectedSections));
       }
@@ -596,7 +678,7 @@ export function CombinedTimetableCreationView() {
     } finally {
       setLoadingOverview(false);
     }
-  }, [collegeId, courseId, academicYear, year, semester, section, selectedSections, branchSelectedSections]);
+  }, [collegeId, courseId, academicYear, year, semester, section, selectedSections, branchSelectedSections, extraCourses]);
 
   // Trigger overview reload when filters change
   useEffect(() => {
@@ -621,6 +703,18 @@ export function CombinedTimetableCreationView() {
           semester: String(semester),
           branchIds: selectedBranchIds.join(","),
         });
+        if (extraCourses.length > 0) {
+          const targets = selectedBranches.map((b) => {
+            const sc = scopeByCourseId.get(b.courseId);
+            return {
+              courseId: b.courseId,
+              branchId: b.id,
+              year: sc?.year ?? year,
+              semester: sc?.semester ?? semester,
+            };
+          });
+          params.set("targets", JSON.stringify(targets));
+        }
 
         const res = await apiFetch(`/timetables/combined/subjects?${params.toString()}`, {
           cache: "no-store",
@@ -637,7 +731,7 @@ export function CombinedTimetableCreationView() {
     }
 
     fetchSubjects();
-  }, [collegeId, courseId, academicYear, year, semester, selectedBranchIds]);
+  }, [collegeId, courseId, academicYear, year, semester, selectedBranchIds, extraCourses, selectedBranches, scopeByCourseId]);
 
   // Toggle single branch in checklist
   const handleToggleBranch = (branchId: number) => {
@@ -1099,6 +1193,25 @@ export function CombinedTimetableCreationView() {
     setSaveStatus(null);
 
     try {
+      const targets =
+        extraCourses.length > 0
+          ? selectedBranches.map((b) => {
+              const sc = scopeByCourseId.get(b.courseId);
+              const secs = branchSelectedSections[b.id];
+              return {
+                courseId: b.courseId,
+                branchId: b.id,
+                year: sc?.year ?? year,
+                semester: sc?.semester ?? semester,
+                sections: secs && secs.length > 0 ? secs : null,
+              };
+            })
+          : null;
+
+      const courseNamesSummary = activeCourseScopes
+        .map((s) => courseMap.get(s.courseId)?.code || courseMap.get(s.courseId)?.name || `Course ${s.courseId}`)
+        .join(" + ");
+
       const res = await apiFetch("/timetables/combined/save", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1106,6 +1219,7 @@ export function CombinedTimetableCreationView() {
           collegeId,
           courseId,
           branchIds: selectedBranchIds,
+          targets,
           academicYear,
           year,
           semester,
@@ -1113,7 +1227,7 @@ export function CombinedTimetableCreationView() {
           sections: selectedSections.length > 0 ? selectedSections : (section && section !== "all" ? [section] : null),
           sectionMode,
           branchSections: Object.keys(branchSelectedSections).length > 0 ? branchSelectedSections : null,
-          notes: `Combined timetable across ${selectedBranchIds.length} branches (${selectedBranches.map((b) => b.code || b.name).join(", ")}) [${sectionValidationSummary.description}]`,
+          notes: `Combined timetable across ${activeCourseScopes.length > 1 ? `${courseNamesSummary} — ` : ""}${selectedBranchIds.length} branches (${selectedBranches.map((b) => b.code || b.name).join(", ")}) [${sectionValidationSummary.description}]`,
           assignments: assignmentList,
           publish,
         }),
@@ -1267,6 +1381,154 @@ export function CombinedTimetableCreationView() {
           </div>
         </div>
 
+        {/* Cross-Course Combination Bar */}
+        {coursesForCollege.length > 1 && (
+          <div className="mt-3.5 rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-indigo-950">
+                <GitFork className="h-3.5 w-3.5 text-indigo-600" />
+                <span>Combine Across Different Courses (Overall Semester)</span>
+                {extraCourses.length > 0 && (
+                  <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                    {activeCourseScopes.length} Courses Combined
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Add another course to combine its branches &amp; slots with {selectedCourse?.code || selectedCourse?.name || "Primary Course"}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Primary course pill */}
+              {selectedCourse && (
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-xs font-bold text-indigo-950 shadow-2xs">
+                  <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-white">
+                    Primary
+                  </span>
+                  <span>
+                    {selectedCourse.code || selectedCourse.name} (Y{year} &bull; S{semester})
+                  </span>
+                </span>
+              )}
+
+              {/* Extra courses pills */}
+              {extraCourses.map((ec) => {
+                const cObj = courseMap.get(ec.courseId);
+                return (
+                  <span
+                    key={ec.courseId}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-purple-300 bg-purple-50 px-2.5 py-1 text-xs font-bold text-purple-950 shadow-2xs"
+                  >
+                    <span>
+                      {cObj?.code || cObj?.name || `Course #${ec.courseId}`} (Y{ec.year} &bull; S{ec.semester})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExtraCourses((prev) => prev.filter((x) => x.courseId !== ec.courseId));
+                        setSelectedBranchIds((prev) =>
+                          prev.filter((bid) => {
+                            const b = masters?.branches.find((br) => br.id === bid);
+                            return b ? b.courseId !== ec.courseId : true;
+                          }),
+                        );
+                      }}
+                      className="rounded p-0.5 text-purple-500 hover:bg-purple-200/60 hover:text-rose-600 cursor-pointer"
+                      aria-label="Remove course"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                );
+              })}
+
+              {/* Add another course inline control */}
+              {addableCourses.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                  <select
+                    value={addingCourseId}
+                    onChange={(e) => setAddingCourseId(Number(e.target.value))}
+                    className="h-8 rounded-lg border border-indigo-200 bg-white px-2 text-xs font-semibold text-navy-950 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {addableCourses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={addingCourseYear}
+                    onChange={(e) => setAddingCourseYear(Number(e.target.value))}
+                    className="h-8 rounded-lg border border-indigo-200 bg-white px-2 text-xs font-semibold text-navy-950 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {Array.from(
+                      {
+                        length:
+                          coursesForCollege.find((c) => c.id === addingCourseId)?.totalYears ?? 4,
+                      },
+                      (_, i) => i + 1,
+                    ).map((y) => (
+                      <option key={y} value={y}>
+                        Year {y}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={addingCourseSemester}
+                    onChange={(e) => setAddingCourseSemester(Number(e.target.value))}
+                    className="h-8 rounded-lg border border-indigo-200 bg-white px-2 text-xs font-semibold text-navy-950 focus:border-indigo-600 focus:outline-none"
+                  >
+                    {Array.from(
+                      {
+                        length:
+                          coursesForCollege.find((c) => c.id === addingCourseId)?.semestersPerYear ??
+                          2,
+                      },
+                      (_, i) => i + 1,
+                    ).map((s) => (
+                      <option key={s} value={s}>
+                        Sem {s}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      if (!addingCourseId) return;
+                      const cid = Number(addingCourseId);
+                      setExtraCourses((prev) => {
+                        if (prev.some((x) => x.courseId === cid)) return prev;
+                        return [
+                          ...prev,
+                          {
+                            courseId: cid,
+                            year: addingCourseYear,
+                            semester: addingCourseSemester,
+                          },
+                        ];
+                      });
+                      // Auto-select first branch of the newly added course
+                      const newBranches = (masters?.branches ?? []).filter((b) => b.courseId === cid);
+                      if (newBranches.length > 0) {
+                        setSelectedBranchIds((prev) =>
+                          prev.includes(newBranches[0].id) ? prev : [...prev, newBranches[0].id],
+                        );
+                      }
+                    }}
+                    className="h-8 gap-1 text-xs border-indigo-300 text-indigo-700 hover:bg-indigo-100"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Course
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {timingTemplateName ? (
           <div className="mt-3.5 flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs text-slate-600">
             <div className="flex items-center gap-2">
@@ -1350,6 +1612,7 @@ export function CombinedTimetableCreationView() {
               const isChecked = selectedBranchIds.includes(branch.id);
               const overview = branchesOverview.find((b) => b.branchId === branch.id);
               const plan = overview?.plan;
+              const branchCourse = courseMap.get(branch.courseId);
 
               return (
                 <div
@@ -1373,6 +1636,11 @@ export function CombinedTimetableCreationView() {
 
                   {/* Branch Code & Name */}
                   <div className="flex items-center gap-1.5">
+                    {activeCourseScopes.length > 1 && branchCourse && (
+                      <span className="rounded bg-purple-100 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-purple-800 border border-purple-200">
+                        {branchCourse.code || branchCourse.name}
+                      </span>
+                    )}
                     {branch.code && (
                       <span
                         className={cn(
@@ -1520,14 +1788,16 @@ export function CombinedTimetableCreationView() {
             {saveStatus.details && saveStatus.details.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2 pt-1">
                 {saveStatus.details.map((d, idx) => {
-                  const bName = branchesForCourse.find((b) => b.id === d.branchId)?.name ?? `Branch ${d.branchId}`;
+                  const bObj = branchesForCourse.find((b) => b.id === d.branchId);
+                  const bName = bObj?.name ?? `Branch ${d.branchId}`;
                   const dAny = d as any;
+                  const cLabel = activeCourseScopes.length > 1 && dAny.courseName ? `${dAny.courseName} • ` : "";
                   return (
                     <span
                       key={`${d.branchId}-${dAny.section || "none"}-${idx}`}
                       className="rounded-md border border-emerald-300 bg-emerald-100/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-950"
                     >
-                      ✓ {bName}{dAny.section ? ` (Section ${dAny.section})` : ""}: Plan #{d.planId} ({d.status} v{d.versionNo})
+                      ✓ {cLabel}{bName}{dAny.section ? ` (Section ${dAny.section})` : ""}: Plan #{d.planId} ({d.status} v{d.versionNo})
                     </span>
                   );
                 })}

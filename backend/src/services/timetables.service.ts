@@ -3691,6 +3691,11 @@ export type CombinedBranchesOverviewFilters = {
   section?: string | null;
   sections?: string[] | null;
   branchSections?: Record<number, string[]> | null;
+  extraCourses?: Array<{
+    courseId: number;
+    year?: number | null;
+    semester?: number | null;
+  }> | null;
 };
 
 export async function getCombinedBranchesOverview(filters: CombinedBranchesOverviewFilters) {
@@ -3703,23 +3708,49 @@ export async function getCombinedBranchesOverview(filters: CombinedBranchesOverv
     };
   }
 
-  // 1. Get all branches for this course
+  const courseScopes: Array<{ courseId: number; year: number | null; semester: number }> = [
+    {
+      courseId: filters.courseId,
+      year: filters.year ?? null,
+      semester: filters.semester,
+    },
+  ];
+  const seenCourseIds = new Set<number>([filters.courseId]);
+  for (const ec of filters.extraCourses ?? []) {
+    const cid = Number(ec.courseId);
+    if (!cid || seenCourseIds.has(cid)) continue;
+    if (await isCourseExcludedFromTimetable(cid)) continue;
+    seenCourseIds.add(cid);
+    courseScopes.push({
+      courseId: cid,
+      year: ec.year != null ? Number(ec.year) : (filters.year ?? null),
+      semester: ec.semester != null ? Number(ec.semester) : filters.semester,
+    });
+  }
+
+  const allCourseIds = courseScopes.map((s) => s.courseId);
+
+  // 1. Get all branches for these courses
   const branchRows = await queryStudent<
     (RowDataPacket & {
       id: number;
       name: string;
       code: string | null;
       course_id: number;
+      course_name: string;
+      course_code: string | null;
       metadata?: string | unknown;
     })[]
   >(
     `
-    SELECT id, name, code, course_id, metadata
-    FROM course_branches
-    WHERE course_id = ? AND (is_active = 1 OR is_active IS NULL)
-    ORDER BY name
+    SELECT cb.id, cb.name, cb.code, cb.course_id, c.name AS course_name, c.code AS course_code, cb.metadata
+    FROM course_branches cb
+    INNER JOIN courses c ON c.id = cb.course_id
+    WHERE cb.course_id IN (${allCourseIds.map(() => "?").join(",")})
+      AND (cb.is_active = 1 OR cb.is_active IS NULL)
+    ORDER BY FIELD(cb.course_id, ${allCourseIds.map(() => "?").join(",")}), cb.name
     `,
-    [filters.courseId],
+    [...allCourseIds, ...allCourseIds],
   );
 
   const branchIds = branchRows.map((b) => b.id);
@@ -3733,13 +3764,6 @@ export async function getCombinedBranchesOverview(filters: CombinedBranchesOverv
     academicYear: filters.academicYear,
     semester: filters.semester,
   });
-
-  // Resolve batch if not explicitly provided
-  const resolvedBatch =
-    filters.batch?.trim() ||
-    (filters.academicYear && filters.year
-      ? String(Number(filters.academicYear.slice(0, 4)) - (filters.year - 1))
-      : null);
 
   // 3. Get plans for each branch with section-wise filtering
   const secFilter = filters.section && filters.section !== "all" ? filters.section : null;
@@ -3769,38 +3793,48 @@ export async function getCombinedBranchesOverview(filters: CombinedBranchesOverv
     sectionParams = rawSections;
   }
 
-  const planRows = await queryAcademic<(PlanRow & { timing_template_name?: string })[]>(
-    `
-    SELECT p.*, tt.name AS timing_template_name
-    FROM ap_timetable_plans p
-    LEFT JOIN ap_timing_templates tt ON tt.id = p.timing_template_id
-    WHERE p.academic_year_label = ?
-      AND p.college_id = ?
-      AND p.course_id = ?
-      AND p.branch_id IN (${branchIds.map(() => "?").join(",")})
-      AND (? IS NULL OR p.batch = ? OR p.batch = '' OR p.batch IS NULL)
-      AND p.semester_number = ?
-      AND ${sectionClause}
-      AND p.status IN ('published', 'in_review', 'draft')
-    ORDER BY FIELD(p.status, 'published', 'in_review', 'draft'), p.version_no DESC, p.id DESC
-    `,
-    [
-      filters.academicYear,
-      filters.collegeId,
-      filters.courseId,
-      ...branchIds,
-      resolvedBatch,
-      resolvedBatch,
-      filters.semester,
-      ...sectionParams,
-    ],
-  );
-
-  // Group latest plan per branch
   const planByBranch = new Map<number, PlanRow & { timing_template_name?: string }>();
-  for (const row of planRows) {
-    if (!planByBranch.has(row.branch_id)) {
-      planByBranch.set(row.branch_id, row);
+  for (const scope of courseScopes) {
+    const scopeBranchIds = branchRows.filter((b) => b.course_id === scope.courseId).map((b) => b.id);
+    if (scopeBranchIds.length === 0) continue;
+
+    const resolvedBatch =
+      (scope.courseId === filters.courseId ? filters.batch?.trim() : null) ||
+      (filters.academicYear && scope.year
+        ? String(Number(filters.academicYear.slice(0, 4)) - (scope.year - 1))
+        : null);
+
+    const planRows = await queryAcademic<(PlanRow & { timing_template_name?: string })[]>(
+      `
+      SELECT p.*, tt.name AS timing_template_name
+      FROM ap_timetable_plans p
+      LEFT JOIN ap_timing_templates tt ON tt.id = p.timing_template_id
+      WHERE p.academic_year_label = ?
+        AND p.college_id = ?
+        AND p.course_id = ?
+        AND p.branch_id IN (${scopeBranchIds.map(() => "?").join(",")})
+        AND (? IS NULL OR p.batch = ? OR p.batch = '' OR p.batch IS NULL)
+        AND p.semester_number = ?
+        AND ${sectionClause}
+        AND p.status IN ('published', 'in_review', 'draft')
+      ORDER BY FIELD(p.status, 'published', 'in_review', 'draft'), p.version_no DESC, p.id DESC
+      `,
+      [
+        filters.academicYear,
+        filters.collegeId,
+        scope.courseId,
+        ...scopeBranchIds,
+        resolvedBatch,
+        resolvedBatch,
+        scope.semester,
+        ...sectionParams,
+      ],
+    );
+
+    for (const row of planRows) {
+      if (!planByBranch.has(row.branch_id)) {
+        planByBranch.set(row.branch_id, row);
+      }
     }
   }
 
@@ -3857,6 +3891,9 @@ export async function getCombinedBranchesOverview(filters: CombinedBranchesOverv
       branchId: branch.id,
       branchName: branch.name,
       branchCode: branch.code,
+      courseId: branch.course_id,
+      courseName: branch.course_name,
+      courseCode: branch.course_code,
       hasSections,
       sections: branchSections,
       plan: plan
@@ -3896,41 +3933,82 @@ export async function getCombinedSubjects(filters: {
   semester: number;
   branchIds: number[];
   academicYear?: string | null;
+  targets?: Array<{
+    courseId: number;
+    branchId: number;
+    year?: number | null;
+    semester?: number | null;
+    batch?: string | null;
+  }> | null;
 }) {
-  if (!filters.branchIds || filters.branchIds.length === 0) {
+  const validTargets = (filters.targets ?? []).filter(
+    (t) => Number(t.courseId) > 0 && Number(t.branchId) > 0,
+  );
+
+  if (validTargets.length === 0 && (!filters.branchIds || filters.branchIds.length === 0)) {
     return [];
   }
 
-  const resolvedBatch =
-    filters.batch?.trim() ||
-    (filters.academicYear && filters.year
-      ? String(Number(filters.academicYear.slice(0, 4)) - (filters.year - 1))
-      : null);
-
   const where: string[] = [
     "sme.collegeId = ?",
-    "sme.courseId = ?",
-    `sme.branchId IN (${filters.branchIds.map(() => "?").join(",")})`,
     "(s.status = 'active' OR s.status IS NULL OR s.status = '')",
   ];
-  const params: unknown[] = [
-    filters.collegeId,
-    filters.courseId,
-    ...filters.branchIds,
-  ];
+  const params: unknown[] = [filters.collegeId];
 
-  if (resolvedBatch) {
-    where.push("(sme.batch = ? OR sme.batch IS NULL OR sme.batch = '')");
-    params.push(resolvedBatch);
-  }
+  if (validTargets.length > 0) {
+    const targetClauses: string[] = [];
+    for (const t of validTargets) {
+      const subClauses: string[] = ["sme.courseId = ?", "sme.branchId = ?"];
+      params.push(Number(t.courseId), Number(t.branchId));
 
-  if (filters.year != null) {
-    where.push("sme.yearOfStudy = ?");
-    params.push(filters.year);
-  }
-  if (filters.semester != null) {
-    where.push("sme.semester = ?");
-    params.push(filters.semester);
+      const tYear = t.year != null ? Number(t.year) : (filters.year ?? null);
+      const tSem = t.semester != null ? Number(t.semester) : filters.semester;
+      const tBatch =
+        t.batch?.trim() ||
+        (filters.academicYear && tYear
+          ? String(Number(filters.academicYear.slice(0, 4)) - (tYear - 1))
+          : null);
+
+      if (tBatch) {
+        subClauses.push("(sme.batch = ? OR sme.batch IS NULL OR sme.batch = '')");
+        params.push(tBatch);
+      }
+      if (tYear != null) {
+        subClauses.push("sme.yearOfStudy = ?");
+        params.push(tYear);
+      }
+      if (tSem != null) {
+        subClauses.push("sme.semester = ?");
+        params.push(tSem);
+      }
+      targetClauses.push(`(${subClauses.join(" AND ")})`);
+    }
+    where.push(`(${targetClauses.join(" OR ")})`);
+  } else {
+    const resolvedBatch =
+      filters.batch?.trim() ||
+      (filters.academicYear && filters.year
+        ? String(Number(filters.academicYear.slice(0, 4)) - (filters.year - 1))
+        : null);
+
+    where.push("sme.courseId = ?");
+    params.push(filters.courseId);
+    where.push(`sme.branchId IN (${filters.branchIds.map(() => "?").join(",")})`);
+    params.push(...filters.branchIds);
+
+    if (resolvedBatch) {
+      where.push("(sme.batch = ? OR sme.batch IS NULL OR sme.batch = '')");
+      params.push(resolvedBatch);
+    }
+
+    if (filters.year != null) {
+      where.push("sme.yearOfStudy = ?");
+      params.push(filters.year);
+    }
+    if (filters.semester != null) {
+      where.push("sme.semester = ?");
+      params.push(filters.semester);
+    }
   }
 
   const rows = await queryExam<
@@ -4003,7 +4081,10 @@ export async function getCombinedSubjects(filters: {
     }
   }
 
-  const totalSelectedBranches = filters.branchIds.length;
+  const totalSelectedBranches =
+    validTargets.length > 0
+      ? new Set(validTargets.map((t) => Number(t.branchId))).size
+      : filters.branchIds.length;
   const list = Array.from(subjectMap.values()).map((s) => ({
     ...s,
     isCommon: totalSelectedBranches > 1 && s.branchIds.length >= totalSelectedBranches,
@@ -4016,10 +4097,20 @@ export async function getCombinedSubjects(filters: {
   });
 }
 
+export type SaveCombinedTimetableTarget = {
+  courseId: number;
+  branchId: number;
+  year?: number | null;
+  semester?: number | null;
+  batch?: string | null;
+  sections?: string[] | null;
+};
+
 export type SaveCombinedTimetableInput = {
   collegeId: number;
   courseId: number;
   branchIds: number[];
+  targets?: SaveCombinedTimetableTarget[] | null;
   academicYear: string;
   batch?: string | null;
   year?: number | null;
@@ -4036,7 +4127,31 @@ export type SaveCombinedTimetableInput = {
 };
 
 export async function saveCombinedTimetable(input: SaveCombinedTimetableInput) {
-  const branchIds = (input.branchIds ?? []).map(Number).filter((id) => id > 0);
+  const normalizedTargets: SaveCombinedTimetableTarget[] =
+    Array.isArray(input.targets) && input.targets.length > 0
+      ? input.targets
+          .map((t) => ({
+            courseId: Number(t.courseId),
+            branchId: Number(t.branchId),
+            year: t.year != null ? Number(t.year) : (input.year ?? null),
+            semester: t.semester != null ? Number(t.semester) : input.semester,
+            batch: t.batch ?? input.batch ?? null,
+            sections: Array.isArray(t.sections) ? t.sections : null,
+          }))
+          .filter((t) => t.courseId > 0 && t.branchId > 0)
+      : (input.branchIds ?? [])
+          .map(Number)
+          .filter((id) => id > 0)
+          .map((branchId) => ({
+            courseId: input.courseId,
+            branchId,
+            year: input.year ?? null,
+            semester: input.semester,
+            batch: input.batch ?? null,
+            sections: null,
+          }));
+
+  const branchIds = [...new Set(normalizedTargets.map((t) => t.branchId))];
   if (branchIds.length === 0) {
     throw new Error("Please select at least one branch for the combination.");
   }
@@ -4048,25 +4163,24 @@ export async function saveCombinedTimetable(input: SaveCombinedTimetableInput) {
       name: string;
       code: string | null;
       course_id: number;
+      course_name: string;
+      course_code: string | null;
       metadata?: string | unknown;
     })[]
   >(
     `
-    SELECT id, name, code, course_id, metadata
-    FROM course_branches
-    WHERE id IN (${branchIds.map(() => "?").join(",")})
+    SELECT cb.id, cb.name, cb.code, cb.course_id, c.name AS course_name, c.code AS course_code, cb.metadata
+    FROM course_branches cb
+    INNER JOIN courses c ON c.id = cb.course_id
+    WHERE cb.id IN (${branchIds.map(() => "?").join(",")})
     `,
     branchIds,
   );
   const branchMap = new Map(branchRows.map((b) => [b.id, b]));
 
-  const resolvedBatch =
-    input.batch?.trim() ||
-    (input.academicYear && input.year
-      ? String(Number(input.academicYear.slice(0, 4)) - (input.year - 1))
-      : String(Number(input.academicYear.slice(0, 4))));
-
   const results: Array<{
+    courseId: number;
+    courseName: string;
     branchId: number;
     branchName: string;
     branchCode: string | null;
@@ -4082,18 +4196,34 @@ export async function saveCombinedTimetable(input: SaveCombinedTimetableInput) {
     .map((s) => String(s).trim())
     .filter((s) => s && s.toLowerCase() !== "all");
 
-  for (const branchId of branchIds) {
+  for (const target of normalizedTargets) {
+    const branchId = target.branchId;
     const branch = branchMap.get(branchId);
     const branchName = branch?.name ?? `Branch ${branchId}`;
     const branchCode = branch?.code ?? null;
+    const courseName = branch?.course_code || branch?.course_name || `Course ${target.courseId}`;
     const parsedMeta = branch ? parseBranchSections(branch.metadata) : { enabled: false, items: [] };
     const branchHasSections = parsedMeta.enabled && parsedMeta.items.length > 0;
     const branchSectionNames = parsedMeta.items.map((i) => i.name);
 
+    const targetYear = target.year ?? input.year ?? null;
+    const targetSemester = target.semester ?? input.semester;
+    const resolvedBatch =
+      target.batch?.trim() ||
+      input.batch?.trim() ||
+      (input.academicYear && targetYear
+        ? String(Number(input.academicYear.slice(0, 4)) - (targetYear - 1))
+        : String(Number(input.academicYear.slice(0, 4))));
+
     // Determine target section(s) for this branch
     let targetSectionsForBranch: (string | null)[] = [];
     if (branchHasSections) {
-      if (
+      if (target.sections && target.sections.length > 0) {
+        const matched = branchSectionNames.filter((sec) =>
+          target.sections!.some((s) => s.toLowerCase() === sec.toLowerCase()),
+        );
+        targetSectionsForBranch = matched.length > 0 ? matched : branchSectionNames;
+      } else if (
         input.branchSections &&
         input.branchSections[branchId] &&
         Array.isArray(input.branchSections[branchId]) &&
@@ -4131,12 +4261,12 @@ export async function saveCombinedTimetable(input: SaveCombinedTimetableInput) {
     for (const targetSec of targetSectionsForBranch) {
       const draftResult = await saveTimetableDraft({
         collegeId: input.collegeId,
-        courseId: input.courseId,
+        courseId: target.courseId,
         branchId,
         academicYear: input.academicYear,
         batch: resolvedBatch,
-        year: input.year ?? null,
-        semester: input.semester,
+        year: targetYear,
+        semester: targetSemester,
         section: targetSec,
         notes: input.notes ?? `Combined classes across ${branchIds.length} branches`,
         assignments: branchAssignments,
@@ -4161,6 +4291,8 @@ export async function saveCombinedTimetable(input: SaveCombinedTimetableInput) {
       }
 
       results.push({
+        courseId: target.courseId,
+        courseName,
         branchId,
         branchName,
         branchCode,
@@ -5649,6 +5781,7 @@ export async function applySlotToCombinedBranches(input: {
   }>;
   sourceBranchId?: number | null;
   sourceSection?: string | null;
+  publish?: boolean;
   actorUserId?: number | null;
   ipAddress?: string | null;
 }) {
@@ -5685,6 +5818,8 @@ export async function applySlotToCombinedBranches(input: {
     branchName: string;
     section: string | null;
     planId: number;
+    status?: string;
+    versionNo?: number;
   }> = [];
 
   for (const target of input.targets) {
@@ -5812,11 +5947,28 @@ export async function applySlotToCombinedBranches(input: {
         ipAddress: input.ipAddress,
       });
 
+      let finalStatus = saved.status;
+      let finalVersion = saved.versionNo;
+      if (input.publish) {
+        try {
+          const pubResult = await publishTimetablePlan(saved.planId, {
+            actorUserId: input.actorUserId,
+            ipAddress: input.ipAddress,
+          });
+          finalStatus = pubResult.status;
+          finalVersion = pubResult.versionNo;
+        } catch (pubErr) {
+          console.warn(`Could not auto-publish combined slot for branch ${branchId} section ${sec}:`, pubErr);
+        }
+      }
+
       updated.push({
         branchId,
         branchName,
         section: sec,
         planId: Number(saved.planId),
+        status: finalStatus,
+        versionNo: finalVersion,
       });
     }
   }
