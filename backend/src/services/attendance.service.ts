@@ -794,32 +794,35 @@ async function loadRosterStudents(row: SessionListRow) {
     );
   }
 
-  const where = [
+  const baseWhere = [
     "s.branch_id = ?",
     "TRIM(COALESCE(s.student_status, '')) COLLATE utf8mb4_unicode_ci = 'Regular' COLLATE utf8mb4_unicode_ci",
   ];
-  const params: unknown[] = [row.branch_id];
+  const baseParams: unknown[] = [row.branch_id];
 
   if (row.batch) {
-    where.push("TRIM(s.batch) = ?");
-    params.push(row.batch);
+    baseWhere.push("TRIM(s.batch) = ?");
+    baseParams.push(row.batch);
   }
   if (row.college_id != null) {
-    where.push("s.college_id = ?");
-    params.push(row.college_id);
+    baseWhere.push("s.college_id = ?");
+    baseParams.push(row.college_id);
   }
   if (row.course_id != null) {
-    where.push("s.course_id = ?");
-    params.push(row.course_id);
+    baseWhere.push("s.course_id = ?");
+    baseParams.push(row.course_id);
   }
   if (row.year_of_study != null) {
-    where.push("s.current_year = ?");
-    params.push(row.year_of_study);
+    baseWhere.push("s.current_year = ?");
+    baseParams.push(row.year_of_study);
   }
   if (row.semester_number != null) {
-    where.push("s.current_semester = ?");
-    params.push(row.semester_number);
+    baseWhere.push("s.current_semester = ?");
+    baseParams.push(row.semester_number);
   }
+
+  const where = [...baseWhere];
+  const params = [...baseParams];
   if (row.section_name) {
     const raw = row.section_name.trim();
     const shortSec = raw.replace(/^section\s+/i, "").trim();
@@ -838,20 +841,45 @@ async function loadRosterStudents(row: SessionListRow) {
     params.push(raw, shortSec);
   }
 
-  return queryStudent<StudentRow[]>(
-    `
-    SELECT s.id, s.admission_number, s.pin_no, s.student_name, s.course, s.branch, s.current_year, s.current_semester,
-           s.student_status,
-           CASE WHEN s.student_photo IS NOT NULL AND TRIM(s.student_photo) <> '' THEN 1 ELSE 0 END AS has_photo
-    FROM students s
-    LEFT JOIN student_sections ss ON ss.student_id = s.id
-    WHERE ${where.join(" AND ")}
-    GROUP BY s.id, s.admission_number, s.pin_no, s.student_name, s.course, s.branch, s.current_year, s.current_semester, s.student_status
-    ORDER BY s.student_name
-    LIMIT 500
-    `,
-    params,
-  );
+  const runRosterQuery = (w: string[], p: unknown[]) =>
+    queryStudent<StudentRow[]>(
+      `
+      SELECT s.id, s.admission_number, s.pin_no, s.student_name, s.course, s.branch, s.current_year, s.current_semester,
+             s.student_status,
+             CASE WHEN s.student_photo IS NOT NULL AND TRIM(s.student_photo) <> '' THEN 1 ELSE 0 END AS has_photo
+      FROM students s
+      LEFT JOIN student_sections ss ON ss.student_id = s.id
+      WHERE ${w.join(" AND ")}
+      GROUP BY s.id, s.admission_number, s.pin_no, s.student_name, s.course, s.branch, s.current_year, s.current_semester, s.student_status
+      ORDER BY s.student_name
+      LIMIT 500
+      `,
+      p,
+    );
+
+  const students = await runRosterQuery(where, params);
+  if (students.length === 0 && row.section_name) {
+    // Fallback for single-section cohorts where EMS has no section assigned on any student
+    const sectionedRows = await queryStudent<RowDataPacket[]>(
+      `
+      SELECT 1 AS found
+      FROM students s
+      LEFT JOIN student_sections ss ON ss.student_id = s.id
+      WHERE ${baseWhere.join(" AND ")}
+        AND TRIM(COALESCE(
+          ss.section_name COLLATE utf8mb4_unicode_ci,
+          s.section COLLATE utf8mb4_unicode_ci,
+          '' COLLATE utf8mb4_unicode_ci
+        )) <> '' COLLATE utf8mb4_unicode_ci
+      LIMIT 1
+      `,
+      baseParams,
+    );
+    if (sectionedRows.length === 0) {
+      return runRosterQuery(baseWhere, baseParams);
+    }
+  }
+  return students;
 }
 
 async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[]> {
