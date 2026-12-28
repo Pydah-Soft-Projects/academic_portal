@@ -6,6 +6,7 @@ import {
   CalendarDays,
   ClipboardCheck,
   FileBarChart2,
+  FileText,
   Gauge,
   GraduationCap,
   Inbox,
@@ -152,6 +153,12 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/timetables/sandbox",
         icon: FlaskConical,
         permissions: ["timetable.view", "combined_timetable.view"],
+      },
+      {
+        label: "Sandbox Reports",
+        href: "/timetables/sandbox-reports",
+        icon: FileText,
+        permissions: ["timetable.view", "combined_timetable.view", "reports.view"],
       },
       {
         label: "Today Timetable",

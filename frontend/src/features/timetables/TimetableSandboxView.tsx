@@ -1,19 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
+  ExternalLink,
   FlaskConical,
   GitCompare,
   Loader2,
   Plus,
   RefreshCw,
+  Rocket,
   Save,
   Send,
+  ShieldAlert,
   Trash2,
+  User,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -124,6 +131,136 @@ type SandboxOverlap = {
   subjectLabel: string;
 };
 
+type SandboxPublicationItem = {
+  planId: number;
+  key: string;
+  collegeId: number;
+  collegeName: string;
+  courseId: number;
+  courseName: string;
+  branchId: number;
+  branchName: string;
+  branchCode: string | null;
+  academicYear: string;
+  batch: string;
+  year: number | null;
+  semester: number;
+  section: string | null;
+  status: string;
+  versionNo: number;
+  notes: string | null;
+  entriesCount: number;
+  createdByName: string | null;
+  createdByHrms: string | null;
+  publishedByName: string | null;
+  publishedByHrms: string | null;
+  publishedAt: string | null;
+  updatedAt: string | null;
+  masterPlanId: number | null;
+  masterVersionNo: number | null;
+  masterSyncStatus?: "no_master" | "matches_master" | "differs_from_master";
+  masterDiffSummary?: {
+    changedCount: number;
+    addedCount: number;
+    removedCount: number;
+    totalChanges: number;
+  } | null;
+};
+
+type MasterClashDetail = {
+  facultyLinkId: number;
+  facultyName: string;
+  facultyEmpCode?: string | null;
+  dayOfWeek: string;
+  dayLabel: string;
+  startTime: string;
+  endTime: string;
+  slotLabel?: string | null;
+  currentSubject?: string | null;
+  currentSubjectCode?: string | null;
+  conflictingPlanId?: number | null;
+  conflictingPlanLabel?: string | null;
+  conflictingBranch?: string | null;
+  conflictingCourse?: string | null;
+  conflictingSection?: string | null;
+  conflictingSemester?: number | null;
+  conflictingYear?: number | null;
+  conflictingSubject?: string | null;
+  conflictingTimeSlot?: string | null;
+  message: string;
+};
+
+type MasterPublishPreview = {
+  targets: Array<{
+    key: string;
+    label: string;
+    existingMasterPlanId: number | null;
+    existingMasterVersionNo: number | null;
+    assignedCount: number;
+    unassignedSlots: string[];
+    sectionClashes: string[];
+    masterClashDetails: MasterClashDetail[];
+    sandboxClashDetails: MasterClashDetail[];
+    allClashDetails: MasterClashDetail[];
+    warnings: string[];
+    hasConflicts: boolean;
+  }>;
+  totalMasterClashes: number;
+  totalSandboxClashes: number;
+  totalSectionClashes: number;
+  totalUnassigned: number;
+  totalConflicts: number;
+  hasConflicts: boolean;
+};
+
+type CompareSlotItem = {
+  subjectCode: string | null;
+  subjectName: string;
+  facultyName: string | null;
+  facultyHrms: string | null;
+  roomLabel: string | null;
+  batchLabel: string | null;
+  customLabel: string | null;
+  entryType: string;
+};
+
+type MasterCompareResponse = {
+  publication: SandboxPublicationItem;
+  sandboxPlan: {
+    id: number;
+    status: string;
+    versionNo: number;
+    academicYear: string;
+    year: number | null;
+    semester: number | null;
+    section: string | null;
+  };
+  masterPlan: {
+    id: number;
+    status: string;
+    versionNo: number;
+    publishedAt: string | null;
+  } | null;
+  summary: {
+    totalSlots: number;
+    changedCount: number;
+    addedCount: number;
+    removedCount: number;
+    unchangedCount: number;
+  };
+  diffs: Array<{
+    key: string;
+    dayOfWeek: string;
+    dayLabel: string;
+    startTime: string;
+    endTime: string;
+    slotLabel: string;
+    status: "changed" | "added" | "removed" | "unchanged";
+    masterItems: CompareSlotItem[];
+    sandboxItems: CompareSlotItem[];
+  }>;
+};
+
 const SPECIAL_PERIOD_SUGGESTIONS = ["Library", "Sports"] as const;
 
 const SUBJECT_SPECIAL_CLASSES = [
@@ -173,8 +310,34 @@ function parseMinutes(t: string | undefined | null): number {
   return (Number(parts[0]) || 0) * 60 + (Number(parts[1]) || 0);
 }
 
+function formatIstDateTime(value: string | Date | null | undefined): string {
+  if (!value) return "—";
+  let date: Date;
+  if (value instanceof Date) {
+    date = value;
+  } else {
+    const raw = String(value).trim();
+    const hasTz = /([Zz]|[+-]\d{2}:?\d{2})$/.test(raw);
+    const iso = hasTz ? raw : `${raw.replace(" ", "T")}Z`;
+    date = new Date(iso);
+  }
+  if (Number.isNaN(date.getTime())) return String(value);
+  return `${date.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  })} IST`;
+}
+
 export function TimetableSandboxView() {
   const { masters, filters } = useAcademicContext();
+  const searchParams = useSearchParams();
+  const autoLoadedPlanIdsRef = useRef<string>("");
 
   const [collegeId, setCollegeId] = useState<number>(0);
   const [academicYear, setAcademicYear] = useState<string>("");
@@ -199,6 +362,19 @@ export function TimetableSandboxView() {
   const [facultyList, setFacultyList] = useState<FacultyOption[]>([]);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [publications, setPublications] = useState<SandboxPublicationItem[]>([]);
+  const [loadingPublications, setLoadingPublications] = useState(false);
+  const [showPublicationsPanel, setShowPublicationsPanel] = useState(true);
+  const [previewingMaster, setPreviewingMaster] = useState(false);
+  const [publishingMaster, setPublishingMaster] = useState(false);
+  const [masterPreviewModal, setMasterPreviewModal] = useState<MasterPublishPreview | null>(null);
+  const [loadingComparePlanId, setLoadingComparePlanId] = useState<number | null>(null);
+  const [compareModal, setCompareModal] = useState<MasterCompareResponse | null>(null);
+  const [compareShowAll, setCompareShowAll] = useState(false);
+  const [liveMasterPreview, setLiveMasterPreview] = useState<MasterPublishPreview | null>(null);
+  const [loadingLiveMasterPreview, setLoadingLiveMasterPreview] = useState(false);
+  const [slotMasterClashes, setSlotMasterClashes] = useState<MasterClashDetail[]>([]);
+  const [checkingSlotMaster, setCheckingSlotMaster] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     message: string;
@@ -900,7 +1076,7 @@ export function TimetableSandboxView() {
             ? `Published ${targets.length} sandbox timetables (excluded from outer published timetables).`
             : `Saved ${targets.length} sandbox drafts.`),
       });
-      await loadSandboxOverview(targets);
+      await Promise.all([loadSandboxOverview(targets), loadSandboxPublications()]);
     } catch (err) {
       setFeedback({
         type: "error",
@@ -910,6 +1086,299 @@ export function TimetableSandboxView() {
       setSaving(false);
     }
   };
+
+  const loadSandboxPublications = useCallback(async () => {
+    setLoadingPublications(true);
+    try {
+      const params = new URLSearchParams();
+      if (collegeId) params.set("collegeId", String(collegeId));
+      if (academicYear) params.set("academicYear", academicYear);
+      const res = await apiFetch(`/timetables/sandbox/publications?${params.toString()}`);
+      const json = await res.json();
+      if (res.ok && Array.isArray(json.publications)) {
+        setPublications(json.publications);
+      }
+    } catch {
+      // ignore background fetch error
+    } finally {
+      setLoadingPublications(false);
+    }
+  }, [collegeId, academicYear]);
+
+  useEffect(() => {
+    void loadSandboxPublications();
+  }, [loadSandboxPublications]);
+
+  const handleLoadPublicationsIntoSandbox = async (items: SandboxPublicationItem[]) => {
+    if (items.length === 0) return;
+    const merged = [...targets];
+    for (const item of items) {
+      if (!merged.some((t) => t.key === item.key)) {
+        merged.push({
+          key: item.key,
+          collegeId: item.collegeId,
+          courseId: item.courseId,
+          branchId: item.branchId,
+          branchName: item.branchName,
+          branchCode: item.branchCode,
+          courseName: item.courseName,
+          academicYear: item.academicYear,
+          year: item.year,
+          semester: item.semester,
+          section: item.section,
+        });
+      }
+    }
+    setTargets(merged);
+    await loadSandboxOverview(merged);
+    if (items.length === 1) {
+      setActiveTab(items[0].key);
+    } else if (items.length > 1) {
+      setActiveTab("compare");
+    }
+  };
+
+  useEffect(() => {
+    const rawPlanIds = searchParams.get("planIds");
+    if (!rawPlanIds || publications.length === 0) return;
+    if (autoLoadedPlanIdsRef.current === rawPlanIds) return;
+    const wantedIds = new Set(
+      rawPlanIds
+        .split(",")
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0),
+    );
+    if (wantedIds.size === 0) return;
+    const matched = publications.filter((p) => wantedIds.has(p.planId));
+    if (matched.length > 0) {
+      autoLoadedPlanIdsRef.current = rawPlanIds;
+      void handleLoadPublicationsIntoSandbox(matched);
+    }
+  }, [searchParams, publications]);
+
+  const buildSandboxTargetsPayload = () =>
+    targets.map((t) => ({
+      key: t.key,
+      collegeId: t.collegeId,
+      courseId: t.courseId,
+      branchId: t.branchId,
+      academicYear: t.academicYear,
+      year: t.year,
+      semester: t.semester,
+      section: t.section,
+      assignments: (assignmentsByTarget[t.key] ?? []).map((a) => ({
+        dayOfWeek: a.dayOfWeek,
+        timingSlotId: a.timingSlotId,
+        subjectId: a.subjectId,
+        subjectCode: a.subjectCode || null,
+        subjectName: a.subjectName || null,
+        entryType: a.entryType,
+        hrmsEmployeeId: a.hrmsEmployeeId || null,
+        facultyName: a.facultyName || null,
+        roomLabel: a.roomLabel || null,
+        batchLabel: a.batchLabel || null,
+        customLabel: a.customLabel || null,
+      })),
+    }));
+
+  const handlePreviewPublishToMaster = async () => {
+    if (targets.length === 0) {
+      setFeedback({
+        type: "error",
+        message: "Please select at least 1 timetable in the sandbox to publish to Master.",
+      });
+      return;
+    }
+    setPreviewingMaster(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch("/timetables/sandbox/preview-master-publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targets: buildSandboxTargetsPayload() }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.message || "Failed to check conflicts for Master publish.");
+      }
+      setMasterPreviewModal(json as MasterPublishPreview);
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err instanceof Error ? err.message : "Failed to preview Master publish.",
+      });
+    } finally {
+      setPreviewingMaster(false);
+    }
+  };
+
+  const handleConfirmPublishToMaster = async (force: boolean) => {
+    setPublishingMaster(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch("/timetables/sandbox/publish-to-master", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targets: buildSandboxTargetsPayload(),
+          force,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.message || "Failed to publish sandbox timetables to Master.");
+      }
+      setMasterPreviewModal(null);
+      setFeedback({
+        type: "success",
+        message: json.message || "Published sandbox timetables to live Master Timetables.",
+      });
+      await Promise.all([loadSandboxOverview(targets), loadSandboxPublications()]);
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err instanceof Error ? err.message : "Failed to publish to Master Timetables.",
+      });
+    } finally {
+      setPublishingMaster(false);
+    }
+  };
+
+  const handleCompareWithMaster = async (pub: SandboxPublicationItem) => {
+    setLoadingComparePlanId(pub.planId);
+    setFeedback(null);
+    try {
+      const res = await apiFetch(`/timetables/sandbox/publications/${pub.planId}/compare`);
+      const json = await res.json();
+      if (!res.ok) {
+        throw new Error(json.message || "Failed to compare sandbox timetable with Master.");
+      }
+      const hasAnyChanges =
+        (json.summary?.changedCount ?? 0) +
+          (json.summary?.addedCount ?? 0) +
+          (json.summary?.removedCount ?? 0) >
+        0;
+      setCompareShowAll(!hasAnyChanges);
+      setCompareModal({
+        publication: pub,
+        ...json,
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err instanceof Error ? err.message : "Failed to compare with Master.",
+      });
+    } finally {
+      setLoadingComparePlanId(null);
+    }
+  };
+
+  // Live background check for Master Timetable conflicts whenever sandbox targets/assignments change
+  useEffect(() => {
+    if (targets.length === 0) {
+      setLiveMasterPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLoadingLiveMasterPreview(true);
+      try {
+        const res = await apiFetch("/timetables/sandbox/preview-master-publish", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ targets: buildSandboxTargetsPayload() }),
+        });
+        const json = await res.json();
+        if (!cancelled && res.ok) {
+          setLiveMasterPreview(json as MasterPublishPreview);
+        }
+      } catch {
+        // ignore background preview error
+      } finally {
+        if (!cancelled) setLoadingLiveMasterPreview(false);
+      }
+    }, 500);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [targets, assignmentsByTarget]);
+
+  // Live Master conflict check inside Slot Editor Modal when selecting a faculty
+  useEffect(() => {
+    if (!editingCell || slotMode !== "subject" || !slotHrmsId) {
+      setSlotMasterClashes([]);
+      return;
+    }
+    const target = targets.find((t) => t.key === editingCell.targetKey);
+    if (!target) {
+      setSlotMasterClashes([]);
+      return;
+    }
+    let cancelled = false;
+    setCheckingSlotMaster(true);
+    const specialLabel = resolveSpecialSubjectLabel(slotSubjectId);
+    const subjectObj = (loadedMap[editingCell.targetKey]?.subjects ?? []).find(
+      (s) => String(s.id) === slotSubjectId,
+    );
+    const testAssignment = {
+      dayOfWeek: editingCell.dayOfWeek,
+      timingSlotId: editingCell.slot.id,
+      subjectId: specialLabel ? null : Number(slotSubjectId) || null,
+      subjectCode: specialLabel ? null : subjectObj?.code ?? null,
+      subjectName: specialLabel ?? subjectObj?.name ?? null,
+      entryType: specialLabel
+        ? "other"
+        : (subjectObj?.type ?? "").toLowerCase().includes("lab")
+          ? "lab"
+          : "theory",
+      hrmsEmployeeId: slotHrmsId,
+      facultyName: slotFacultyName || null,
+      roomLabel: slotRoom || null,
+      batchLabel: slotBatch || null,
+      customLabel: specialLabel ?? null,
+    };
+
+    apiFetch("/timetables/sandbox/preview-master-publish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        targets: [
+          {
+            key: target.key,
+            collegeId: target.collegeId,
+            courseId: target.courseId,
+            branchId: target.branchId,
+            academicYear: target.academicYear,
+            year: target.year,
+            semester: target.semester,
+            section: target.section,
+            assignments: [testAssignment],
+          },
+        ],
+      }),
+    })
+      .then((res) => res.json().then((json) => ({ ok: res.ok, json })))
+      .then(({ ok, json }) => {
+        if (cancelled) return;
+        if (ok && Array.isArray(json.targets) && json.targets[0]) {
+          setSlotMasterClashes(json.targets[0].masterClashDetails ?? []);
+        } else {
+          setSlotMasterClashes([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSlotMasterClashes([]);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingSlotMaster(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [editingCell, slotMode, slotHrmsId]);
 
   const activeTarget = targets.find((t) => t.key === activeTab) ?? null;
   const activeLoaded = activeTarget ? loadedMap[activeTarget.key] : undefined;
@@ -1042,6 +1511,13 @@ export function TimetableSandboxView() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/timetables/sandbox-reports"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-muted hover:text-text-primary"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Sandbox Reports
+          </Link>
           <Button
             variant="secondary"
             size="sm"
@@ -1066,7 +1542,7 @@ export function TimetableSandboxView() {
           </Button>
           {canPublishSandbox && (
             <Button
-              variant="primary"
+              variant="secondary"
               size="sm"
               disabled={saving}
               onClick={() => void handleSaveOrPublish(true)}
@@ -1076,7 +1552,22 @@ export function TimetableSandboxView() {
               ) : (
                 <Send className="mr-1.5 h-3.5 w-3.5" />
               )}
-              Publish Sandbox
+              Publish in Sandbox
+            </Button>
+          )}
+          {targets.length >= 1 && totalSpecialIssues === 0 && (
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={previewingMaster || publishingMaster}
+              onClick={() => void handlePreviewPublishToMaster()}
+            >
+              {previewingMaster ? (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Rocket className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Publish to Master
             </Button>
           )}
         </div>
@@ -1110,6 +1601,171 @@ export function TimetableSandboxView() {
         </div>
       )}
 
+      {/* Existing Sandbox Publications */}
+      <Card className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FlaskConical className="h-4 w-4 text-primary" />
+            <h2 className="text-sm font-semibold text-text-primary">
+              Existing Sandbox Publications &amp; Drafts
+            </h2>
+            <span className="rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+              {publications.length}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {publications.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleLoadPublicationsIntoSandbox(publications)}
+              >
+                <Download className="mr-1.5 h-3.5 w-3.5" />
+                Load All ({publications.length})
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={loadingPublications}
+              onClick={() => void loadSandboxPublications()}
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", loadingPublications && "animate-spin")} />
+            </Button>
+            <button
+              type="button"
+              onClick={() => setShowPublicationsPanel((v) => !v)}
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              {showPublicationsPanel ? "Hide" : "Show"}
+            </button>
+          </div>
+        </div>
+
+        {showPublicationsPanel && (
+          <div className="mt-3">
+            {loadingPublications && publications.length === 0 ? (
+              <div className="flex items-center gap-2 py-4 text-xs text-text-secondary">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading existing sandbox publications...
+              </div>
+            ) : publications.length === 0 ? (
+              <p className="py-2 text-xs text-text-secondary">
+                No saved or published sandbox timetables found for this college/academic year yet.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-border">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-surface-muted text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
+                    <tr>
+                      <th className="px-3 py-2">Class / Timetable</th>
+                      <th className="px-3 py-2">Sandbox Status</th>
+                      <th className="px-3 py-2">Master Status</th>
+                      <th className="px-3 py-2">Changed / Published By</th>
+                      <th className="px-3 py-2">Slots</th>
+                      <th className="px-3 py-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border bg-white">
+                    {publications.map((pub) => {
+                      const alreadyLoaded = targets.some((t) => t.key === pub.key);
+                      const actor = pub.publishedByName || pub.createdByName || "Unknown";
+                      const when = pub.publishedAt || pub.updatedAt;
+                      return (
+                        <tr key={pub.planId} className="hover:bg-surface-muted/40">
+                          <td className="px-3 py-2">
+                            <div className="font-semibold text-text-primary">
+                              {pub.courseName} · {pub.branchCode || pub.branchName}
+                            </div>
+                            <div className="text-[11px] text-text-secondary">
+                              {pub.academicYear}
+                              {pub.year ? ` · Yr ${pub.year}` : ""} · Sem {pub.semester}
+                              {pub.section ? ` · Sec ${pub.section}` : ""}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <StatusBadge status={pub.status === "published" ? "published" : "draft"} />
+                            <span className="ml-1.5 text-[11px] text-text-secondary">
+                              v{pub.versionNo}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2">
+                            {pub.masterSyncStatus === "matches_master" && pub.masterPlanId ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                                Matches Live Master v{pub.masterVersionNo}
+                              </span>
+                            ) : pub.masterSyncStatus === "differs_from_master" && pub.masterPlanId ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                                  Modified vs Master v{pub.masterVersionNo}
+                                </span>
+                                {pub.masterDiffSummary && pub.masterDiffSummary.totalChanges > 0 && (
+                                  <span
+                                    title={`${pub.masterDiffSummary.changedCount} changed, ${pub.masterDiffSummary.addedCount} added, ${pub.masterDiffSummary.removedCount} removed`}
+                                    className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                                  >
+                                    {pub.masterDiffSummary.totalChanges} change
+                                    {pub.masterDiffSummary.totalChanges === 1 ? "" : "s"}
+                                  </span>
+                                )}
+                              </div>
+                            ) : pub.masterPlanId ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                                Live Master v{pub.masterVersionNo}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                                Not on Master
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1 text-text-primary">
+                              <User className="h-3 w-3 text-text-secondary" />
+                              <span>{actor}</span>
+                            </div>
+                            {when && (
+                              <div className="text-[10px] text-text-secondary">
+                                {formatIstDateTime(when)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-text-secondary">{pub.entriesCount}</td>
+                          <td className="px-3 py-2 text-right">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={loadingComparePlanId === pub.planId}
+                                onClick={() => void handleCompareWithMaster(pub)}
+                              >
+                                {loadingComparePlanId === pub.planId ? (
+                                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <GitCompare className="mr-1 h-3.5 w-3.5" />
+                                )}
+                                Compare
+                              </Button>
+                              <Button
+                                variant={alreadyLoaded ? "secondary" : "primary"}
+                                size="sm"
+                                onClick={() => void handleLoadPublicationsIntoSandbox([pub])}
+                              >
+                                {alreadyLoaded ? "Reload" : "Load into Sandbox"}
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
+
       {/* Target Selector Card */}
       <Card className="p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1137,6 +1793,27 @@ export function TimetableSandboxView() {
               <span className="rounded-full bg-surface-subtle px-2.5 py-1 font-medium text-text-secondary">
                 Sandbox Overlaps: {totalSandboxOverlaps}
               </span>
+            )}
+            {targets.length >= 1 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("compare")}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold transition-colors cursor-pointer",
+                  loadingLiveMasterPreview
+                    ? "bg-slate-100 text-slate-600"
+                    : (liveMasterPreview?.totalMasterClashes ?? 0) > 0
+                      ? "bg-rose-100 text-rose-800 hover:bg-rose-200"
+                      : "bg-emerald-100 text-emerald-700 hover:bg-emerald-200",
+                )}
+                title="Conflicts against other live published Master Timetables"
+              >
+                {loadingLiveMasterPreview && <Loader2 className="h-3 w-3 animate-spin" />}
+                Master Conflicts:{" "}
+                {loadingLiveMasterPreview
+                  ? "..."
+                  : (liveMasterPreview?.totalMasterClashes ?? 0)}
+              </button>
             )}
           </div>
         </div>
@@ -1416,6 +2093,7 @@ export function TimetableSandboxView() {
                       <th className="p-2.5 font-bold">Status</th>
                       <th className="p-2.5 font-bold">Assigned Slots</th>
                       <th className="p-2.5 font-bold">Sandbox Overlaps</th>
+                      <th className="p-2.5 font-bold">Master Conflicts</th>
                       <th className="p-2.5 font-bold">Slot Issues</th>
                     </tr>
                   </thead>
@@ -1427,6 +2105,11 @@ export function TimetableSandboxView() {
                       for (const [k, list] of sandboxOverlapsByCell.entries()) {
                         if (k.startsWith(`${t.key}|`)) overlapsCount += list.length;
                       }
+                      const masterPreviewTarget = liveMasterPreview?.targets.find(
+                        (mt) => mt.key === t.key,
+                      );
+                      const masterClashesCount =
+                        masterPreviewTarget?.masterClashDetails.length ?? 0;
                       const targetSpecialIssues = specialValidationIssues.filter(
                         (si) => si.targetKey === t.key,
                       ).length;
@@ -1459,6 +2142,19 @@ export function TimetableSandboxView() {
                               </span>
                             ) : (
                               <span className="text-emerald-700 font-medium">No overlaps</span>
+                            )}
+                          </td>
+                          <td className="p-2.5">
+                            {loadingLiveMasterPreview && !masterPreviewTarget ? (
+                              <span className="text-text-secondary">Checking...</span>
+                            ) : masterClashesCount > 0 ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 font-semibold text-rose-800">
+                                <ShieldAlert className="h-3 w-3" />
+                                {masterClashesCount} conflict
+                                {masterClashesCount === 1 ? "" : "s"}
+                              </span>
+                            ) : (
+                              <span className="text-emerald-700 font-medium">No conflicts</span>
                             )}
                           </td>
                           <td className="p-2.5">
@@ -1555,6 +2251,64 @@ export function TimetableSandboxView() {
                                   </div>
                                   <div className="text-[11px] text-rose-700">{issue.message}</div>
                                 </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {liveMasterPreview && liveMasterPreview.totalMasterClashes > 0 && (
+                <div className="space-y-3 pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <ShieldAlert className="h-4 w-4 text-rose-600" />
+                      <h4 className="text-xs font-bold uppercase tracking-wide text-rose-800">
+                        Conflicts with Other Live Master Timetables (
+                        {liveMasterPreview.totalMasterClashes})
+                      </h4>
+                    </div>
+                    <span className="text-[11px] text-text-secondary">
+                      These faculty slots clash with already published Master Timetables outside
+                      the Sandbox.
+                    </span>
+                  </div>
+                  {liveMasterPreview.targets.map((mt) => {
+                    if (mt.masterClashDetails.length === 0) return null;
+                    return (
+                      <div
+                        key={`live-mc-${mt.key}`}
+                        className="overflow-hidden rounded-xl border border-rose-200 bg-rose-50/40"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-200 bg-rose-50 px-4 py-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-rose-950">{mt.label}</span>
+                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                              {mt.masterClashDetails.length} conflict
+                              {mt.masterClashDetails.length === 1 ? "" : "s"}
+                            </span>
+                          </div>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setActiveTab(mt.key)}
+                          >
+                            Edit Timetable
+                          </Button>
+                        </div>
+                        <div className="divide-y divide-rose-100 bg-white">
+                          {mt.masterClashDetails.map((c, idx) => (
+                            <div key={idx} className="px-4 py-2 text-xs">
+                              <div className="font-semibold text-rose-800">
+                                {c.facultyName}
+                                {c.facultyEmpCode ? ` (${c.facultyEmpCode})` : ""} · {c.dayLabel}{" "}
+                                {c.startTime.slice(0, 5)}–{c.endTime.slice(0, 5)}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-text-secondary">
+                                {c.message}
                               </div>
                             </div>
                           ))}
@@ -1915,6 +2669,37 @@ export function TimetableSandboxView() {
                     ))}
                   </div>
                 )}
+
+                {slotHrmsId && (checkingSlotMaster || slotMasterClashes.length > 0) && (
+                  <div
+                    className={cn(
+                      "rounded-lg border p-2.5 text-xs space-y-1",
+                      checkingSlotMaster
+                        ? "border-slate-200 bg-slate-50 text-slate-700"
+                        : "border-rose-200 bg-rose-50 text-rose-800",
+                    )}
+                  >
+                    <div className="font-bold flex items-center gap-1.5">
+                      {checkingSlotMaster ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Checking Live Master Timetable conflicts...
+                        </>
+                      ) : (
+                        <>
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          Live Master Timetable Conflict ({slotMasterClashes.length})
+                        </>
+                      )}
+                    </div>
+                    {!checkingSlotMaster &&
+                      slotMasterClashes.map((c, idx) => (
+                        <div key={idx} className="text-[11px] leading-snug">
+                          {c.message}
+                        </div>
+                      ))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-2">
@@ -2090,6 +2875,476 @@ export function TimetableSandboxView() {
                 }}
               >
                 Fetch Selected ({selectedImportKeys.size})
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Publish to Master Timetable Conflict & Confirmation Pop-up */}
+      {masterPreviewModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="relative flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-white shadow-2xl">
+            {/* Modal Header */}
+            <div
+              className={cn(
+                "flex items-start justify-between gap-4 border-b px-6 py-4",
+                masterPreviewModal.hasConflicts
+                  ? "border-rose-200 bg-rose-50/70"
+                  : "border-emerald-200 bg-emerald-50/60",
+              )}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={cn(
+                    "mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl",
+                    masterPreviewModal.hasConflicts
+                      ? "bg-rose-100 text-rose-600"
+                      : "bg-emerald-100 text-emerald-600",
+                  )}
+                >
+                  {masterPreviewModal.hasConflicts ? (
+                    <ShieldAlert className="h-5 w-5" />
+                  ) : (
+                    <Rocket className="h-5 w-5" />
+                  )}
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-text-primary">
+                    {masterPreviewModal.hasConflicts
+                      ? "Conflicts Detected — Publish Sandbox to Master Timetable"
+                      : "Ready to Publish Sandbox to Master Timetable"}
+                  </h2>
+                  <p className="text-xs text-text-secondary">
+                    {masterPreviewModal.hasConflicts
+                      ? `Found ${masterPreviewModal.totalMasterClashes} conflict(s) with existing Master Timetables and ${masterPreviewModal.totalSandboxClashes} conflict(s) between Sandbox Timetables.`
+                      : `All ${masterPreviewModal.targets.length} timetable(s) passed Master & Sandbox conflict checks and are ready to go live.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMasterPreviewModal(null)}
+                className="rounded-lg p-1 text-text-secondary hover:bg-white/80 hover:text-text-primary"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 space-y-4 overflow-y-auto p-6">
+              {/* Summary Badges */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-border bg-surface-muted/40 p-3">
+                  <div className="text-[11px] font-medium text-text-secondary">
+                    Timetables Going Live
+                  </div>
+                  <div className="mt-0.5 text-lg font-bold text-text-primary">
+                    {masterPreviewModal.targets.length}
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    "rounded-xl border p-3",
+                    masterPreviewModal.totalMasterClashes > 0
+                      ? "border-rose-200 bg-rose-50"
+                      : "border-border bg-surface-muted/40",
+                  )}
+                >
+                  <div className="text-[11px] font-medium text-text-secondary">
+                    Other Master Conflicts
+                  </div>
+                  <div
+                    className={cn(
+                      "mt-0.5 text-lg font-bold",
+                      masterPreviewModal.totalMasterClashes > 0
+                        ? "text-rose-700"
+                        : "text-emerald-700",
+                    )}
+                  >
+                    {masterPreviewModal.totalMasterClashes}
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    "rounded-xl border p-3",
+                    masterPreviewModal.totalSandboxClashes > 0
+                      ? "border-amber-200 bg-amber-50"
+                      : "border-border bg-surface-muted/40",
+                  )}
+                >
+                  <div className="text-[11px] font-medium text-text-secondary">
+                    Sandbox Cross-Conflicts
+                  </div>
+                  <div
+                    className={cn(
+                      "mt-0.5 text-lg font-bold",
+                      masterPreviewModal.totalSandboxClashes > 0
+                        ? "text-amber-700"
+                        : "text-emerald-700",
+                    )}
+                  >
+                    {masterPreviewModal.totalSandboxClashes}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-surface-muted/40 p-3">
+                  <div className="text-[11px] font-medium text-text-secondary">
+                    Unassigned Slots
+                  </div>
+                  <div className="mt-0.5 text-lg font-bold text-text-primary">
+                    {masterPreviewModal.totalUnassigned}
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-Timetable Breakdown */}
+              <div className="space-y-3">
+                {masterPreviewModal.targets.map((t) => (
+                  <div
+                    key={t.key}
+                    className={cn(
+                      "rounded-xl border p-4",
+                      t.hasConflicts ? "border-rose-200 bg-rose-50/30" : "border-border bg-white",
+                    )}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-text-primary">{t.label}</div>
+                        <div className="text-xs text-text-secondary">
+                          {t.assignedCount} assigned slot(s) ·{" "}
+                          {t.existingMasterPlanId ? (
+                            <span className="font-medium text-amber-700">
+                              Will supersede live Master v{t.existingMasterVersionNo}
+                            </span>
+                          ) : (
+                            <span className="font-medium text-emerald-700">
+                              Creates new live Master Timetable (v1)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {t.hasConflicts ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700">
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          {t.allClashDetails.length + t.sectionClashes.length} Conflict(s)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          No Conflicts
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Master Timetable Clashes */}
+                    {t.masterClashDetails.length > 0 && (
+                      <div className="mt-3 space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">
+                          Conflicts with Live Master Timetables
+                        </div>
+                        {t.masterClashDetails.map((c, idx) => (
+                          <div
+                            key={`m-${idx}`}
+                            className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs"
+                          >
+                            <div className="font-semibold text-rose-800">
+                              {c.facultyName}
+                              {c.facultyEmpCode ? ` (${c.facultyEmpCode})` : ""} · {c.dayLabel}{" "}
+                              {c.startTime.slice(0, 5)}–{c.endTime.slice(0, 5)}
+                            </div>
+                            <div className="mt-0.5 text-text-secondary">
+                              Assigned to{" "}
+                              <span className="font-medium text-text-primary">
+                                {c.currentSubject || "Class"}
+                              </span>{" "}
+                              here, but already scheduled in{" "}
+                              <span className="font-medium text-rose-700">
+                                {c.conflictingPlanLabel ||
+                                  [
+                                    c.conflictingCourse,
+                                    c.conflictingBranch,
+                                    c.conflictingSemester ? `Sem ${c.conflictingSemester}` : null,
+                                    c.conflictingSection ? `Sec ${c.conflictingSection}` : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                              </span>
+                              {c.conflictingSubject ? ` (${c.conflictingSubject})` : ""}
+                              {c.conflictingTimeSlot ? ` at ${c.conflictingTimeSlot}` : ""}.
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Sandbox Cross-Clashes */}
+                    {t.sandboxClashDetails.length > 0 && (
+                      <div className="mt-3 space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">
+                          Conflicts Between Sandbox Timetables
+                        </div>
+                        {t.sandboxClashDetails.map((c, idx) => (
+                          <div
+                            key={`s-${idx}`}
+                            className="rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
+                          >
+                            <div className="font-semibold text-amber-800">
+                              {c.facultyName}
+                              {c.facultyEmpCode ? ` (${c.facultyEmpCode})` : ""} · {c.dayLabel}{" "}
+                              {c.startTime.slice(0, 5)}–{c.endTime.slice(0, 5)}
+                            </div>
+                            <div className="mt-0.5 text-text-secondary">{c.message}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Section / Intra Clashes */}
+                    {t.sectionClashes.length > 0 && (
+                      <div className="mt-3 space-y-1">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">
+                          Section / Slot Clashes
+                        </div>
+                        {t.sectionClashes.map((msg, idx) => (
+                          <div
+                            key={`sec-${idx}`}
+                            className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs text-rose-800"
+                          >
+                            {msg}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface-muted/40 px-6 py-4">
+              <div className="text-xs text-text-secondary">
+                {masterPreviewModal.hasConflicts
+                  ? "You can go back to resolve these conflicts, or force-publish to Master Timetables."
+                  : "Publishing will make these timetables live in Master Timetables, My Timetable, and Today Timetable."}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={publishingMaster}
+                  onClick={() => setMasterPreviewModal(null)}
+                >
+                  Cancel
+                </Button>
+                {masterPreviewModal.hasConflicts ? (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={publishingMaster}
+                    onClick={() => void handleConfirmPublishToMaster(true)}
+                  >
+                    {publishingMaster ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <AlertTriangle className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Publish to Master Anyway (Force)
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={publishingMaster}
+                    onClick={() => void handleConfirmPublishToMaster(false)}
+                  >
+                    {publishingMaster ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Rocket className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Confirm &amp; Publish to Master
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Master vs Sandbox Comparison Modal */}
+      {compareModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
+          <div className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-border bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-border bg-surface-muted/40 px-6 py-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <GitCompare className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-text-primary">
+                    Compare: Live Master vs Sandbox
+                  </h2>
+                  <p className="text-xs text-text-secondary">
+                    {compareModal.publication.courseName} ·{" "}
+                    {compareModal.publication.branchCode || compareModal.publication.branchName} ·{" "}
+                    {compareModal.publication.academicYear}
+                    {compareModal.publication.year ? ` · Yr ${compareModal.publication.year}` : ""} ·
+                    Sem {compareModal.publication.semester}
+                    {compareModal.publication.section
+                      ? ` · Sec ${compareModal.publication.section}`
+                      : ""}{" "}
+                    — Sandbox v{compareModal.sandboxPlan.versionNo} vs{" "}
+                    {compareModal.masterPlan
+                      ? `Live Master v${compareModal.masterPlan.versionNo}`
+                      : "Not on Master"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompareModal(null)}
+                className="rounded-lg p-1 text-text-secondary hover:bg-white hover:text-text-primary"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-6 py-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
+                  Changed: {compareModal.summary.changedCount}
+                </span>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">
+                  Added: {compareModal.summary.addedCount}
+                </span>
+                <span className="rounded-full bg-rose-50 px-2.5 py-1 font-semibold text-rose-700">
+                  Removed: {compareModal.summary.removedCount}
+                </span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
+                  Unchanged: {compareModal.summary.unchangedCount}
+                </span>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-text-secondary">
+                <input
+                  type="checkbox"
+                  checked={compareShowAll}
+                  onChange={(e) => setCompareShowAll(e.target.checked)}
+                />
+                Show unchanged slots too
+              </label>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6">
+              {(() => {
+                const visibleDiffs = compareShowAll
+                  ? compareModal.diffs
+                  : compareModal.diffs.filter((d) => d.status !== "unchanged");
+
+                if (visibleDiffs.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 text-center text-sm font-medium text-emerald-800">
+                      No differences found — this Sandbox timetable matches the Live Master
+                      timetable.
+                    </div>
+                  );
+                }
+
+                const renderItems = (items: CompareSlotItem[]) => {
+                  if (items.length === 0) {
+                    return <span className="italic text-text-secondary">Empty / Free</span>;
+                  }
+                  return (
+                    <div className="space-y-1.5">
+                      {items.map((item, idx) => (
+                        <div key={idx} className="leading-snug">
+                          <div className="font-semibold text-text-primary">
+                            {item.subjectCode ? `${item.subjectCode} · ` : ""}
+                            {item.subjectName}
+                            {item.batchLabel ? (
+                              <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                                {item.batchLabel}
+                              </span>
+                            ) : null}
+                          </div>
+                          {(item.facultyName || item.roomLabel) && (
+                            <div className="text-[11px] text-text-secondary">
+                              {[item.facultyName, item.roomLabel ? `Room ${item.roomLabel}` : null]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                };
+
+                return (
+                  <div className="overflow-x-auto rounded-xl border border-border">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-surface-muted text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
+                        <tr>
+                          <th className="px-3 py-2.5">Day &amp; Time</th>
+                          <th className="px-3 py-2.5">Status</th>
+                          <th className="px-3 py-2.5">Live Master (Current)</th>
+                          <th className="px-3 py-2.5">Sandbox (Changed)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border bg-white">
+                        {visibleDiffs.map((d) => (
+                          <tr
+                            key={d.key}
+                            className={cn(
+                              d.status === "changed" && "bg-amber-50/40",
+                              d.status === "added" && "bg-emerald-50/40",
+                              d.status === "removed" && "bg-rose-50/40",
+                            )}
+                          >
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              <div className="font-semibold text-text-primary">{d.dayLabel}</div>
+                              <div className="text-[11px] text-text-secondary">
+                                {d.startTime}
+                                {d.endTime ? `–${d.endTime}` : ""}
+                              </div>
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-2.5">
+                              <span
+                                className={cn(
+                                  "inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize",
+                                  d.status === "changed" && "bg-amber-100 text-amber-800",
+                                  d.status === "added" && "bg-emerald-100 text-emerald-700",
+                                  d.status === "removed" && "bg-rose-100 text-rose-700",
+                                  d.status === "unchanged" && "bg-slate-100 text-slate-600",
+                                )}
+                              >
+                                {d.status}
+                              </span>
+                            </td>
+                            <td className="px-3 py-2.5">{renderItems(d.masterItems)}</td>
+                            <td className="px-3 py-2.5">{renderItems(d.sandboxItems)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-border bg-surface-muted/40 px-6 py-3">
+              <Button variant="secondary" size="sm" onClick={() => setCompareModal(null)}>
+                Close
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  const pub = compareModal.publication;
+                  setCompareModal(null);
+                  void handleLoadPublicationsIntoSandbox([pub]);
+                }}
+              >
+                Load into Sandbox
               </Button>
             </div>
           </div>

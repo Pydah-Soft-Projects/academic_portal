@@ -11,6 +11,7 @@ import { AttendanceAnalyticsView } from "@/features/attendance-analytics/Attenda
 import { StaffWorkloadView } from "@/features/workload/StaffWorkloadView";
 import { MasterVsChangedReport } from "@/features/reports/MasterVsChangedReport";
 import { FeedbackReportsView } from "@/features/reports/FeedbackReportsView";
+import { SandboxReportsView } from "@/features/reports/SandboxReportsView";
 import { StaffAnalyticsView } from "@/features/reports/StaffAnalyticsView";
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { apiFetch } from "@/lib/api";
@@ -36,7 +37,8 @@ type ReportKey =
   | "department-timetables"
   | "staff-timetables"
   | "student-analytics"
-  | "feedback-reports";
+  | "feedback-reports"
+  | "sandbox-reports";
 
 type ReportDef = {
   key: ReportKey;
@@ -84,6 +86,11 @@ const REPORT_TABS: ReportDef[] = [
     key: "feedback-reports",
     title: "Feedback Application Reports",
     permissions: ["reports.view", "settings.view", "today_timetable.view"],
+  },
+  {
+    key: "sandbox-reports",
+    title: "Sandbox Timetable Reports",
+    permissions: ["timetable.view", "combined_timetable.view", "reports.view"],
   },
 ];
 
@@ -143,6 +150,8 @@ export function ReportsView() {
       return <StaffWorkloadView embedded />;
     if (activeTab.key === "feedback-reports")
       return <FeedbackReportsView />;
+    if (activeTab.key === "sandbox-reports")
+      return <SandboxReportsView embedded />;
     return <AttendanceAnalyticsView embedded />;
   }
 

@@ -2613,8 +2613,8 @@ export async function saveTimetableDraft(input: {
         `
         INSERT INTO ap_timetable_plans
           (academic_year_label, college_id, course_id, branch_id, batch, year_of_study,
-           semester_number, section_name, timing_template_id, status, is_sandbox, version_no, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)
+           semester_number, section_name, timing_template_id, status, is_sandbox, version_no, notes, created_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)
         `,
         [
           input.academicYear,
@@ -2629,6 +2629,7 @@ export async function saveTimetableDraft(input: {
           isSandbox ? 1 : 0,
           versionNo,
           input.notes ?? null,
+          input.actorUserId ?? null,
         ],
       );
       planId = Number((insertResult as { insertId: number }).insertId);
@@ -2971,10 +2972,10 @@ export async function publishTimetablePlan(
     await conn.execute(
       `
       UPDATE ap_timetable_plans
-      SET status = 'published', published_at = NOW()
+      SET status = 'published', published_at = NOW(), published_by = COALESCE(?, published_by)
       WHERE id = ?
       `,
-      [planId],
+      [options?.actorUserId ?? null, planId],
     );
 
     const versionReason = options?.reasonCategory
@@ -6346,6 +6347,1206 @@ export async function saveSandboxTimetables(input: {
     message: input.publish
       ? `Published ${results.length} sandbox timetables (excluded from outer published timetables).`
       : `Saved ${results.length} sandbox timetable drafts.`,
+  };
+}
+
+export async function listSandboxPublications(filters?: {
+  collegeId?: number | null;
+  academicYear?: string | null;
+}) {
+  await ensureSandboxColumn();
+  const where: string[] = [
+    "COALESCE(p.is_sandbox, 0) = 1",
+    "p.status IN ('published', 'draft', 'in_review')",
+  ];
+  const params: unknown[] = [];
+
+  if (filters?.collegeId) {
+    where.push("p.college_id = ?");
+    params.push(Number(filters.collegeId));
+  }
+  if (filters?.academicYear) {
+    where.push("p.academic_year_label = ?");
+    params.push(String(filters.academicYear).trim());
+  }
+
+  const rows = await queryAcademic<
+    (PlanRow & {
+      entries_count: number;
+      created_by_name: string | null;
+      created_by_hrms: string | null;
+      published_by_name: string | null;
+      published_by_hrms: string | null;
+    })[]
+  >(
+    `
+    SELECT
+      p.*,
+      COUNT(e.id) AS entries_count,
+      uc.name AS created_by_name,
+      uc.hrms_employee_id AS created_by_hrms,
+      up.name AS published_by_name,
+      up.hrms_employee_id AS published_by_hrms
+    FROM ap_timetable_plans p
+    LEFT JOIN ap_timetable_entries e ON e.plan_id = p.id
+    LEFT JOIN ap_users uc ON uc.id = p.created_by
+    LEFT JOIN ap_users up ON up.id = p.published_by
+    WHERE ${where.join(" AND ")}
+    GROUP BY p.id
+    ORDER BY COALESCE(p.published_at, p.updated_at, p.created_at) DESC, p.id DESC
+    LIMIT 200
+    `,
+    params,
+  );
+
+  if (rows.length === 0) {
+    return { publications: [] };
+  }
+
+  const collegeIds = [...new Set(rows.map((r) => Number(r.college_id)).filter((id) => id > 0))];
+  const courseIds = [...new Set(rows.map((r) => Number(r.course_id)).filter((id) => id > 0))];
+  const branchIds = [...new Set(rows.map((r) => Number(r.branch_id)).filter((id) => id > 0))];
+
+  const [collegeRows, courseRows, branchRows, masterRows, sandboxAuditRows] = await Promise.all([
+    collegeIds.length > 0
+      ? queryStudent<(RowDataPacket & { id: number; name: string; code: string | null })[]>(
+          `SELECT id, name, code FROM colleges WHERE id IN (${collegeIds.map(() => "?").join(",")})`,
+          collegeIds,
+        ).catch(() => [])
+      : Promise.resolve([]),
+    courseIds.length > 0
+      ? queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+          `SELECT id, name FROM courses WHERE id IN (${courseIds.map(() => "?").join(",")})`,
+          courseIds,
+        ).catch(() => [])
+      : Promise.resolve([]),
+    branchIds.length > 0
+      ? queryStudent<(RowDataPacket & { id: number; name: string; code: string | null })[]>(
+          `SELECT id, name, code FROM course_branches WHERE id IN (${branchIds.map(() => "?").join(",")})`,
+          branchIds,
+        ).catch(() => [])
+      : Promise.resolve([]),
+    queryAcademic<
+      (RowDataPacket & {
+        id: number;
+        academic_year_label: string;
+        college_id: number;
+        course_id: number;
+        branch_id: number;
+        year_of_study: number | null;
+        semester_number: number | null;
+        section_name: string | null;
+        timing_template_id: number | null;
+        version_no: number;
+        published_at: Date | string | null;
+      })[]
+    >(
+      `
+      SELECT id, academic_year_label, college_id, course_id, branch_id,
+             year_of_study, semester_number, section_name, timing_template_id, version_no, published_at
+      FROM ap_timetable_plans
+      WHERE COALESCE(is_sandbox, 0) = 0
+        AND status = 'published'
+      ORDER BY version_no DESC, id DESC
+      `,
+    ),
+    queryAcademic<
+      (RowDataPacket & {
+        action: string;
+        new_value_json: unknown;
+        actor_name: string | null;
+        actor_hrms: string | null;
+      })[]
+    >(
+      `
+      SELECT l.action, l.new_value_json, u.name AS actor_name, u.hrms_employee_id AS actor_hrms
+      FROM ap_audit_logs l
+      LEFT JOIN ap_users u ON u.id = l.actor_user_id
+      WHERE l.action IN ('timetable.sandbox_draft_saved', 'timetable.sandbox_published')
+      ORDER BY l.created_at DESC, l.id DESC
+      LIMIT 300
+      `,
+    ).catch(() => []),
+  ]);
+
+  const auditActorByPlanId = new Map<
+    number,
+    { draftByName?: string; draftByHrms?: string | null; pubByName?: string; pubByHrms?: string | null }
+  >();
+  for (const al of sandboxAuditRows) {
+    let payload: { results?: Array<{ planId?: number }> } = {};
+    try {
+      payload =
+        typeof al.new_value_json === "string"
+          ? JSON.parse(al.new_value_json)
+          : ((al.new_value_json as typeof payload) ?? {});
+    } catch {
+      payload = {};
+    }
+    for (const item of payload.results ?? []) {
+      const pid = Number(item.planId ?? 0);
+      if (!pid) continue;
+      const cur = auditActorByPlanId.get(pid) ?? {};
+      if (al.action === "timetable.sandbox_published" && !cur.pubByName && al.actor_name) {
+        cur.pubByName = al.actor_name;
+        cur.pubByHrms = al.actor_hrms;
+      }
+      if (!cur.draftByName && al.actor_name) {
+        cur.draftByName = al.actor_name;
+        cur.draftByHrms = al.actor_hrms;
+      }
+      auditActorByPlanId.set(pid, cur);
+    }
+  }
+
+  const collegeMap = new Map(collegeRows.map((c) => [Number(c.id), c]));
+  const courseMap = new Map(courseRows.map((c) => [Number(c.id), c.name]));
+  const branchMap = new Map(branchRows.map((b) => [Number(b.id), b]));
+
+  // Match each sandbox plan to its live master plan (if any) and compare entries
+  const matchedMasterBySandboxId = new Map<number, (typeof masterRows)[number]>();
+  const comparePlanIds = new Set<number>();
+  const compareTimingIds = new Set<number>();
+
+  for (const r of rows) {
+    const secNorm = (r.section_name ?? "").trim().toLowerCase();
+    const matchingMaster = masterRows.find(
+      (m) =>
+        m.academic_year_label === r.academic_year_label &&
+        Number(m.college_id) === Number(r.college_id) &&
+        Number(m.course_id) === Number(r.course_id) &&
+        Number(m.branch_id) === Number(r.branch_id) &&
+        (m.year_of_study == null || r.year_of_study == null || Number(m.year_of_study) === Number(r.year_of_study)) &&
+        Number(m.semester_number) === Number(r.semester_number) &&
+        ((m.section_name ?? "").trim().toLowerCase() === secNorm),
+    );
+    if (matchingMaster) {
+      matchedMasterBySandboxId.set(Number(r.id), matchingMaster);
+      comparePlanIds.add(Number(r.id));
+      comparePlanIds.add(Number(matchingMaster.id));
+      if (r.timing_template_id) compareTimingIds.add(Number(r.timing_template_id));
+      if (matchingMaster.timing_template_id) compareTimingIds.add(Number(matchingMaster.timing_template_id));
+    }
+  }
+
+  const entriesByPlanId = new Map<number, EntryRow[]>();
+  if (comparePlanIds.size > 0) {
+    const allCompareEntries = await queryAcademic<EntryRow[]>(
+      `SELECT * FROM ap_timetable_entries WHERE plan_id IN (${[...comparePlanIds].map(() => "?").join(",")})`,
+      [...comparePlanIds],
+    ).catch(() => []);
+    for (const e of allCompareEntries) {
+      const pid = Number(e.plan_id);
+      const list = entriesByPlanId.get(pid) ?? [];
+      list.push(e);
+      entriesByPlanId.set(pid, list);
+    }
+  }
+
+  const slotsByTimingId = new Map<number, TimingSlotRow[]>();
+  await Promise.all(
+    [...compareTimingIds].map(async (tid) => {
+      const slots = await listTimingSlots(tid).catch(() => []);
+      slotsByTimingId.set(tid, slots);
+    }),
+  );
+
+  const publications = rows.map((r) => {
+    const college = collegeMap.get(Number(r.college_id));
+    const branch = branchMap.get(Number(r.branch_id));
+    const matchingMaster = matchedMasterBySandboxId.get(Number(r.id));
+    const auditActor = auditActorByPlanId.get(Number(r.id));
+
+    let masterSyncStatus: "no_master" | "matches_master" | "differs_from_master" = "no_master";
+    let masterDiffSummary: {
+      changedCount: number;
+      addedCount: number;
+      removedCount: number;
+      totalChanges: number;
+    } | null = null;
+
+    if (matchingMaster) {
+      const sbEntries = entriesByPlanId.get(Number(r.id)) ?? [];
+      const msEntries = entriesByPlanId.get(Number(matchingMaster.id)) ?? [];
+      const sbSlots = r.timing_template_id ? (slotsByTimingId.get(Number(r.timing_template_id)) ?? []) : [];
+      const msSlots = matchingMaster.timing_template_id
+        ? (slotsByTimingId.get(Number(matchingMaster.timing_template_id)) ?? [])
+        : [];
+
+      const buildSlotSigMap = (entries: EntryRow[], slots: TimingSlotRow[]) => {
+        const slotById = new Map(slots.map((s) => [Number(s.id), s]));
+        const map = new Map<string, string[]>();
+        for (const entry of entries) {
+          if (!isAssignedEntry(entry)) continue;
+          const slotId = Number(entry.timing_slot_id ?? entry.period_slot_id);
+          const slot = slotById.get(slotId);
+          const start = slot?.startTime ? slot.startTime.slice(0, 5) : `slot-${slotId}`;
+          const end = slot?.endTime ? slot.endTime.slice(0, 5) : "";
+          const slotKey = `${entry.day_of_week}|${start}|${end}`;
+          const itemSig = [
+            entry.subject_code ?? "",
+            entry.subject_name ?? entry.custom_label ?? "",
+            entry.faculty_staff_link_id ?? "",
+            (entry.room_label ?? "").trim(),
+            (entry.batch_label ?? "").trim(),
+            (entry.custom_label ?? "").trim(),
+            entry.entry_type ?? "",
+          ].join("|");
+          const list = map.get(slotKey) ?? [];
+          list.push(itemSig);
+          map.set(slotKey, list);
+        }
+        const sigMap = new Map<string, string>();
+        for (const [k, list] of map.entries()) {
+          list.sort();
+          sigMap.set(k, list.join(";;"));
+        }
+        return sigMap;
+      };
+
+      const sbSigMap = buildSlotSigMap(sbEntries, sbSlots);
+      const msSigMap = buildSlotSigMap(msEntries, msSlots);
+      const allSlotKeys = new Set<string>([...sbSigMap.keys(), ...msSigMap.keys()]);
+
+      let changedCount = 0;
+      let addedCount = 0;
+      let removedCount = 0;
+      for (const k of allSlotKeys) {
+        const sbVal = sbSigMap.get(k);
+        const msVal = msSigMap.get(k);
+        if (!msVal && sbVal) addedCount++;
+        else if (msVal && !sbVal) removedCount++;
+        else if (msVal && sbVal && msVal !== sbVal) changedCount++;
+      }
+
+      const totalChanges = changedCount + addedCount + removedCount;
+      masterSyncStatus = totalChanges === 0 ? "matches_master" : "differs_from_master";
+      masterDiffSummary = {
+        changedCount,
+        addedCount,
+        removedCount,
+        totalChanges,
+      };
+    }
+
+    const key = [
+      r.college_id,
+      r.course_id,
+      r.branch_id,
+      r.academic_year_label,
+      r.year_of_study ?? "",
+      r.semester_number ?? "",
+      r.section_name ?? "all",
+    ].join(":");
+
+    return {
+      planId: Number(r.id),
+      key,
+      collegeId: Number(r.college_id),
+      collegeName: college?.name ?? `College #${r.college_id}`,
+      courseId: Number(r.course_id),
+      courseName: courseMap.get(Number(r.course_id)) ?? `Course #${r.course_id}`,
+      branchId: Number(r.branch_id),
+      branchName: branch?.name ?? `Branch #${r.branch_id}`,
+      branchCode: branch?.code ?? null,
+      academicYear: r.academic_year_label,
+      batch: r.batch,
+      year: r.year_of_study != null ? Number(r.year_of_study) : null,
+      semester: Number(r.semester_number ?? 1),
+      section: r.section_name ?? null,
+      status: r.status,
+      versionNo: Number(r.version_no),
+      notes: r.notes ?? null,
+      entriesCount: Number(r.entries_count ?? 0),
+      createdByName: r.created_by_name ?? auditActor?.draftByName ?? null,
+      createdByHrms: r.created_by_hrms ?? auditActor?.draftByHrms ?? null,
+      publishedByName: r.published_by_name ?? auditActor?.pubByName ?? null,
+      publishedByHrms: r.published_by_hrms ?? auditActor?.pubByHrms ?? null,
+      publishedAt: r.published_at ?? null,
+      updatedAt: r.updated_at ?? null,
+      createdAt: r.created_at ?? null,
+      masterPlanId: matchingMaster ? Number(matchingMaster.id) : null,
+      masterVersionNo: matchingMaster ? Number(matchingMaster.version_no) : null,
+      masterPublishedAt: matchingMaster?.published_at ?? null,
+      masterSyncStatus,
+      masterDiffSummary,
+    };
+  });
+
+  return { publications };
+}
+
+export async function previewSandboxPublishToMaster(input: {
+  targets: Array<
+    SandboxTargetInput & {
+      assignments: AssignmentInput[];
+      notes?: string | null;
+    }
+  >;
+}) {
+  await ensureSandboxColumn();
+  if (!Array.isArray(input.targets) || input.targets.length === 0) {
+    throw new Error("Please select at least 1 timetable in the sandbox to publish to Master.");
+  }
+
+  const parseMin = (t: string | null | undefined): number => {
+    if (!t) return 0;
+    const parts = String(t).slice(0, 5).split(":");
+    return (parseInt(parts[0], 10) || 0) * 60 + (parseInt(parts[1], 10) || 0);
+  };
+
+  type PreparedTarget = {
+    target: SandboxTargetInput & { assignments: AssignmentInput[]; notes?: string | null };
+    label: string;
+    batch: string;
+    section: string | null;
+    timing: NonNullable<Awaited<ReturnType<typeof getActiveTimingForContext>>>;
+    existingMaster: PlanRow | null;
+    syntheticPlan: PlanRow;
+    syntheticEntries: EntryRow[];
+    facultyIds: number[];
+  };
+
+  // Batch-resolve all hrmsEmployeeId -> ap_staff_link.id in one query (read-only preview)
+  const allHrmsIds = [
+    ...new Set(
+      input.targets
+        .flatMap((t) => t.assignments ?? [])
+        .map((a) => (a.hrmsEmployeeId ? String(a.hrmsEmployeeId).trim() : ""))
+        .filter(Boolean),
+    ),
+  ];
+  const staffLinkByHrms = new Map<string, number>();
+  if (allHrmsIds.length > 0) {
+    const linkRows = await queryAcademic<(RowDataPacket & { id: number; hrms_employee_id: string })[]>(
+      `SELECT id, hrms_employee_id FROM ap_staff_link WHERE hrms_employee_id IN (${allHrmsIds.map(() => "?").join(",")})`,
+      allHrmsIds,
+    ).catch(() => []);
+    for (const lr of linkRows) {
+      if (lr.hrms_employee_id) {
+        staffLinkByHrms.set(String(lr.hrms_employee_id).trim(), Number(lr.id));
+      }
+    }
+  }
+
+  // Deduplicate timing lookups across targets
+  const timingCache = new Map<string, Promise<Awaited<ReturnType<typeof getActiveTimingForContext>>>>();
+  const getTimingCached = (collegeId: number, academicYear: string, semester: number) => {
+    const k = `${collegeId}|${academicYear}|${semester}`;
+    let p = timingCache.get(k);
+    if (!p) {
+      p = getActiveTimingForContext({ collegeId, academicYear, semester });
+      timingCache.set(k, p);
+    }
+    return p;
+  };
+
+  // Skip heavy EMS subject re-verification when subjectId & subjectName are already present;
+  // only verify assignments missing subjectName or code if needed.
+  const prepared: PreparedTarget[] = await Promise.all(
+    input.targets.map(async (target) => {
+      const collegeId = Number(target.collegeId);
+      const courseId = Number(target.courseId);
+      const branchId = Number(target.branchId);
+      const academicYear = String(target.academicYear || "").trim();
+      const year = target.year != null ? Number(target.year) : null;
+      const semester = Number(target.semester);
+      const section = target.section && target.section !== "all" ? String(target.section).trim() : null;
+
+      let batch = target.batch && target.batch !== "all" ? String(target.batch).trim() : "";
+      const [resolvedBatch, timing, existingMaster] = await Promise.all([
+        !batch && year && academicYear
+          ? resolveBatchForContext({ academicYear, collegeId, courseId, branchId, year })
+          : Promise.resolve(null),
+        getTimingCached(collegeId, academicYear, semester),
+        findPublishedPlanForScope(
+          {
+            academic_year_label: academicYear,
+            college_id: collegeId,
+            course_id: courseId,
+            branch_id: branchId,
+            batch,
+            year,
+            semester_number: semester,
+            section_name: section,
+          },
+          false,
+        ),
+      ]);
+
+      if (!batch && resolvedBatch) batch = resolvedBatch;
+      if (!batch && academicYear) {
+        batch = year ? String(Number(academicYear.slice(0, 4)) - (year - 1)) : academicYear.slice(0, 4);
+      }
+
+      if (!timing) {
+        throw new Error(`No academic timing configuration found for ${target.key}.`);
+      }
+
+      const syntheticPlan = {
+        id: existingMaster ? Number(existingMaster.id) : 0,
+        academic_year_label: academicYear,
+        college_id: collegeId,
+        course_id: courseId,
+        branch_id: branchId,
+        batch,
+        year_of_study: year,
+        semester_number: semester,
+        section_name: section,
+        timing_template_id: timing.id,
+        status: "draft",
+        is_sandbox: 0,
+        version_no: existingMaster ? Number(existingMaster.version_no) + 1 : 1,
+        notes: target.notes ?? "Published from Timetable Sandbox",
+      } as PlanRow;
+
+      const rawAssignments = target.assignments ?? [];
+      const syntheticEntries: EntryRow[] = [];
+      const facultyIds: number[] = [];
+      for (let idx = 0; idx < rawAssignments.length; idx++) {
+        const a = rawAssignments[idx];
+        const hrms = a.hrmsEmployeeId ? String(a.hrmsEmployeeId).trim() : "";
+        const staffLinkId = a.facultyStaffLinkId ?? (hrms ? staffLinkByHrms.get(hrms) ?? null : null);
+        if (staffLinkId) facultyIds.push(staffLinkId);
+        syntheticEntries.push({
+          id: idx + 1,
+          plan_id: syntheticPlan.id,
+          day_of_week: toDayCode(String(a.dayOfWeek)),
+          timing_slot_id: a.timingSlotId,
+          period_slot_id: a.timingSlotId,
+          subject_id: a.subjectId ?? null,
+          subject_code: a.subjectCode ?? null,
+          subject_name: a.subjectName ?? null,
+          subject_type_snapshot: a.subjectTypeSnapshot ?? null,
+          entry_type: a.entryType ?? "theory",
+          faculty_staff_link_id: staffLinkId,
+          room_label: a.roomLabel ?? null,
+          batch_label: a.batchLabel ?? null,
+          custom_label: a.customLabel ?? null,
+        } as EntryRow);
+      }
+
+      const labelParts = [
+        `Sem ${semester}`,
+        year ? `Yr ${year}` : null,
+        section ? `Sec ${section}` : null,
+      ].filter(Boolean);
+
+      return {
+        target,
+        label: labelParts.join(" · "),
+        batch,
+        section,
+        timing,
+        existingMaster,
+        syntheticPlan,
+        syntheticEntries,
+        facultyIds: [...new Set(facultyIds)],
+      };
+    }),
+  );
+
+  // Fetch branch/course names for clean conflict labels
+  const branchIds = [...new Set(prepared.map((p) => Number(p.target.branchId)).filter((id) => id > 0))];
+  const courseIds = [...new Set(prepared.map((p) => Number(p.target.courseId)).filter((id) => id > 0))];
+  const allFacultyIds = [...new Set(prepared.flatMap((p) => p.facultyIds))];
+
+  const [branchRows, courseRows, staffRows] = await Promise.all([
+    branchIds.length > 0
+      ? queryStudent<(RowDataPacket & { id: number; name: string; code: string | null })[]>(
+          `SELECT id, name, code FROM course_branches WHERE id IN (${branchIds.map(() => "?").join(",")})`,
+          branchIds,
+        ).catch(() => [])
+      : Promise.resolve([]),
+    courseIds.length > 0
+      ? queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+          `SELECT id, name FROM courses WHERE id IN (${courseIds.map(() => "?").join(",")})`,
+          courseIds,
+        ).catch(() => [])
+      : Promise.resolve([]),
+    allFacultyIds.length > 0
+      ? queryAcademic<
+          (RowDataPacket & {
+            id: number;
+            display_name: string;
+            hrms_employee_id: string | null;
+            department_name: string | null;
+          })[]
+        >(
+          `SELECT id, display_name, hrms_employee_id, department_name
+           FROM ap_staff_link WHERE id IN (${allFacultyIds.map(() => "?").join(",")})`,
+          allFacultyIds,
+        ).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  const branchNameMap = new Map(branchRows.map((b) => [Number(b.id), b.code || b.name]));
+  const courseNameMap = new Map(courseRows.map((c) => [Number(c.id), c.name]));
+  const staffMap = new Map(staffRows.map((s) => [Number(s.id), s]));
+
+  // Set of scopes being replaced in this batch so we don't report a clash against a scope's own old master plan
+  const batchScopeKeys = new Set(
+    prepared.map((p) =>
+      [
+        p.syntheticPlan.academic_year_label,
+        p.syntheticPlan.college_id,
+        p.syntheticPlan.course_id,
+        p.syntheticPlan.branch_id,
+        p.syntheticPlan.semester_number,
+        (p.syntheticPlan.section_name ?? "").trim().toLowerCase(),
+      ].join("|"),
+    ),
+  );
+
+  const targetResults = [];
+  let totalMasterClashes = 0;
+  let totalSandboxClashes = 0;
+  let totalSectionClashes = 0;
+  let totalUnassigned = 0;
+
+  const reviews = await Promise.all(
+    prepared.map((item) =>
+      validatePlanAssignments(item.syntheticPlan, item.syntheticEntries, {
+        requireComplete: false,
+      }),
+    ),
+  );
+
+  for (let i = 0; i < prepared.length; i++) {
+    const item = prepared[i];
+    const courseLabel = courseNameMap.get(Number(item.target.courseId)) ?? `Course #${item.target.courseId}`;
+    const branchLabel = branchNameMap.get(Number(item.target.branchId)) ?? `Branch #${item.target.branchId}`;
+    const fullLabel = `${courseLabel} · ${branchLabel} · ${item.label}`;
+
+    // 1. Validate against live/draft Master Timetables (and intra-plan clashes)
+    const review = reviews[i];
+
+    // Filter out any cross-clash that came from another target in this SAME batch's old master plan
+    const filteredMasterDetails = (review.facultyClashDetails ?? []).filter((d) => {
+      if (!d.conflictingPlanId) return true;
+      // Check if conflictingPlanId matches an existingMaster of another target in this batch
+      const isReplacedInBatch = prepared.some(
+        (other, j) => j !== i && other.existingMaster && Number(other.existingMaster.id) === Number(d.conflictingPlanId),
+      );
+      return !isReplacedInBatch;
+    });
+
+    // 2. Check cross-clashes against OTHER sandbox targets in this same batch
+    const sandboxBatchClashDetails: FacultyClashItem[] = [];
+    const slotMapI = new Map(item.timing.slots.map((s) => [Number(s.id), s]));
+
+    for (let j = 0; j < prepared.length; j++) {
+      if (i === j) continue;
+      const other = prepared[j];
+      const otherCourse = courseNameMap.get(Number(other.target.courseId)) ?? `Course #${other.target.courseId}`;
+      const otherBranch = branchNameMap.get(Number(other.target.branchId)) ?? `Branch #${other.target.branchId}`;
+      const otherFullLabel = `${otherCourse} · ${otherBranch} · ${other.label}`;
+      const slotMapJ = new Map(other.timing.slots.map((s) => [Number(s.id), s]));
+
+      for (const e1 of item.syntheticEntries) {
+        if (!e1.faculty_staff_link_id) continue;
+        const s1 = slotMapI.get(Number(e1.timing_slot_id ?? e1.period_slot_id));
+        if (!s1) continue;
+        const s1Start = parseMin(s1.startTime);
+        const s1End = parseMin(s1.endTime);
+
+        for (const e2 of other.syntheticEntries) {
+          if (e2.faculty_staff_link_id !== e1.faculty_staff_link_id) continue;
+          if (e2.day_of_week !== e1.day_of_week) continue;
+          const s2 = slotMapJ.get(Number(e2.timing_slot_id ?? e2.period_slot_id));
+          if (!s2) continue;
+          const s2Start = parseMin(s2.startTime);
+          const s2End = parseMin(s2.endTime);
+
+          if (s2Start < s1End && s1Start < s2End) {
+            const staff = staffMap.get(Number(e1.faculty_staff_link_id));
+            const dayLabel = DAY_CODE_TO_LABEL[e1.day_of_week] ?? e1.day_of_week;
+            sandboxBatchClashDetails.push({
+              facultyLinkId: Number(e1.faculty_staff_link_id),
+              facultyName: staff?.display_name ?? `Faculty #${e1.faculty_staff_link_id}`,
+              facultyEmpCode: staff?.hrms_employee_id ?? null,
+              departmentName: staff?.department_name ?? null,
+              dayOfWeek: e1.day_of_week,
+              dayLabel,
+              startTime: s1.startTime,
+              endTime: s1.endTime,
+              slotLabel: s1.label,
+              currentSubject: e1.subject_name ?? e1.custom_label ?? "Class",
+              currentSubjectCode: e1.subject_code ?? null,
+              conflictingPlanId: null,
+              conflictingPlanLabel: `[Sandbox] ${otherFullLabel}`,
+              conflictingBranch: otherBranch,
+              conflictingCourse: otherCourse,
+              conflictingSection: other.section,
+              conflictingSemester: Number(other.target.semester),
+              conflictingYear: other.target.year ?? null,
+              conflictingSubject: e2.subject_name ?? e2.custom_label ?? "Class",
+              conflictingSubjectCode: e2.subject_code ?? null,
+              conflictingTimeSlot: `${s2.startTime.slice(0, 5)}–${s2.endTime.slice(0, 5)}`,
+              message: `${staff?.display_name ?? "Faculty"} is also assigned in Sandbox "${otherFullLabel}" on ${dayLabel} (${s2.startTime.slice(0, 5)}–${s2.endTime.slice(0, 5)}).`,
+            });
+          }
+        }
+      }
+    }
+
+    const masterClashesCount = filteredMasterDetails.length;
+    const sandboxClashesCount = sandboxBatchClashDetails.length;
+    const secClashesCount = review.sectionClashes.length;
+    const unassignedCount = review.unassignedSlots.length;
+
+    totalMasterClashes += masterClashesCount;
+    totalSandboxClashes += sandboxClashesCount;
+    totalSectionClashes += secClashesCount;
+    totalUnassigned += unassignedCount;
+
+    const allClashDetails = [...filteredMasterDetails, ...sandboxBatchClashDetails];
+
+    targetResults.push({
+      key: item.target.key,
+      label: fullLabel,
+      existingMasterPlanId: item.existingMaster ? Number(item.existingMaster.id) : null,
+      existingMasterVersionNo: item.existingMaster ? Number(item.existingMaster.version_no) : null,
+      assignedCount: review.assignedCount,
+      unassignedSlots: review.unassignedSlots,
+      sectionClashes: review.sectionClashes,
+      masterClashDetails: filteredMasterDetails,
+      sandboxClashDetails: sandboxBatchClashDetails,
+      allClashDetails,
+      warnings: review.warnings,
+      hasConflicts: allClashDetails.length > 0 || secClashesCount > 0,
+    });
+  }
+
+  void batchScopeKeys;
+
+  return {
+    targets: targetResults,
+    totalMasterClashes,
+    totalSandboxClashes,
+    totalSectionClashes,
+    totalUnassigned,
+    totalConflicts: totalMasterClashes + totalSandboxClashes + totalSectionClashes,
+    hasConflicts: totalMasterClashes + totalSandboxClashes + totalSectionClashes > 0,
+  };
+}
+
+export async function publishSandboxToMaster(input: {
+  targets: Array<
+    SandboxTargetInput & {
+      assignments: AssignmentInput[];
+      notes?: string | null;
+    }
+  >;
+  force?: boolean;
+  actorUserId?: number | null;
+  ipAddress?: string | null;
+}) {
+  await ensureSandboxColumn();
+  if (!Array.isArray(input.targets) || input.targets.length === 0) {
+    throw new Error("Please select at least 1 timetable in the sandbox to publish to Master.");
+  }
+
+  const results: Array<{
+    key: string;
+    courseId: number;
+    branchId: number;
+    section: string | null;
+    sandboxPlanId: number;
+    masterPlanId: number;
+    status: string;
+    versionNo: number;
+    assignedCount: number;
+    unchanged?: boolean;
+  }> = [];
+
+  for (const target of input.targets) {
+    const collegeId = Number(target.collegeId);
+    const courseId = Number(target.courseId);
+    const branchId = Number(target.branchId);
+    const academicYear = String(target.academicYear || "").trim();
+    const year = target.year != null ? Number(target.year) : null;
+    const semester = Number(target.semester);
+    const section = target.section && target.section !== "all" ? String(target.section).trim() : null;
+
+    let batch = target.batch && target.batch !== "all" ? String(target.batch).trim() : "";
+    if (!batch && year && academicYear) {
+      batch =
+        (await resolveBatchForContext({
+          academicYear,
+          collegeId,
+          courseId,
+          branchId,
+          year,
+        })) ?? "";
+    }
+    if (!batch && academicYear) {
+      batch = year ? String(Number(academicYear.slice(0, 4)) - (year - 1)) : academicYear.slice(0, 4);
+    }
+
+    // 1. Keep sandbox plan saved & published for sandbox history
+    const sandboxDraft = await saveTimetableDraft({
+      collegeId,
+      courseId,
+      branchId,
+      academicYear,
+      batch,
+      year,
+      semester,
+      section,
+      notes: target.notes ?? "Timetable Sandbox",
+      assignments: target.assignments ?? [],
+      actorUserId: input.actorUserId,
+      ipAddress: input.ipAddress,
+      isSandbox: true,
+    });
+    if (sandboxDraft.status !== "published") {
+      await publishTimetablePlan(sandboxDraft.planId, {
+        actorUserId: input.actorUserId,
+        ipAddress: input.ipAddress,
+        force: true,
+      });
+    }
+
+    // 2. Save & publish to live Master Timetable (isSandbox: false)
+    const masterDraft = await saveTimetableDraft({
+      collegeId,
+      courseId,
+      branchId,
+      academicYear,
+      batch,
+      year,
+      semester,
+      section,
+      notes: target.notes ? `${target.notes} (Published from Sandbox)` : "Published from Timetable Sandbox",
+      assignments: target.assignments ?? [],
+      actorUserId: input.actorUserId,
+      ipAddress: input.ipAddress,
+      isSandbox: false,
+    });
+
+    let finalStatus = masterDraft.status;
+    let finalVersion = masterDraft.versionNo;
+    const unchanged = Boolean((masterDraft as { unchanged?: boolean }).unchanged);
+
+    if (!unchanged) {
+      const pubResult = await publishTimetablePlan(masterDraft.planId, {
+        actorUserId: input.actorUserId,
+        ipAddress: input.ipAddress,
+        force: Boolean(input.force),
+        reasonCategory: "sandbox_publish",
+        remarks: "Published from Timetable Sandbox",
+      });
+      finalStatus = pubResult.status;
+      finalVersion = pubResult.versionNo;
+    }
+
+    results.push({
+      key: target.key,
+      courseId,
+      branchId,
+      section,
+      sandboxPlanId: Number(sandboxDraft.planId),
+      masterPlanId: Number(masterDraft.planId),
+      status: finalStatus,
+      versionNo: Number(finalVersion),
+      assignedCount: (target.assignments ?? []).length,
+      unchanged,
+    });
+  }
+
+  return {
+    success: true,
+    totalPlans: results.length,
+    results,
+    message: `Published ${results.length} timetable${results.length === 1 ? "" : "s"} to live Master Timetables.`,
+  };
+}
+
+export async function getSandboxReports(filters?: {
+  collegeId?: number | null;
+  academicYear?: string | null;
+  branchId?: number | null;
+  action?: string | null;
+  search?: string | null;
+}) {
+  await ensureSandboxColumn();
+
+  const [auditRows, pubResult] = await Promise.all([
+    queryAcademic<
+      (RowDataPacket & {
+        id: number;
+        actor_user_id: number | null;
+        action: string;
+        entity_type: string;
+        entity_id: number | null;
+        new_value_json: unknown;
+        ip_address: string | null;
+        created_at: Date | string;
+        actor_name: string | null;
+        actor_username: string | null;
+        actor_email: string | null;
+        actor_hrms: string | null;
+      })[]
+    >(
+      `
+      SELECT
+        l.id,
+        l.actor_user_id,
+        l.action,
+        l.entity_type,
+        l.entity_id,
+        l.new_value_json,
+        l.ip_address,
+        l.created_at,
+        u.name AS actor_name,
+        u.username AS actor_username,
+        u.email AS actor_email,
+        u.hrms_employee_id AS actor_hrms
+      FROM ap_audit_logs l
+      LEFT JOIN ap_users u ON u.id = l.actor_user_id
+      WHERE l.action IN (
+        'timetable.sandbox_draft_saved',
+        'timetable.sandbox_published',
+        'timetable.sandbox_published_to_master'
+      )
+      ORDER BY l.created_at DESC, l.id DESC
+      LIMIT 300
+      `,
+    ),
+    listSandboxPublications({
+      collegeId: filters?.collegeId,
+      academicYear: filters?.academicYear,
+    }),
+  ]);
+
+  const sandboxPlans = pubResult.publications.filter((p) => {
+    if (filters?.branchId && Number(p.branchId) !== Number(filters.branchId)) return false;
+    return true;
+  });
+
+  const planById = new Map(sandboxPlans.map((p) => [Number(p.planId), p]));
+
+  // Collect any course/branch IDs from audit logs that might not be in current sandboxPlans
+  const extraCourseIds = new Set<number>();
+  const extraBranchIds = new Set<number>();
+  const parsedLogs = auditRows.map((row) => {
+    let payload: {
+      published?: boolean;
+      force?: boolean;
+      results?: Array<{
+        key?: string;
+        courseId?: number;
+        branchId?: number;
+        section?: string | null;
+        planId?: number;
+        sandboxPlanId?: number;
+        masterPlanId?: number;
+        status?: string;
+        versionNo?: number;
+        assignedCount?: number;
+      }>;
+    } = {};
+    try {
+      payload =
+        typeof row.new_value_json === "string"
+          ? JSON.parse(row.new_value_json)
+          : ((row.new_value_json as typeof payload) ?? {});
+    } catch {
+      payload = {};
+    }
+    const items = Array.isArray(payload.results) ? payload.results : [];
+    for (const item of items) {
+      if (item.courseId) extraCourseIds.add(Number(item.courseId));
+      if (item.branchId) extraBranchIds.add(Number(item.branchId));
+    }
+    return { row, payload, items };
+  });
+
+  const [extraCourses, extraBranches] = await Promise.all([
+    extraCourseIds.size > 0
+      ? queryStudent<(RowDataPacket & { id: number; name: string })[]>(
+          `SELECT id, name FROM courses WHERE id IN (${[...extraCourseIds].map(() => "?").join(",")})`,
+          [...extraCourseIds],
+        ).catch(() => [])
+      : Promise.resolve([]),
+    extraBranchIds.size > 0
+      ? queryStudent<(RowDataPacket & { id: number; name: string; code: string | null })[]>(
+          `SELECT id, name, code FROM course_branches WHERE id IN (${[...extraBranchIds].map(() => "?").join(",")})`,
+          [...extraBranchIds],
+        ).catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  const courseNameMap = new Map(extraCourses.map((c) => [Number(c.id), c.name]));
+  const branchNameMap = new Map(extraBranches.map((b) => [Number(b.id), b]));
+
+  const activityLogs = parsedLogs
+    .map(({ row, payload, items }) => {
+      const targets = items.map((item) => {
+        const pid = Number(item.sandboxPlanId ?? item.planId ?? 0);
+        const knownPlan = pid ? planById.get(pid) : undefined;
+        const b = item.branchId ? branchNameMap.get(Number(item.branchId)) : undefined;
+        const cName = item.courseId ? courseNameMap.get(Number(item.courseId)) : undefined;
+        return {
+          planId: pid || null,
+          masterPlanId: item.masterPlanId ? Number(item.masterPlanId) : null,
+          courseId: item.courseId ? Number(item.courseId) : knownPlan?.courseId ?? null,
+          courseName: knownPlan?.courseName ?? cName ?? (item.courseId ? `Course #${item.courseId}` : "—"),
+          branchId: item.branchId ? Number(item.branchId) : knownPlan?.branchId ?? null,
+          branchName: knownPlan?.branchName ?? b?.name ?? (item.branchId ? `Branch #${item.branchId}` : "—"),
+          branchCode: knownPlan?.branchCode ?? b?.code ?? null,
+          year: knownPlan?.year ?? null,
+          semester: knownPlan?.semester ?? null,
+          section: item.section ?? knownPlan?.section ?? null,
+          academicYear: knownPlan?.academicYear ?? null,
+          status: item.status ?? knownPlan?.status ?? null,
+          versionNo: item.versionNo ?? knownPlan?.versionNo ?? null,
+          assignedCount: item.assignedCount ?? knownPlan?.entriesCount ?? null,
+          key: item.key ?? knownPlan?.key ?? null,
+        };
+      });
+
+      return {
+        id: Number(row.id),
+        action: row.action,
+        actionLabel:
+          row.action === "timetable.sandbox_published_to_master"
+            ? "Published to Master"
+            : row.action === "timetable.sandbox_published"
+              ? "Published in Sandbox"
+              : "Saved Sandbox Draft",
+        actorUserId: row.actor_user_id ? Number(row.actor_user_id) : null,
+        actorName: row.actor_name ?? row.actor_username ?? "Unknown User",
+        actorEmail: row.actor_email ?? null,
+        actorHrms: row.actor_hrms ?? null,
+        forceOverride: Boolean(payload.force),
+        createdAt: row.created_at,
+        targets,
+      };
+    })
+    .filter((log) => {
+      if (filters?.action && filters.action !== "all" && log.action !== filters.action) return false;
+      if (filters?.branchId) {
+        const hasBranch = log.targets.some((t) => Number(t.branchId) === Number(filters.branchId));
+        if (!hasBranch) return false;
+      }
+      if (filters?.search) {
+        const q = filters.search.trim().toLowerCase();
+        const matchesActor =
+          log.actorName.toLowerCase().includes(q) ||
+          (log.actorHrms ?? "").toLowerCase().includes(q) ||
+          (log.actorEmail ?? "").toLowerCase().includes(q);
+        const matchesTarget = log.targets.some(
+          (t) =>
+            (t.branchName ?? "").toLowerCase().includes(q) ||
+            (t.branchCode ?? "").toLowerCase().includes(q) ||
+            (t.courseName ?? "").toLowerCase().includes(q) ||
+            (t.section ?? "").toLowerCase().includes(q),
+        );
+        if (!matchesActor && !matchesTarget) return false;
+      }
+      return true;
+    });
+
+  const uniqueContributors = new Set<string>();
+  for (const log of activityLogs) {
+    if (log.actorName) uniqueContributors.add(log.actorName);
+  }
+  for (const p of sandboxPlans) {
+    if (p.publishedByName) uniqueContributors.add(p.publishedByName);
+    else if (p.createdByName) uniqueContributors.add(p.createdByName);
+  }
+
+  return {
+    summary: {
+      totalSandboxPlans: sandboxPlans.length,
+      publishedInSandboxCount: sandboxPlans.filter((p) => p.status === "published").length,
+      draftInSandboxCount: sandboxPlans.filter((p) => p.status !== "published").length,
+      publishedToMasterCount: activityLogs.filter((l) => l.action === "timetable.sandbox_published_to_master").length,
+      totalAuditEvents: activityLogs.length,
+      uniqueContributorsCount: uniqueContributors.size,
+    },
+    activityLogs,
+    sandboxPlans,
+  };
+}
+
+export async function compareSandboxPlanWithMaster(sandboxPlanId: number) {
+  await ensureSandboxColumn();
+  const sandboxRows = await queryAcademic<PlanRow[]>(
+    `SELECT * FROM ap_timetable_plans WHERE id = ? AND COALESCE(is_sandbox, 0) = 1 LIMIT 1`,
+    [sandboxPlanId],
+  );
+  const sandboxPlan = sandboxRows[0];
+  if (!sandboxPlan) {
+    throw new Error("Sandbox timetable plan not found.");
+  }
+
+  const masterPlan = await findPublishedPlanForScope(planScopeFromRow(sandboxPlan), false);
+
+  const [sandboxEntries, masterEntries, sandboxSlots, masterSlots] = await Promise.all([
+    loadEntries(sandboxPlan.id),
+    masterPlan ? loadEntries(masterPlan.id) : Promise.resolve([] as EntryRow[]),
+    sandboxPlan.timing_template_id ? listTimingSlots(sandboxPlan.timing_template_id) : Promise.resolve([]),
+    masterPlan?.timing_template_id ? listTimingSlots(masterPlan.timing_template_id) : Promise.resolve([]),
+  ]);
+
+  const formatSlotCell = (entry: EntryRow) => {
+    const subject =
+      entry.subject_name ||
+      entry.custom_label ||
+      entry.subject_code ||
+      (entry.entry_type ? entry.entry_type.toUpperCase() : "Class");
+    return {
+      subjectCode: entry.subject_code ?? null,
+      subjectName: subject,
+      facultyName: (entry as EntryRow & { faculty_name?: string | null }).faculty_name ?? null,
+      facultyHrms: (entry as EntryRow & { faculty_hrms_id?: string | null }).faculty_hrms_id ?? null,
+      roomLabel: entry.room_label ?? null,
+      batchLabel: entry.batch_label ?? null,
+      customLabel: entry.custom_label ?? null,
+      entryType: entry.entry_type ?? "theory",
+    };
+  };
+
+  type SlotCell = ReturnType<typeof formatSlotCell>;
+
+  const buildSlotMap = (entries: EntryRow[], slots: TimingSlotRow[]) => {
+    const map = new Map<
+      string,
+      {
+        dayOfWeek: DayCode;
+        startTime: string;
+        endTime: string;
+        slotLabel: string;
+        items: SlotCell[];
+        signature: string;
+      }
+    >();
+    const slotById = new Map(slots.map((s) => [Number(s.id), s]));
+
+    for (const entry of entries) {
+      if (!isAssignedEntry(entry)) continue;
+      const slotId = Number(entry.timing_slot_id ?? entry.period_slot_id);
+      const slot = slotById.get(slotId);
+      const startTime = slot?.startTime ? slot.startTime.slice(0, 5) : `slot-${slotId}`;
+      const endTime = slot?.endTime ? slot.endTime.slice(0, 5) : "";
+      const key = `${entry.day_of_week}|${startTime}|${endTime}`;
+      const existing = map.get(key) ?? {
+        dayOfWeek: entry.day_of_week,
+        startTime,
+        endTime,
+        slotLabel: slot?.label ?? `${startTime}${endTime ? `–${endTime}` : ""}`,
+        items: [],
+        signature: "",
+      };
+      existing.items.push(formatSlotCell(entry));
+      map.set(key, existing);
+    }
+
+    for (const val of map.values()) {
+      val.items.sort((a, b) =>
+        `${a.subjectName}|${a.facultyName ?? ""}|${a.batchLabel ?? ""}`.localeCompare(
+          `${b.subjectName}|${b.facultyName ?? ""}|${b.batchLabel ?? ""}`,
+        ),
+      );
+      val.signature = val.items
+        .map((i) =>
+          [
+            i.subjectCode ?? "",
+            i.subjectName ?? "",
+            i.facultyHrms ?? i.facultyName ?? "",
+            i.roomLabel ?? "",
+            i.batchLabel ?? "",
+            i.customLabel ?? "",
+            i.entryType ?? "",
+          ].join("|"),
+        )
+        .join(";;");
+    }
+
+    return map;
+  };
+
+  const sbMap = buildSlotMap(sandboxEntries, sandboxSlots);
+  const msMap = buildSlotMap(masterEntries, masterSlots);
+  const allKeys = new Set<string>([...sbMap.keys(), ...msMap.keys()]);
+
+  const dayOrderMap: Record<string, number> = {
+    MON: 1,
+    TUE: 2,
+    WED: 3,
+    THUR: 4,
+    FRI: 5,
+    SAT: 6,
+    SUN: 7,
+  };
+
+  const diffs = [...allKeys]
+    .map((key) => {
+      const sb = sbMap.get(key);
+      const ms = msMap.get(key);
+      const dayOfWeek = sb?.dayOfWeek ?? ms!.dayOfWeek;
+      const startTime = sb?.startTime ?? ms!.startTime;
+      const endTime = sb?.endTime ?? ms!.endTime;
+      const slotLabel = sb?.slotLabel ?? ms!.slotLabel;
+
+      let status: "changed" | "added" | "removed" | "unchanged";
+      if (!ms && sb) {
+        status = "added";
+      } else if (ms && !sb) {
+        status = "removed";
+      } else if (ms && sb && ms.signature !== sb.signature) {
+        status = "changed";
+      } else {
+        status = "unchanged";
+      }
+
+      return {
+        key,
+        dayOfWeek,
+        dayLabel: DAY_CODE_TO_LABEL[dayOfWeek] ?? dayOfWeek,
+        startTime,
+        endTime,
+        slotLabel,
+        status,
+        masterItems: ms?.items ?? [],
+        sandboxItems: sb?.items ?? [],
+      };
+    })
+    .sort((a, b) => {
+      const d = (dayOrderMap[a.dayOfWeek] ?? 99) - (dayOrderMap[b.dayOfWeek] ?? 99);
+      if (d !== 0) return d;
+      return a.startTime.localeCompare(b.startTime);
+    });
+
+  return {
+    sandboxPlan: {
+      id: Number(sandboxPlan.id),
+      status: sandboxPlan.status,
+      versionNo: Number(sandboxPlan.version_no),
+      academicYear: sandboxPlan.academic_year_label,
+      year: sandboxPlan.year_of_study,
+      semester: sandboxPlan.semester_number,
+      section: sandboxPlan.section_name,
+    },
+    masterPlan: masterPlan
+      ? {
+          id: Number(masterPlan.id),
+          status: masterPlan.status,
+          versionNo: Number(masterPlan.version_no),
+          publishedAt: masterPlan.published_at ?? null,
+        }
+      : null,
+    summary: {
+      totalSlots: diffs.length,
+      changedCount: diffs.filter((d) => d.status === "changed").length,
+      addedCount: diffs.filter((d) => d.status === "added").length,
+      removedCount: diffs.filter((d) => d.status === "removed").length,
+      unchangedCount: diffs.filter((d) => d.status === "unchanged").length,
+    },
+    diffs,
   };
 }
 
