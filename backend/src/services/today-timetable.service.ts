@@ -1,6 +1,6 @@
 import type { RowDataPacket } from "mysql2";
 import { executeAcademic, queryAcademic, queryStudent } from "../db/pools.js";
-import { getTimetablePlanner } from "./timetables.service.js";
+import { getTimetablePlanner, loadSemesterDateRangesForPlans } from "./timetables.service.js";
 import { ensureSessionsForDate } from "./class-sessions.service.js";
 import { resolveSemesterWindow } from "./student-academic-dates.service.js";
 
@@ -257,6 +257,133 @@ function mapActivityRow(r: ActivityDbRow): DailyActivityRow {
 }
 
 /**
+ * Return the set of timing_slot_id (or period_slot_id) values that have active
+ * attendance posted for a given date and class context.
+ * A slot has active attendance posted when a non-cancelled/non-archived class session
+ * has status = 'posted' or a corresponding row in ap_attendance_posts.
+ */
+export async function getPostedAttendanceSlotIdsForDate(filters: {
+  timetableDate: string;
+  collegeId: number;
+  branchId: number;
+  semester: number;
+  batch?: string | null;
+  sectionName?: string | null;
+  slotIds?: number[];
+}): Promise<number[]> {
+  const batchParam = filters.batch && filters.batch !== "all" ? filters.batch.trim() : null;
+  const secParam =
+    filters.sectionName && filters.sectionName !== "all" ? filters.sectionName.trim() : null;
+
+  const conds: string[] = [
+    "cs.session_date = ?",
+    "cs.college_id = ?",
+    "cs.branch_id = ?",
+    "cs.semester_number = ?",
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
+    "(cs.status = 'posted' OR ap.id IS NOT NULL)",
+  ];
+  const params: unknown[] = [
+    filters.timetableDate,
+    filters.collegeId,
+    filters.branchId,
+    filters.semester,
+  ];
+
+  if (batchParam) {
+    conds.push(
+      "(p.batch = ? OR p.batch = CONCAT('Batch ', ?) OR p.batch = REPLACE(?, 'Batch ', ''))",
+    );
+    params.push(batchParam, batchParam, batchParam);
+  }
+
+  if (secParam) {
+    conds.push(
+      "(cs.section_name = ? OR cs.section_name = CONCAT('Section ', ?) OR cs.section_name = REPLACE(?, 'Section ', ''))",
+    );
+    params.push(secParam, secParam, secParam);
+  }
+
+  if (filters.slotIds && filters.slotIds.length > 0) {
+    const placeholders = filters.slotIds.map(() => "?").join(",");
+    conds.push(
+      `(cs.timing_slot_id IN (${placeholders}) OR cs.period_slot_id IN (${placeholders}))`,
+    );
+    params.push(...filters.slotIds, ...filters.slotIds);
+  }
+
+  const rows = await queryAcademic<(RowDataPacket & { slot_id: number | null })[]>(
+    `
+    SELECT DISTINCT COALESCE(cs.timing_slot_id, cs.period_slot_id) AS slot_id
+    FROM ap_class_sessions cs
+    LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
+    LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
+    WHERE ${conds.join(" AND ")}
+    `,
+    params,
+  );
+
+  return rows
+    .map((r) => Number(r.slot_id))
+    .filter((id) => Number.isFinite(id) && id > 0);
+}
+
+/**
+ * Validate whether a timetableDate falls within the configured semester start/end dates
+ * for the given class scope. If no semester dates are configured, returns valid: true.
+ */
+export async function validateDateWithinSemesterWindow(filters: {
+  timetableDate: string;
+  collegeId: number;
+  courseId: number;
+  semester: number;
+  batch?: string | null;
+  academicYear: string;
+}): Promise<{
+  valid: boolean;
+  startDate: string | null;
+  endDate: string | null;
+  message?: string;
+}> {
+  const semMap = await loadSemesterDateRangesForPlans([
+    {
+      id: 1,
+      college_id: filters.collegeId,
+      course_id: filters.courseId,
+      year_of_study: null,
+      batch: filters.batch && filters.batch !== "all" ? filters.batch : "",
+      semester_number: filters.semester,
+      academic_year_label: filters.academicYear,
+    },
+  ]).catch(() => new Map<number, { startDate: string | null; endDate: string | null }>());
+
+  const range = semMap.get(1) ?? { startDate: null, endDate: null };
+  const outBefore = Boolean(range.startDate && filters.timetableDate < range.startDate);
+  const outAfter = Boolean(range.endDate && filters.timetableDate > range.endDate);
+
+  if (outBefore || outAfter) {
+    const windowLabel =
+      range.startDate && range.endDate
+        ? `${range.startDate} to ${range.endDate}`
+        : range.startDate
+          ? `from ${range.startDate}`
+          : `until ${range.endDate}`;
+    return {
+      valid: false,
+      startDate: range.startDate,
+      endDate: range.endDate,
+      message: `Cannot edit timetable for ${filters.timetableDate} because it is outside the configured semester dates (${windowLabel}).`,
+    };
+  }
+
+  return {
+    valid: true,
+    startDate: range.startDate,
+    endDate: range.endDate,
+  };
+}
+
+/**
  * Fetch current period overrides for a given day and class context.
  * Master timetable is completely untouched; overrides are computed from latest activity per slot.
  */
@@ -354,10 +481,23 @@ export async function getDailyTimetableData(filters: DailyTimetableFilter) {
     }
   }
 
+  let postedAttendanceSlotIds: number[] = [];
+  if (filters.timetableDate) {
+    postedAttendanceSlotIds = await getPostedAttendanceSlotIdsForDate({
+      timetableDate: filters.timetableDate,
+      collegeId: filters.collegeId,
+      branchId: filters.branchId,
+      semester: filters.semester,
+      batch: filters.batch,
+      sectionName: filters.sectionName,
+    });
+  }
+
   return {
     date: filters.timetableDate ?? null,
     overrides,
     datesWithActivity,
+    postedAttendanceSlotIds,
   };
 }
 
@@ -839,6 +979,7 @@ export type AllBatchesCohortResult = {
   planner: Awaited<ReturnType<typeof getTimetablePlanner>>;
   overrides: Record<number, DailyPeriodOverride>;
   datesWithActivity: string[];
+  postedAttendanceSlotIds: number[];
 };
 
 export async function getAllBatchesDailyTimetableData(filters: {
@@ -1091,6 +1232,7 @@ export async function getAllBatchesDailyTimetableData(filters: {
           statuses: ["published"],
           preferPublished: true,
           academicYear: filters.academicYear,
+          effectiveDate: filters.timetableDate,
         }),
         getDailyTimetableData({
           collegeId: cohort.collegeId,
@@ -1120,6 +1262,7 @@ export async function getAllBatchesDailyTimetableData(filters: {
         planner,
         overrides: dailyData.overrides,
         datesWithActivity: dailyData.datesWithActivity,
+        postedAttendanceSlotIds: dailyData.postedAttendanceSlotIds,
       };
     }),
   );

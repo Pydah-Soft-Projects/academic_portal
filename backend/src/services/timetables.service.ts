@@ -52,6 +52,7 @@ export type TimetablePlannerFilters = {
   academicYear?: string;
   statuses?: string[];
   preferPublished?: boolean;
+  effectiveDate?: string;
 };
 
 type ContextRow = RowDataPacket & {
@@ -79,6 +80,8 @@ type PlanRow = RowDataPacket & {
   is_sandbox?: number | null;
   version_no: number;
   notes: string | null;
+  published_at?: string | Date | null;
+  created_at?: string | Date | null;
 };
 
 let sandboxColumnEnsured = false;
@@ -785,12 +788,21 @@ async function findPlan(filters: Required<
     TimetablePlannerFilters,
     "collegeId" | "courseId" | "branchId" | "academicYear" | "semester"
   >
-> & { batch?: string; section?: string | null; year?: number | null; statuses?: string[]; preferPublished?: boolean; isSandbox?: boolean }) {
+> & { batch?: string; section?: string | null; year?: number | null; statuses?: string[]; preferPublished?: boolean; isSandbox?: boolean; effectiveDate?: string }) {
   await ensureSandboxColumn();
-  const statuses = filters.statuses ?? ["draft", "in_review", "published"];
-  const statusOrderSql = filters.preferPublished
-    ? "FIELD(status,'published','in_review','draft')"
-    : "FIELD(status,'draft','in_review','published')";
+  const effectiveDate =
+    filters.effectiveDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.effectiveDate.trim())
+      ? filters.effectiveDate.trim()
+      : undefined;
+
+  const statuses = effectiveDate
+    ? ["published", "superseded"]
+    : filters.statuses ?? ["draft", "in_review", "published"];
+  const statusOrderSql = effectiveDate
+    ? "FIELD(status,'published','superseded')"
+    : filters.preferPublished
+      ? "FIELD(status,'published','in_review','draft')"
+      : "FIELD(status,'draft','in_review','published')";
 
   const where: string[] = [
     "academic_year_label = ?",
@@ -822,6 +834,54 @@ async function findPlan(filters: Required<
   if (filters.batch && filters.batch !== "all") {
     where.push("(batch = ? OR batch IS NULL OR batch = '')");
     params.push(filters.batch);
+  }
+
+  if (effectiveDate) {
+    const datedWhere = [...where, "DATE(COALESCE(published_at, created_at)) <= ?"];
+    const datedParams = [...params, effectiveDate];
+    const datedRows = await queryAcademic<PlanRow[]>(
+      `
+      SELECT *
+      FROM ap_timetable_plans
+      WHERE ${datedWhere.join(" AND ")}
+      ORDER BY
+        ${filters.year != null ? "CASE WHEN year_of_study = ? THEN 0 ELSE 1 END," : ""}
+        ${filters.batch && filters.batch !== "all" ? "CASE WHEN batch = ? THEN 0 ELSE 1 END," : ""}
+        DATE(COALESCE(published_at, created_at)) DESC,
+        ${statusOrderSql},
+        version_no DESC,
+        id DESC
+      LIMIT 1
+      `,
+      [
+        ...datedParams,
+        ...(filters.year != null ? [filters.year] : []),
+        ...(filters.batch && filters.batch !== "all" ? [filters.batch] : []),
+      ],
+    );
+    if (datedRows[0]) return datedRows[0];
+
+    // Fallback: if effectiveDate is earlier than the first published version's date,
+    // return the earliest published/superseded version in this scope.
+    const earliestRows = await queryAcademic<PlanRow[]>(
+      `
+      SELECT *
+      FROM ap_timetable_plans
+      WHERE ${where.join(" AND ")}
+      ORDER BY
+        ${filters.year != null ? "CASE WHEN year_of_study = ? THEN 0 ELSE 1 END," : ""}
+        ${filters.batch && filters.batch !== "all" ? "CASE WHEN batch = ? THEN 0 ELSE 1 END," : ""}
+        version_no ASC,
+        id ASC
+      LIMIT 1
+      `,
+      [
+        ...params,
+        ...(filters.year != null ? [filters.year] : []),
+        ...(filters.batch && filters.batch !== "all" ? [filters.batch] : []),
+      ],
+    );
+    return earliestRows[0] ?? null;
   }
 
   const rows = await queryAcademic<PlanRow[]>(
@@ -1345,6 +1405,7 @@ export async function getTimetablePlanner(filters: TimetablePlannerFilters = {})
     statuses: filters.statuses,
     preferPublished: filters.preferPublished ?? false,
     year,
+    effectiveDate: filters.effectiveDate,
   });
 
   const entriesRaw = plan ? await loadEntries(plan.id) : [];
@@ -1403,6 +1464,7 @@ export async function getTimetablePlanner(filters: TimetablePlannerFilters = {})
       timingTemplateId: timing.id,
       planId: plan?.id ?? null,
       versionNo: plan?.version_no ?? null,
+      publishedAt: plan?.published_at ? String(plan.published_at) : null,
     },
     timing: {
       id: timing.id,

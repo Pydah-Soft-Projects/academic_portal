@@ -101,6 +101,7 @@ function filtersFromQuery(req: AuthedRequest) {
     year: num(req.query.year),
     semester: num(req.query.semester),
     academicYear: str(req.query.academicYear),
+    effectiveDate: str(req.query.effectiveDate),
     preferPublished:
       req.query.preferPublished === "true"
         ? true

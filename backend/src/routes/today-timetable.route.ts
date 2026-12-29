@@ -18,6 +18,8 @@ import {
 import {
   getDailyTimetableData,
   getAllBatchesDailyTimetableData,
+  getPostedAttendanceSlotIdsForDate,
+  validateDateWithinSemesterWindow,
   listDailyTimetableActivities,
   recordDailyTimetableChange,
   getMasterVsChangedTimetableReport,
@@ -223,6 +225,7 @@ todayTimetableRouter.get("/", requirePermission("today_timetable.view", "timetab
         date: timetableDate ?? null,
         overrides: {},
         datesWithActivity: [],
+        postedAttendanceSlotIds: [],
       });
       return;
     }
@@ -279,16 +282,6 @@ todayTimetableRouter.post("/override", requirePermission("today_timetable.edit",
       return;
     }
 
-    // Past date validation: previous days are view-only
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    if (timetableDate < todayStr) {
-      res.status(400).json({
-        message: "Past days timetable cannot be changed. Previous days are view-only.",
-      });
-      return;
-    }
-
     const targetSlotIds: number[] =
       Array.isArray(body.slotIds) && body.slotIds.length > 0
         ? (body.slotIds as unknown[])
@@ -300,6 +293,42 @@ todayTimetableRouter.post("/override", requirePermission("today_timetable.edit",
 
     if (targetSlotIds.length === 0) {
       res.status(400).json({ message: "Invalid timing slot ID" });
+      return;
+    }
+
+    // Validate against configured semester start/end dates
+    const semCheck = await validateDateWithinSemesterWindow({
+      timetableDate,
+      collegeId,
+      courseId,
+      semester,
+      batch,
+      academicYear,
+    });
+    if (!semCheck.valid) {
+      res.status(400).json({
+        message: semCheck.message,
+        semesterDates: { startDate: semCheck.startDate, endDate: semCheck.endDate },
+      });
+      return;
+    }
+
+    // Validate against active attendance posts: past or present slots with posted attendance cannot be changed
+    const postedSlotIds = await getPostedAttendanceSlotIdsForDate({
+      timetableDate,
+      collegeId,
+      branchId,
+      semester,
+      batch,
+      sectionName: str(body.section || body.sectionName),
+      slotIds: targetSlotIds,
+    });
+    if (postedSlotIds.length > 0) {
+      res.status(400).json({
+        message:
+          "Cannot edit slot(s) because active attendance has already been posted for the selected period(s).",
+        postedSlotIds,
+      });
       return;
     }
 
@@ -395,15 +424,6 @@ todayTimetableRouter.post("/combine-override", requirePermission("today_timetabl
       return;
     }
 
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    if (timetableDate < todayStr) {
-      res.status(400).json({
-        message: "Past days timetable cannot be changed. Previous days are view-only.",
-      });
-      return;
-    }
-
     scopedFilters(req, { collegeId });
     for (const t of targets) {
       scopedFilters(req, {
@@ -471,7 +491,15 @@ todayTimetableRouter.post("/combine-override", requirePermission("today_timetabl
       }
     }
 
-    let appliedCount = 0;
+    const resolvedTargetPlans: Array<{
+      tCollegeId: number;
+      cId: number;
+      bId: number;
+      tSem: number;
+      tBatch: string | undefined;
+      targetSections: (string | undefined)[];
+    }> = [];
+
     for (const target of targets) {
       const tCollegeId = target.collegeId != null ? Number(target.collegeId) : collegeId;
       const bId = Number(target.branchId);
@@ -497,15 +525,63 @@ todayTimetableRouter.post("/combine-override", requirePermission("today_timetabl
         targetSections = targetSections.filter((s) => !s || s.toLowerCase() !== srcLower);
       }
 
+      const semCheck = await validateDateWithinSemesterWindow({
+        timetableDate,
+        collegeId: tCollegeId,
+        courseId: cId,
+        semester: tSem ?? 1,
+        batch: tBatch,
+        academicYear: academicYear ?? "",
+      });
+      if (!semCheck.valid) {
+        res.status(400).json({
+          message: semCheck.message,
+          semesterDates: { startDate: semCheck.startDate, endDate: semCheck.endDate },
+        });
+        return;
+      }
+
       for (const sec of targetSections) {
+        const postedSlotIds = await getPostedAttendanceSlotIdsForDate({
+          timetableDate,
+          collegeId: tCollegeId,
+          branchId: bId,
+          semester: tSem ?? 1,
+          batch: tBatch,
+          sectionName: sec ?? null,
+          slotIds: targetSlotIds,
+        });
+        if (postedSlotIds.length > 0) {
+          res.status(400).json({
+            message:
+              "Cannot edit combined slot(s) because active attendance has already been posted for one or more target sections.",
+            postedSlotIds,
+          });
+          return;
+        }
+      }
+
+      resolvedTargetPlans.push({
+        tCollegeId,
+        cId,
+        bId,
+        tSem: tSem ?? 1,
+        tBatch,
+        targetSections,
+      });
+    }
+
+    let appliedCount = 0;
+    for (const plan of resolvedTargetPlans) {
+      for (const sec of plan.targetSections) {
         for (const tSlotId of targetSlotIds) {
           await recordDailyTimetableChange({
             timetableDate,
-            collegeId: tCollegeId,
-            courseId: cId,
-            branchId: bId,
-            batch: tBatch,
-            semester: tSem ?? 1,
+            collegeId: plan.tCollegeId,
+            courseId: plan.cId,
+            branchId: plan.bId,
+            batch: plan.tBatch,
+            semester: plan.tSem,
             sectionName: sec,
             academicYear: academicYear ?? "",
             timingSlotId: tSlotId,

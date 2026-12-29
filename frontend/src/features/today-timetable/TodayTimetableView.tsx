@@ -101,6 +101,7 @@ type PlannerResponse = {
   ready: boolean;
   missingTiming?: boolean;
   message?: string;
+  semesterDates?: { startDate: string | null; endDate: string | null };
   context: {
     academicYear: string;
     college: string;
@@ -119,6 +120,7 @@ type PlannerResponse = {
     timingTemplateName: string | null;
     planId: number | null;
     versionNo: number | null;
+    publishedAt?: string | null;
   };
   days: string[];
   slotsByDay: Record<
@@ -185,6 +187,7 @@ export type AllBatchesCohort = {
   planner: PlannerResponse;
   overrides: Record<number, PeriodOverride>;
   datesWithActivity: string[];
+  postedAttendanceSlotIds?: number[];
 };
 
 export type ActivityItem = {
@@ -235,6 +238,29 @@ function formatDate(date: Date): string {
   });
 }
 
+function isDateOutsideSemester(
+  dateStr: string,
+  semDates?: { startDate: string | null; endDate: string | null } | null,
+): boolean {
+  if (!semDates) return false;
+  if (semDates.startDate && dateStr < semDates.startDate) return true;
+  if (semDates.endDate && dateStr > semDates.endDate) return true;
+  return false;
+}
+
+function formatSemesterWindow(
+  semDates?: { startDate: string | null; endDate: string | null } | null,
+): string | null {
+  if (!semDates?.startDate && !semDates?.endDate) return null;
+  if (semDates.startDate && semDates.endDate) {
+    return `${formatDate(fromYMD(semDates.startDate))} – ${formatDate(fromYMD(semDates.endDate))}`;
+  }
+  if (semDates.startDate) {
+    return `From ${formatDate(fromYMD(semDates.startDate))}`;
+  }
+  return `Until ${formatDate(fromYMD(semDates.endDate!))}`;
+}
+
 function formatTimeOnly(isoStr: string): string {
   try {
     const d = new Date(isoStr);
@@ -250,8 +276,8 @@ function formatTimeOnly(isoStr: string): string {
 
 /**
  * Calendar Widget:
- * - Past days: clickable (View Only)
- * - Today: clickable (Editable)
+ * - Past days: clickable (Editable if no active attendance posted)
+ * - Today: clickable (Editable if no active attendance posted)
  * - Future days: clickable (Editable)
  */
 function CalendarWidget({
@@ -457,7 +483,7 @@ function ActivityDetailsModal({
                 Today Timetable · Activity & Date Navigator
               </h2>
               <p className="text-xs text-slate-500">
-                Select past days (view-only), today or future dates. Observe previous changes vs master.
+                Select past days, today, or future dates. Observe changes vs master.
               </p>
             </div>
           </div>
@@ -513,7 +539,7 @@ function ActivityDetailsModal({
                   Select Date
                 </h3>
                 <p className="mb-4 text-xs text-slate-500">
-                  Select any previous date to view its timetable history (view-only), or pick today/future dates to adjust faculty assignments.
+                  Select any previous, today, or future date. Slots without active attendance posted can be edited.
                 </p>
                 <CalendarWidget
                   value={selectedDate}
@@ -532,10 +558,10 @@ function ActivityDetailsModal({
                     <div className="text-xs text-indigo-900 space-y-1.5">
                       <p className="font-bold text-sm">Rules & Access Control:</p>
                       <p>
-                        • <strong>Past Days</strong>: View-only. Modifications to past days are locked.
+                        • <strong>Past Days</strong>: Editable for slots without active attendance posted. Slots with posted attendance are locked.
                       </p>
                       <p>
-                        • <strong>Today & Future Days</strong>: Can be modified by authorized personnel (Principal, Vice Principal, HOD, and Super Admin).
+                        • <strong>Today & Future Days</strong>: Can be modified by authorized personnel (unless attendance is already posted for that slot).
                       </p>
                       <p>
                         • <strong>Master Timetable</strong>: Never modified. Used purely as a benchmark for comparison.
@@ -772,6 +798,13 @@ function PeriodEditModal({
   subjects,
   faculty,
   canEdit = true,
+  isAttendancePosted = false,
+  isOutsideSemester = false,
+  semesterDates = null,
+  postedAttendanceSlotIds = [],
+  masterVersionNo = null,
+  masterStatus = null,
+  masterPublishedAt = null,
   onSave,
   onClose,
 }: {
@@ -786,6 +819,13 @@ function PeriodEditModal({
   subjects: PlannerResponse["subjects"];
   faculty: PlannerResponse["faculty"];
   canEdit?: boolean;
+  isAttendancePosted?: boolean;
+  isOutsideSemester?: boolean;
+  semesterDates?: { startDate: string | null; endDate: string | null } | null;
+  postedAttendanceSlotIds?: number[];
+  masterVersionNo?: number | null;
+  masterStatus?: string | null;
+  masterPublishedAt?: string | null;
   onSave: (payload: {
     override: PeriodOverride | null;
     isRevert: boolean;
@@ -812,6 +852,7 @@ function PeriodEditModal({
   }) => void;
   onClose: () => void;
 }) {
+  const effectiveCanEdit = canEdit && !isAttendancePosted && !isOutsideSemester;
   const { filters: academicFilters, masters: academicMasters } = useAcademicContext();
   const [combineBranches, setCombineBranches] = useState(false);
   const [combineCourseId, setCombineCourseId] = useState<number | "">("");
@@ -1328,7 +1369,7 @@ function PeriodEditModal({
   }, [currentOverride, isMasterSplit, masterEntries, masterEntry]);
 
   const handleSave = () => {
-    if (!canEdit) return;
+    if (!effectiveCanEdit) return;
     const fac = faculty.find((f) => f.hrmsEmployeeId === hrmsEmployeeId);
 
     const masterSplitSubjectSummary = isMasterSplit
@@ -1535,7 +1576,7 @@ function PeriodEditModal({
   };
 
   const handleRevert = () => {
-    if (!canEdit) return;
+    if (!effectiveCanEdit) return;
     onSave({
       override: null,
       isRevert: true,
@@ -1577,7 +1618,7 @@ function PeriodEditModal({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {canEdit && (
+            {effectiveCanEdit && (
               <Button
                 type="button"
                 size="sm"
@@ -1612,8 +1653,33 @@ function PeriodEditModal({
 
         {/* Scrollable Body Content */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4">
+          {isOutsideSemester && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+              <Lock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-amber-950">Outside Semester Dates — Slot Locked</p>
+                <p className="text-[11.5px] text-amber-800 mt-0.5">
+                  {formatDate(fromYMD(date))} is outside the configured semester window
+                  {formatSemesterWindow(semesterDates) ? ` (${formatSemesterWindow(semesterDates)})` : ""}. Timetable changes are disabled outside semester dates.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {isAttendancePosted && (
+            <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+              <Lock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-amber-950">Attendance Posted — Slot Locked</p>
+                <p className="text-[11.5px] text-amber-800 mt-0.5">
+                  Active attendance has already been posted for this period on {formatDate(fromYMD(date))}. Subject and faculty changes are disabled to preserve attendance integrity.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Full-width Combine branches / sections studio */}
-          {canEdit && combineBranches && (
+          {effectiveCanEdit && combineBranches && (
             <div className="w-full rounded-xl border border-indigo-200/80 bg-indigo-50/30 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-bold text-indigo-950 flex items-center gap-1.5">
@@ -2060,7 +2126,7 @@ function PeriodEditModal({
           ) : null}
 
           {/* Multi-Period Range Selector (allows editing P7, P8, P9 together) */}
-          {subsequentSlots.length > 1 && canEdit && (
+          {subsequentSlots.length > 1 && effectiveCanEdit && (
             <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2">
@@ -2076,12 +2142,17 @@ function PeriodEditModal({
                 <div className="flex items-center gap-1">
                   {[1, 2, 3].map((count) => {
                     if (subsequentSlots.length < count) return null;
+                    const candidateSlice = subsequentSlots.slice(0, count);
+                    const hasPostedInSlice = candidateSlice.some((s) =>
+                      postedAttendanceSlotIds.includes(s.id),
+                    );
+                    if (hasPostedInSlice) return null;
                     const isCurrent = selectedSlotIds.length === count;
                     return (
                       <button
                         key={count}
                         type="button"
-                        onClick={() => setSelectedSlotIds(subsequentSlots.slice(0, count).map((s) => s.id))}
+                        onClick={() => setSelectedSlotIds(candidateSlice.map((s) => s.id))}
                         className={cn(
                           "rounded-md px-2.5 py-0.5 text-[11px] font-bold transition-all border cursor-pointer",
                           isCurrent
@@ -2100,29 +2171,46 @@ function PeriodEditModal({
                 {subsequentSlots.slice(0, 8).map((cSlot) => {
                   const isSelected = selectedSlotIds.includes(cSlot.id);
                   const isBase = cSlot.id === slot.id;
+                  const cIdx = subsequentSlots.findIndex((s) => s.id === cSlot.id);
+                  const isLockedByAttendance =
+                    postedAttendanceSlotIds.includes(cSlot.id) ||
+                    subsequentSlots
+                      .slice(0, cIdx + 1)
+                      .some((s) => postedAttendanceSlotIds.includes(s.id));
                   return (
                     <button
                       key={cSlot.id}
                       type="button"
+                      disabled={isLockedByAttendance}
+                      title={
+                        isLockedByAttendance
+                          ? "Locked: Active attendance already posted"
+                          : `Select up to ${cSlot.label}`
+                      }
                       onClick={() => {
-                        if (isBase) return;
-                        const clickedIdx = subsequentSlots.findIndex((s) => s.id === cSlot.id);
+                        if (isBase || isLockedByAttendance) return;
                         if (isSelected) {
-                          setSelectedSlotIds(subsequentSlots.slice(0, clickedIdx).map((s) => s.id));
+                          setSelectedSlotIds(subsequentSlots.slice(0, cIdx).map((s) => s.id));
                         } else {
-                          setSelectedSlotIds(subsequentSlots.slice(0, clickedIdx + 1).map((s) => s.id));
+                          setSelectedSlotIds(subsequentSlots.slice(0, cIdx + 1).map((s) => s.id));
                         }
                       }}
                       className={cn(
-                        "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all border cursor-pointer",
-                        isSelected
-                          ? "bg-navy-900 text-white border-navy-900 shadow-xs"
-                          : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50",
+                        "flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition-all border",
+                        isLockedByAttendance
+                          ? "bg-amber-50/70 text-amber-800/70 border-amber-200 cursor-not-allowed opacity-75"
+                          : isSelected
+                          ? "bg-navy-900 text-white border-navy-900 shadow-xs cursor-pointer"
+                          : "bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50 cursor-pointer",
                       )}
                     >
                       <span className="font-bold">{cSlot.label}</span>
                       <span className="text-[10px] opacity-75">({cSlot.startTime})</span>
-                      {isSelected ? <Check className="h-3 w-3 ml-0.5" /> : null}
+                      {isLockedByAttendance ? (
+                        <Lock className="h-3 w-3 ml-0.5 text-amber-600" />
+                      ) : isSelected ? (
+                        <Check className="h-3 w-3 ml-0.5" />
+                      ) : null}
                     </button>
                   );
                 })}
@@ -2152,7 +2240,14 @@ function PeriodEditModal({
                     </div>
                     <div>
                       <h4 className="text-sm font-bold text-slate-800">Actual Period</h4>
-                      <p className="text-[11px] text-slate-500">Master Timetable Baseline</p>
+                      <p className="text-[11px] text-slate-500">
+                        Master Timetable Baseline
+                        {masterVersionNo != null ? ` · v${masterVersionNo}` : ""}
+                        {masterStatus === "superseded" ? " (Previous Version)" : ""}
+                        {masterPublishedAt
+                          ? ` · Published ${formatDate(new Date(masterPublishedAt))}`
+                          : ""}
+                      </p>
                     </div>
                   </div>
                   <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-700 border border-slate-300">
@@ -2303,7 +2398,7 @@ function PeriodEditModal({
                   </span>
                 </div>
 
-                {canEdit ? (
+                {effectiveCanEdit ? (
                   <div className="space-y-3.5">
                     {/* Split Slot Checkbox Banner */}
                     <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-indigo-200/90 bg-indigo-50/70 p-3.5 shadow-2xs">
@@ -2953,8 +3048,16 @@ function PeriodEditModal({
               </div>
 
               <div className="pt-3 border-t border-slate-200/80 text-[11px] text-slate-500">
-                {canEdit ? (
+                {effectiveCanEdit ? (
                   <span>Affects {formatDate(fromYMD(date))} only and will be logged in Activity.</span>
+                ) : isOutsideSemester ? (
+                  <span className="text-amber-700 font-medium">
+                    Locked: Selected date is outside the configured semester dates.
+                  </span>
+                ) : isAttendancePosted ? (
+                  <span className="text-amber-700 font-medium">
+                    Locked: Active attendance is already posted for this period.
+                  </span>
                 ) : (
                   <span className="text-amber-700 font-medium">View only. Changes cannot be made.</span>
                 )}
@@ -2967,7 +3070,7 @@ function PeriodEditModal({
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-slate-200/80 bg-slate-50/90 px-5 sm:px-6 py-3.5 shrink-0">
-          {!combineBranches && canEdit && currentOverride ? (
+          {!combineBranches && effectiveCanEdit && currentOverride ? (
             <button
               type="button"
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 hover:text-rose-900 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
@@ -2990,9 +3093,9 @@ function PeriodEditModal({
               onClick={onClose}
               className="h-9 px-4 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-400 transition-all cursor-pointer shadow-2xs"
             >
-              {canEdit ? "Cancel" : "Close"}
+              {effectiveCanEdit ? "Cancel" : "Close"}
             </button>
-            {canEdit && (
+            {effectiveCanEdit && (
               <button
                 type="button"
                 onClick={handleSave}
@@ -3049,12 +3152,14 @@ function TodayPeriodGrid({
   getMasterCell,
   getOverride,
   isChanged,
+  isAttendancePosted,
   onSlotClick,
 }: {
   slots: PeriodSlotItem[];
   getMasterCell: (slotId: number) => SlotCell | null;
   getOverride: (slotId: number) => PeriodOverride | null;
   isChanged: (slotId: number) => boolean;
+  isAttendancePosted?: (slotId: number) => boolean;
   onSlotClick: (
     slot: { id: number; label: string; startTime: string; endTime: string },
     masterCell: SlotCell | null,
@@ -3115,6 +3220,7 @@ function TodayPeriodGrid({
             const isMultiBatch = masterEntries.length > 1;
             const override = getOverride(slot.id);
             const changed = isChanged(slot.id);
+            const attendancePosted = Boolean(isAttendancePosted?.(slot.id));
 
             const displaySubjectName =
               override?.customLabel ||
@@ -3259,7 +3365,11 @@ function TodayPeriodGrid({
                     ? "border-rose-300 bg-rose-50/60 hover:border-rose-400 hover:shadow-md ring-1 ring-rose-200/80"
                     : "border-slate-200/90 bg-white hover:border-indigo-400 hover:shadow-md"
                 )}
-                title={`Click to view comparison and details for ${slot.label}`}
+                title={
+                  attendancePosted
+                    ? `${slot.label}: Attendance posted — locked (click to view)`
+                    : `Click to view comparison and details for ${slot.label}`
+                }
               >
                 {!hasContent ? (
                   <div className="flex flex-col items-center justify-center h-full w-full my-auto text-center">
@@ -3352,8 +3462,13 @@ function TodayPeriodGrid({
                 )}
 
                 {/* Bottom row: status indicator */}
-                <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-slate-100/80">
-                  {changed ? (
+                <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-slate-100/80 gap-1">
+                  {attendancePosted ? (
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.2 text-[9px] font-bold text-amber-800 border border-amber-200">
+                      <Lock className="h-2.5 w-2.5" />
+                      <span>Attendance Posted</span>
+                    </span>
+                  ) : changed ? (
                     <span className="inline-flex items-center gap-1 rounded bg-rose-100 px-1.5 py-0.2 text-[9px] font-extrabold text-rose-700 border border-rose-200">
                       <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
                       <span>{override?.isSplit ? "Split · Changed" : isMultiBatch ? "Single · Changed" : "Changed"}</span>
@@ -3371,12 +3486,16 @@ function TodayPeriodGrid({
                   ) : (
                     <span className="text-[9px] text-slate-400">Available</span>
                   )}
-                  <Edit2
-                    className={cn(
-                      "h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity",
-                      changed ? "text-rose-600" : "text-indigo-600"
-                    )}
-                  />
+                  {attendancePosted ? (
+                    <Lock className="h-3 w-3 text-amber-600 shrink-0" />
+                  ) : (
+                    <Edit2
+                      className={cn(
+                        "h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity shrink-0",
+                        changed ? "text-rose-600" : "text-indigo-600"
+                      )}
+                    />
+                  )}
                 </div>
               </button>
             );
@@ -3401,6 +3520,7 @@ function TodayPeriodGrid({
             const isMultiBatch = masterEntries.length > 1;
             const override = getOverride(slot.id);
             const changed = isChanged(slot.id);
+            const attendancePosted = Boolean(isAttendancePosted?.(slot.id));
 
             const displaySubjectName =
               override?.customLabel ||
@@ -3594,7 +3714,12 @@ function TodayPeriodGrid({
                 </div>
 
                 <div className="flex items-center justify-between mt-2 pt-1 border-t border-slate-100">
-                  {changed ? (
+                  {attendancePosted ? (
+                    <span className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-800">
+                      <Lock className="h-2.5 w-2.5 text-amber-600" />
+                      <span>Attendance Posted</span>
+                    </span>
+                  ) : changed ? (
                     <span className="inline-flex items-center gap-1 text-[9px] font-extrabold text-rose-700">
                       <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse" />
                       <span>{override?.isSplit ? "Split · Changed" : isMultiBatch ? "Single · Changed" : "Changed"}</span>
@@ -3612,7 +3737,11 @@ function TodayPeriodGrid({
                   ) : (
                     <span className="text-[9px] text-slate-400">Available</span>
                   )}
-                  <Edit2 className="h-3 w-3 text-slate-400" />
+                  {attendancePosted ? (
+                    <Lock className="h-3 w-3 text-amber-600" />
+                  ) : (
+                    <Edit2 className="h-3 w-3 text-slate-400" />
+                  )}
                 </div>
               </button>
             );
@@ -3684,6 +3813,10 @@ export function TodayTimetableView() {
 
   // Overrides for the currently selected date: slotId -> PeriodOverride
   const [overrides, setOverrides] = useState<Record<number, PeriodOverride>>({});
+  // Slot IDs that already have active attendance posted on the selected date
+  const [postedAttendanceSlotIds, setPostedAttendanceSlotIds] = useState<number[]>([]);
+  // Error feedback when saving a slot override fails (e.g. active attendance posted)
+  const [saveError, setSaveError] = useState<string | null>(null);
   // List of all dates that have activity
   const [datesWithActivity, setDatesWithActivity] = useState<string[]>([]);
   // Full activity list for observing previous details
@@ -3738,14 +3871,11 @@ export function TodayTimetableView() {
   }, [selectedDate]);
 
   // Date rules:
-  // - isPastDate: selected date is before today -> VIEW ONLY!
-  // - isTodayDate or isFutureDate: present and future -> can change!
+  // - isPastDate: selected date is before today -> editable for slots without active attendance posted
+  // - isTodayDate or isFutureDate: present and future -> can change (unless attendance is posted)!
   const isPastDate = selectedDate < toYMD(today);
   const isTodayDate = selectedDate === toYMD(today);
   const isFutureDate = selectedDate > toYMD(today);
-
-  // Only allowed to edit if user is authorized AND date is today or future!
-  const canEditCurrentView = canChangeTimetable && !isPastDate;
 
   // Auto-resolve required filters so timetable displays by default on initial loading
   useEffect(() => {
@@ -3864,6 +3994,12 @@ export function TodayTimetableView() {
       : masters.branches.find((b) => b.id === filters.branchId) ?? null;
   const needsSection = Boolean(selectedBranch?.hasSections);
   const isAllBatchesMode = filters.batch === "all";
+  // Authorized users can edit past, today, and future slots unless active attendance is posted or outside semester dates
+  const isSingleOutsideSemester =
+    !isAllBatchesMode &&
+    Boolean(planner?.ready) &&
+    isDateOutsideSemester(selectedDate, planner?.semesterDates);
+  const canEditCurrentView = canChangeTimetable && !isSingleOutsideSemester;
   const filtersComplete =
     Boolean(filters.academicYear) &&
     (isAllBatchesMode ||
@@ -3937,8 +4073,10 @@ export function TodayTimetableView() {
     p.set("academicYear", filters.academicYear);
     if (filters.year !== "all") p.set("year", String(filters.year));
     if (filters.section !== "all") p.set("section", filters.section);
+    p.set("effectiveDate", selectedDate);
+    p.set("preferPublished", "true");
     return "?" + p.toString();
-  }, [filters, filtersComplete, isAllBatchesMode]);
+  }, [filters, filtersComplete, isAllBatchesMode, selectedDate]);
 
   // Load master timetable planner (purely for comparison baseline!)
   const loadPlanner = useCallback(async () => {
@@ -3980,6 +4118,9 @@ export function TodayTimetableView() {
       if (res.ok) {
         const json = await res.json();
         setOverrides(json.overrides || {});
+        setPostedAttendanceSlotIds(
+          Array.isArray(json.postedAttendanceSlotIds) ? json.postedAttendanceSlotIds : [],
+        );
         if (Array.isArray(json.datesWithActivity)) {
           setDatesWithActivity(json.datesWithActivity);
         }
@@ -4167,7 +4308,7 @@ export function TodayTimetableView() {
     : null;
 
 
-  // Handle saving an edit for a period (Today or Future date only)
+  // Handle saving an edit for a period (past, today, or future if no active attendance is posted)
   const handleSavePeriod = async (payload: {
     override: PeriodOverride | null;
     isRevert: boolean;
@@ -4192,7 +4333,18 @@ export function TodayTimetableView() {
     combineRangeSlotIds?: number[];
     class2DayEntries?: Record<number, CombineSlotEntryPreview>;
   }) => {
-    if (!editingSlot || isPastDate || !canChangeTimetable) return;
+    if (!editingSlot || !canChangeTimetable) return;
+    const activeSemDates = editingSlot.cohort
+      ? editingSlot.cohort.planner?.semesterDates
+      : planner?.semesterDates;
+    if (isDateOutsideSemester(selectedDate, activeSemDates)) {
+      const win = formatSemesterWindow(activeSemDates);
+      setSaveError(
+        `Cannot edit timetable for ${formatDate(fromYMD(selectedDate))} because it is outside the configured semester dates${win ? ` (${win})` : ""}.`,
+      );
+      return;
+    }
+    setSaveError(null);
     const { slot, masterCell, masterEntry, cohort } = editingSlot;
 
     const newOverride = payload.override;
@@ -4257,13 +4409,17 @@ export function TodayTimetableView() {
             changeType: src?.isSplit ? "SPLIT_SLOT" : "PERIOD_CHANGE",
           };
 
-          await apiFetch("/today-timetable/override", {
+          const ovRes = await apiFetch("/today-timetable/override", {
             method: "POST",
             body: JSON.stringify(slotBody),
           });
+          if (!ovRes.ok) {
+            const errJson = await ovRes.json().catch(() => null);
+            throw new Error(errJson?.message || `Failed to save override (${ovRes.status})`);
+          }
 
           if (payload.combinedTargets && payload.combinedTargets.length > 0) {
-            await apiFetch("/today-timetable/combine-override", {
+            const combRes = await apiFetch("/today-timetable/combine-override", {
               method: "POST",
               body: JSON.stringify({
                 ...slotBody,
@@ -4279,6 +4435,10 @@ export function TodayTimetableView() {
                 sourceSection: targetSection,
               }),
             });
+            if (!combRes.ok) {
+              const errJson = await combRes.json().catch(() => null);
+              throw new Error(errJson?.message || `Failed to save combined override (${combRes.status})`);
+            }
           }
         }
 
@@ -4289,6 +4449,12 @@ export function TodayTimetableView() {
         }
       } catch (e) {
         console.error("Failed to combine timetable range:", e);
+        setSaveError(e instanceof Error ? e.message : "Failed to save timetable change.");
+        if (isAllBatchesMode) {
+          void loadAllBatches();
+        } else {
+          void loadDailyOverridesAndActivities();
+        }
       }
       return;
     }
@@ -4423,8 +4589,21 @@ export function TodayTimetableView() {
         body: JSON.stringify(body),
       });
 
-      if (res.ok && payload.combinedTargets && payload.combinedTargets.length > 0) {
-        await apiFetch("/today-timetable/combine-override", {
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        setSaveError(
+          errJson?.message || "Failed to update slot. Active attendance may already be posted.",
+        );
+        if (isAllBatchesMode) {
+          void loadAllBatches();
+        } else {
+          void loadDailyOverridesAndActivities();
+        }
+        return;
+      }
+
+      if (payload.combinedTargets && payload.combinedTargets.length > 0) {
+        const combRes = await apiFetch("/today-timetable/combine-override", {
           method: "POST",
           body: JSON.stringify({
             ...body,
@@ -4440,17 +4619,28 @@ export function TodayTimetableView() {
             sourceSection: targetSection,
           }),
         });
+        if (!combRes.ok) {
+          const errJson = await combRes.json().catch(() => null);
+          setSaveError(
+            errJson?.message ||
+              "Source slot saved, but combined target update failed (attendance may be posted).",
+          );
+        }
       }
 
-      if (res.ok) {
-        if (isAllBatchesMode) {
-          void loadAllBatches();
-        } else {
-          void loadDailyOverridesAndActivities();
-        }
+      if (isAllBatchesMode) {
+        void loadAllBatches();
+      } else {
+        void loadDailyOverridesAndActivities();
       }
     } catch (e) {
       console.error("Failed to save override to backend:", e);
+      setSaveError(e instanceof Error ? e.message : "Failed to save override to backend.");
+      if (isAllBatchesMode) {
+        void loadAllBatches();
+      } else {
+        void loadDailyOverridesAndActivities();
+      }
     }
   };
 
@@ -4502,7 +4692,7 @@ export function TodayTimetableView() {
 
       {/* Role Access Policy Notice */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canChangeTimetable ? (
             <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md border border-emerald-200">
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -4514,8 +4704,33 @@ export function TodayTimetableView() {
               <span>View Only: Editing requires &apos;Edit Today Timetable&apos; permission</span>
             </span>
           )}
+          {isPastDate && canChangeTimetable && (
+            <span className="inline-flex items-center gap-1 font-semibold text-indigo-700 bg-indigo-50 px-2 py-1 rounded-md border border-indigo-200">
+              <Info className="h-3.5 w-3.5" />
+              <span>Past Date: Slots without active attendance posted can be edited</span>
+            </span>
+          )}
         </div>
       </div>
+
+      {saveError && (
+        <Card className="mb-4 border-rose-200 bg-rose-50">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+              <p className="text-sm font-semibold text-rose-800">{saveError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSaveError(null)}
+              className="rounded p-1 text-rose-500 hover:bg-rose-100"
+              aria-label="Dismiss error"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </Card>
+      )}
 
       {/* Semester Switcher Tabs (All Semesters, 1-1, 1-2, 2-1, 2-2, etc.) */}
       {semesterPills.length > 0 && (
@@ -4611,6 +4826,38 @@ export function TodayTimetableView() {
                   <span>Auto-filtered by Student List</span>
                 </span>
               ) : null}
+              {!isAllBatchesMode && planner?.ready && planner.context.versionNo != null && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold border",
+                    planner.context.status === "superseded"
+                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                      : "bg-emerald-50 text-emerald-700 border-emerald-200",
+                  )}
+                  title={
+                    planner.context.publishedAt
+                      ? `Published on ${formatDate(new Date(planner.context.publishedAt))}`
+                      : undefined
+                  }
+                >
+                  <span>
+                    Master v{planner.context.versionNo}
+                    {planner.context.status === "superseded" ? " · Previous" : ""}
+                  </span>
+                </span>
+              )}
+              {!isAllBatchesMode && planner?.ready && formatSemesterWindow(planner.semesterDates) && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border",
+                    isSingleOutsideSemester
+                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                      : "bg-slate-100 text-slate-700 border-slate-200",
+                  )}
+                >
+                  <span>Sem: {formatSemesterWindow(planner.semesterDates)}</span>
+                </span>
+              )}
             </div>
             <p className="mt-0.5 text-sm font-semibold text-navy-900">
               {isAllBatchesMode ? (
@@ -4677,6 +4924,12 @@ export function TodayTimetableView() {
                 Red: Changed from Master Timetable
               </span>
             </div>
+            <div className="flex items-center gap-1.5">
+              <Lock className="h-3.5 w-3.5 text-amber-600" />
+              <span className="font-semibold text-amber-800">
+                Locked: Attendance Posted (Cannot Edit)
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 text-slate-500">
@@ -4693,6 +4946,19 @@ export function TodayTimetableView() {
             <AlertCircle className="h-4 w-4 text-amber-600" />
             <p className="text-sm font-semibold text-amber-800">
               Sunday — No classes scheduled in the master timetable.
+            </p>
+          </div>
+        </Card>
+      )}
+
+      {/* Outside Semester Dates banner (Single Batch Mode) */}
+      {filtersComplete && isSingleOutsideSemester && (
+        <Card className="border-amber-300 bg-amber-50 mb-4">
+          <div className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+            <p className="text-sm font-semibold text-amber-900">
+              Outside Semester Dates ({formatSemesterWindow(planner?.semesterDates)}) —{" "}
+              {formatDate(fromYMD(selectedDate))} falls outside this semester&apos;s start/end dates. Editing is locked.
             </p>
           </div>
         </Card>
@@ -4725,6 +4991,11 @@ export function TodayTimetableView() {
                 (slot) => slot.isActive !== false,
               );
               const isCohortDayOff = !isSunday && cohortSlots.length === 0;
+              const cohortSemWindow = formatSemesterWindow(cohort.planner?.semesterDates);
+              const cohortOutsideSem = isDateOutsideSemester(
+                selectedDate,
+                cohort.planner?.semesterDates,
+              );
 
               return (
                 <div
@@ -4762,14 +5033,46 @@ export function TodayTimetableView() {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {cohortSemWindow && (
+                        <span
+                          className={cn(
+                            "rounded-md px-2 py-0.5 text-[11px] font-semibold border",
+                            cohortOutsideSem
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-slate-50 text-slate-600 border-slate-200",
+                          )}
+                        >
+                          Sem: {cohortSemWindow}
+                        </span>
+                      )}
+                      {cohortOutsideSem && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900 border border-amber-300">
+                          <Lock className="h-3 w-3 text-amber-700" />
+                          <span>Outside Semester Dates</span>
+                        </span>
+                      )}
                       <span className="text-xs text-slate-500 font-medium">
                         {cohortSlots.length} Slots
                       </span>
-                      <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 border border-emerald-200">
-                        {cohort.planner.context.status === "published"
-                          ? "Published Master"
-                          : "Master Plan"}
+                      <span
+                        className={cn(
+                          "rounded-md px-2 py-0.5 text-[11px] font-bold border",
+                          cohort.planner.context.status === "superseded"
+                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200",
+                        )}
+                        title={
+                          cohort.planner.context.publishedAt
+                            ? `Published on ${formatDate(new Date(cohort.planner.context.publishedAt))}`
+                            : undefined
+                        }
+                      >
+                        {cohort.planner.context.status === "superseded"
+                          ? `Master v${cohort.planner.context.versionNo ?? 1} (Previous)`
+                          : cohort.planner.context.status === "published"
+                            ? `Published Master${cohort.planner.context.versionNo != null ? ` v${cohort.planner.context.versionNo}` : ""}`
+                            : "Master Plan"}
                       </span>
                     </div>
                   </div>
@@ -4788,6 +5091,9 @@ export function TodayTimetableView() {
                       getMasterCell={(slotId) => getCohortMasterCell(cohort, slotId)}
                       getOverride={(slotId) => cohort.overrides?.[slotId] ?? null}
                       isChanged={(slotId) => isCohortPeriodChanged(cohort, slotId)}
+                      isAttendancePosted={(slotId) =>
+                        (cohort.postedAttendanceSlotIds ?? []).includes(slotId)
+                      }
                       onSlotClick={(slot, masterCell, masterEntry) =>
                         setEditingSlot({ slot, masterCell, masterEntry, cohort })
                       }
@@ -4832,6 +5138,7 @@ export function TodayTimetableView() {
                   getMasterCell={(slotId) => getSingleMasterCell(slotId)}
                   getOverride={(slotId) => overrides[slotId] ?? null}
                   isChanged={(slotId) => isPeriodChanged(slotId)}
+                  isAttendancePosted={(slotId) => postedAttendanceSlotIds.includes(slotId)}
                   onSlotClick={(slot, masterCell, masterEntry) => setEditingSlot({ slot, masterCell, masterEntry })}
                 />
               )}
@@ -4960,6 +5267,42 @@ export function TodayTimetableView() {
               : planner?.faculty || []
           }
           canEdit={canEditCurrentView}
+          isAttendancePosted={
+            editingSlot.cohort
+              ? (editingSlot.cohort.postedAttendanceSlotIds ?? []).includes(editingSlot.slot.id)
+              : postedAttendanceSlotIds.includes(editingSlot.slot.id)
+          }
+          isOutsideSemester={isDateOutsideSemester(
+            selectedDate,
+            editingSlot.cohort
+              ? editingSlot.cohort.planner?.semesterDates
+              : planner?.semesterDates,
+          )}
+          semesterDates={
+            editingSlot.cohort
+              ? editingSlot.cohort.planner?.semesterDates ?? null
+              : planner?.semesterDates ?? null
+          }
+          postedAttendanceSlotIds={
+            editingSlot.cohort
+              ? editingSlot.cohort.postedAttendanceSlotIds ?? []
+              : postedAttendanceSlotIds
+          }
+          masterVersionNo={
+            editingSlot.cohort
+              ? editingSlot.cohort.planner.context.versionNo
+              : planner?.context.versionNo ?? null
+          }
+          masterStatus={
+            editingSlot.cohort
+              ? editingSlot.cohort.planner.context.status
+              : planner?.context.status ?? null
+          }
+          masterPublishedAt={
+            editingSlot.cohort
+              ? editingSlot.cohort.planner.context.publishedAt ?? null
+              : planner?.context.publishedAt ?? null
+          }
           onSave={handleSavePeriod}
           onClose={() => setEditingSlot(null)}
         />
