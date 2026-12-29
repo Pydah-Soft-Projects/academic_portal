@@ -1641,7 +1641,7 @@ function isPublishedPlanActiveAndOverlapping(
 export async function validatePlanAssignments(
   plan: PlanRow,
   entries: EntryRow[],
-  options?: { requireComplete?: boolean },
+  options?: { requireComplete?: boolean; ignoreSamePeriodPlanIds?: number[] },
 ) {
   const requireComplete = options?.requireComplete ?? false;
   const warnings: string[] = [];
@@ -2205,8 +2205,16 @@ export async function validatePlanAssignments(
     }
 
     // Format cross-plan clashes
+    const ignoreSamePeriodSet = new Set(options?.ignoreSamePeriodPlanIds ?? []);
     const clashMessages = new Set<string>();
     for (const { other, local, isParallel, isPendingDraftSwap, swapDraftPlanId } of rawCrossClashes) {
+      if (
+        ignoreSamePeriodSet.has(Number(other.other_plan_id)) &&
+        String(local.startTime).slice(0, 5) === String(other.slot_start).slice(0, 5) &&
+        String(local.endTime).slice(0, 5) === String(other.slot_end).slice(0, 5)
+      ) {
+        continue;
+      }
       const staff = staffMap.get(other.faculty_staff_link_id);
       const facName = staff?.display_name || `Faculty #${other.faculty_staff_link_id}`;
       const facCode = staff?.employee_code || staff?.hrms_employee_id || "";
@@ -2803,6 +2811,7 @@ export async function publishTimetablePlan(
     force?: boolean;
     reasonCategory?: string | null;
     remarks?: string | null;
+    ignoreSamePeriodPlanIds?: number[];
   },
 ) {
   await ensureSandboxColumn();
@@ -2839,6 +2848,7 @@ export async function publishTimetablePlan(
       }
     : await validatePlanAssignments(plan, entries, {
         requireComplete: true,
+        ignoreSamePeriodPlanIds: options?.ignoreSamePeriodPlanIds,
       });
   if (!isSandboxPlan && review.unchanged) {
     const err = new Error(
@@ -6958,7 +6968,7 @@ export async function previewSandboxPublishToMaster(input: {
           const s2Start = parseMin(s2.startTime);
           const s2End = parseMin(s2.endTime);
 
-          if (s2Start < s1End && s1Start < s2End) {
+          if (s2Start < s1End && s1Start < s2End && (s1Start !== s2Start || s1End !== s2End)) {
             const staff = staffMap.get(Number(e1.faculty_staff_link_id));
             const dayLabel = DAY_CODE_TO_LABEL[e1.day_of_week] ?? e1.day_of_week;
             sandboxBatchClashDetails.push({
@@ -7136,6 +7146,7 @@ export async function publishSandboxToMaster(input: {
         force: Boolean(input.force),
         reasonCategory: "sandbox_publish",
         remarks: "Published from Timetable Sandbox",
+        ignoreSamePeriodPlanIds: results.map((r) => r.masterPlanId),
       });
       finalStatus = pubResult.status;
       finalVersion = pubResult.versionNo;

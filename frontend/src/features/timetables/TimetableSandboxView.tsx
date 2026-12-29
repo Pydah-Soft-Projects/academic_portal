@@ -310,6 +310,16 @@ function parseMinutes(t: string | undefined | null): number {
   return (Number(parts[0]) || 0) * 60 + (Number(parts[1]) || 0);
 }
 
+/**
+ * Returns true only when two time ranges partially overlap (different period boundaries).
+ * Exact same period (startA === startB && endA === endB) is allowed in Sandbox
+ * for shared/combined faculty assignments across sections or courses.
+ */
+function isPartialTimeOverlap(startA: number, endA: number, startB: number, endB: number): boolean {
+  if (startA === startB && endA === endB) return false;
+  return startA < endB && startB < endA;
+}
+
 function formatIstDateTime(value: string | Date | null | undefined): string {
   if (!value) return "—";
   let date: Date;
@@ -721,7 +731,7 @@ export function TimetableSandboxView() {
             if (!slotB) continue;
             const startB = parseMinutes(slotB.startTime);
             const endB = parseMinutes(slotB.endTime);
-            if (startA < endB && startB < endA) {
+            if (isPartialTimeOverlap(startA, endA, startB, endB)) {
               const cellKey = `${tA.key}|${a.dayOfWeek}|${a.timingSlotId}`;
               const list = map.get(cellKey) ?? [];
               list.push({
@@ -784,7 +794,7 @@ export function TimetableSandboxView() {
             if (!slotB) continue;
             const startB = parseMinutes(slotB.startTime);
             const endB = parseMinutes(slotB.endTime);
-            if (startA < endB && startB < endA) {
+            if (isPartialTimeOverlap(startA, endA, startB, endB)) {
               const pairId = `${tA.key}|${a.dayOfWeek}|${a.timingSlotId}__${tB.key}|${b.timingSlotId}|${a.hrmsEmployeeId}`;
               if (seenPairs.has(pairId)) continue;
               seenPairs.add(pairId);
@@ -861,7 +871,7 @@ export function TimetableSandboxView() {
         if (b.dayOfWeek !== editingCell.dayOfWeek || b.hrmsEmployeeId !== slotHrmsId) continue;
         const slotB = slotMapB.get(b.timingSlotId);
         if (!slotB) continue;
-        if (startA < parseMinutes(slotB.endTime) && parseMinutes(slotB.startTime) < endA) {
+        if (isPartialTimeOverlap(startA, endA, parseMinutes(slotB.startTime), parseMinutes(slotB.endTime))) {
           overlaps.push({
             otherKey: tB.key,
             otherLabel: targetLabel(tB),
