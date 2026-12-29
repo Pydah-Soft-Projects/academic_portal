@@ -562,7 +562,7 @@ export async function listPublishedPlanIds(filters: {
   facultyStaffLinkId?: number;
   includeFacultyStaffLinkId?: number;
 }) {
-  const where = ["status = 'published'"];
+  const where = ["status = 'published'", "COALESCE(is_sandbox, 0) = 0"];
   const params: unknown[] = [];
 
   const targetPlanId = filters.planId ?? filters.publishedTimetablePlanId;

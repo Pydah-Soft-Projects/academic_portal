@@ -3280,7 +3280,11 @@ function TodayPeriodGrid({
                   type="button"
                   onClick={() => onSlotClick(slot, masterCell, masterEntry)}
                   className="group relative flex flex-col justify-between rounded-xl border border-purple-200 bg-purple-50/50 p-2.5 text-left min-h-[110px] shadow-2xs hover:shadow-md hover:border-purple-300 transition-all cursor-pointer"
-                  title={`Click to view details for ${slot.label}`}
+                  title={
+                    attendancePosted
+                      ? `${slot.label}: Attendance posted — locked (click to view)`
+                      : `Click to view details for ${slot.label}`
+                  }
                 >
                   <div>
                     <span className="text-xs font-bold uppercase text-purple-900 block truncate" title={masterEntry?.customLabel || "Special"}>
@@ -3295,9 +3299,20 @@ function TodayPeriodGrid({
                       {masterEntry.facultyName}
                     </span>
                   )}
-                  <div className="flex items-center justify-between mt-auto pt-1 border-t border-purple-100/60">
-                    <span className="text-[9px] font-semibold text-purple-700">Special</span>
-                    <Edit2 className="h-3 w-3 text-purple-400 opacity-0 group-hover:opacity-100 transition-opacity" />
+                  <div className="flex items-center justify-between mt-auto pt-1 border-t border-purple-100/60 gap-1">
+                    {attendancePosted ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.2 text-[9px] font-bold text-amber-800 border border-amber-200">
+                        <Lock className="h-2.5 w-2.5" />
+                        <span>Attendance Posted</span>
+                      </span>
+                    ) : (
+                      <span className="text-[9px] font-semibold text-purple-700">Special</span>
+                    )}
+                    {attendancePosted ? (
+                      <Lock className="h-3 w-3 text-amber-600 shrink-0" />
+                    ) : (
+                      <Edit2 className="h-3 w-3 text-purple-400 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+                    )}
                   </div>
                 </button>
               );

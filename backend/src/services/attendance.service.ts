@@ -110,6 +110,81 @@ function asTime(value: string | null | undefined) {
   return String(value).slice(0, 5);
 }
 
+/**
+ * Deduplicate class sessions that represent the same period slot on the same date
+ * (e.g. when a superseded plan has a posted session and a newer published plan
+ * generated a pending session for the same period).
+ * Prefers posted sessions (post_id != null / status = 'posted'), then published plans.
+ */
+function deduplicateDaySessionsBySlot<
+  T extends {
+    id?: number;
+    session_id?: number;
+    session_date?: string | Date | null;
+    college_id?: number | null;
+    course_id?: number | null;
+    branch_id?: number | null;
+    year_of_study?: number | null;
+    semester_number?: number | null;
+    section_name?: string | null;
+    start_time?: string | null;
+    end_time?: string | null;
+    slot_label?: string | null;
+    batch_label?: string | null;
+    status?: string | null;
+    post_id?: number | null;
+    plan_status?: string | null;
+  },
+>(rows: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const row of rows) {
+    const datePart = row.session_date
+      ? row.session_date instanceof Date
+        ? row.session_date.toISOString().slice(0, 10)
+        : String(row.session_date).slice(0, 10)
+      : "";
+    const key = [
+      datePart,
+      row.college_id ?? "",
+      row.course_id ?? "",
+      row.branch_id ?? "",
+      row.year_of_study ?? "",
+      row.semester_number ?? "",
+      (row.section_name || "").trim().toLowerCase(),
+      (row.start_time || "").slice(0, 5),
+      (row.end_time || "").slice(0, 5),
+      (row.slot_label || "").trim().toLowerCase(),
+      (row.batch_label || "").trim().toLowerCase(),
+    ].join("|");
+
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, row);
+      continue;
+    }
+
+    const rowPosted = Boolean(row.post_id) || row.status === "posted";
+    const existingPosted = Boolean(existing.post_id) || existing.status === "posted";
+
+    if (rowPosted && !existingPosted) {
+      map.set(key, row);
+    } else if (rowPosted === existingPosted) {
+      const rowPub = row.plan_status === "published";
+      const existingPub = existing.plan_status === "published";
+      if (rowPub && !existingPub) {
+        map.set(key, row);
+      } else if (rowPub === existingPub) {
+        const rowId = Number(row.id ?? row.session_id ?? 0);
+        const existingId = Number(existing.id ?? existing.session_id ?? 0);
+        if (rowId > existingId) {
+          map.set(key, row);
+        }
+      }
+    }
+  }
+  return Array.from(map.values());
+}
+
 export type AttendanceListFilters = {
   date?: string;
   startDate?: string;
@@ -349,8 +424,8 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
   }
 
   const where = [
-    "cs.status <> 'cancelled'",
-    "(p.status = 'published' OR ap.id IS NOT NULL)",
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
+    "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
   ];
   const params: unknown[] = [];
 
@@ -467,6 +542,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
       COALESCE(cs.student_ids, te.student_ids) AS student_ids,
       COALESCE(cs.student_count, te.student_count) AS student_count,
       ts.label AS slot_label,
+      p.status AS plan_status,
       cs.status,
       ap.id AS post_id,
       ap.present_count,
@@ -538,18 +614,18 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
     filters.currentStaffLinkId !== undefined
       ? filters.currentStaffLinkId
       : filters.facultyStaffLinkId ?? filters.includeFacultyStaffLinkId;
-  const rawSessions = rows
-    .filter((row) => {
-      const semRange = semesterDateRanges.get(Number(row.plan_id));
-      if (semRange?.startDate && semRange?.endDate) {
-        const sessionDateStr = String(row.session_date || date).slice(0, 10);
-        if (sessionDateStr < semRange.startDate || sessionDateStr > semRange.endDate) {
-          return false;
-        }
+  const filteredRows = rows.filter((row) => {
+    const semRange = semesterDateRanges.get(Number(row.plan_id));
+    if (semRange?.startDate && semRange?.endDate) {
+      const sessionDateStr = String(row.session_date || date).slice(0, 10);
+      if (sessionDateStr < semRange.startDate || sessionDateStr > semRange.endDate) {
+        return false;
       }
-      return true;
-    })
-    .map((row) => {
+    }
+    return true;
+  });
+
+  const rawSessions = deduplicateDaySessionsBySlot(filteredRows).map((row) => {
       const holiday = holidays.some((item) =>
         holidayAppliesToScope(item, holidayScopeFromRow(row)),
       );
@@ -701,6 +777,7 @@ async function loadSessionContext(sessionId: number) {
       COALESCE(cs.student_ids, te.student_ids) AS student_ids,
       COALESCE(cs.student_count, te.student_count) AS student_count,
       ts.label AS slot_label,
+      p.status AS plan_status,
       cs.status,
       ap.id AS post_id,
       ap.present_count,
@@ -963,6 +1040,7 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
       COALESCE(cs.student_ids, te.student_ids) AS student_ids,
       COALESCE(cs.student_count, te.student_count) AS student_count,
       ts.label AS slot_label,
+      p.status AS plan_status,
       cs.status,
       ap.id AS post_id,
       ap.present_count,
@@ -1710,8 +1788,8 @@ export async function getDailyAttendanceAnalytics(filters: {
 
   const where = [
     "cs.session_date = ?",
-    "cs.status <> 'cancelled'",
-    "(p.status = 'published' OR ap.id IS NOT NULL)",
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
+    "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
   ];
   const params: unknown[] = [date];
 
@@ -1774,6 +1852,8 @@ export async function getDailyAttendanceAnalytics(filters: {
       sl.display_name AS faculty_name,
       cs.room_label,
       COALESCE(ts.label, CONCAT('P', cs.period_slot_id)) AS slot_label,
+      cs.batch_label,
+      p.status AS plan_status,
       cs.status,
       ap.id AS post_id,
       ap.present_count,
@@ -1803,13 +1883,15 @@ export async function getDailyAttendanceAnalytics(filters: {
         ? availableSections[0]
         : null;
 
-  const sectionSessions = activeSection
+  const rawSectionSessions = activeSection
     ? allDaySessions.filter(
         (r) =>
           (r.section_name || "").trim().toLowerCase() ===
           activeSection.trim().toLowerCase(),
       )
     : allDaySessions;
+
+  const sectionSessions = deduplicateDaySessionsBySlot(rawSectionSessions);
 
   // Load roster students
   const students = await loadScopeStudents({
@@ -2133,8 +2215,8 @@ export async function getWeeklyAttendanceAnalytics(filters: {
   const where = [
     "cs.session_date >= ?",
     "cs.session_date <= ?",
-    "cs.status <> 'cancelled'",
-    "(p.status = 'published' OR ap.id IS NOT NULL)",
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
+    "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
   ];
   const params: unknown[] = [startDate, endDate];
 
@@ -2197,6 +2279,8 @@ export async function getWeeklyAttendanceAnalytics(filters: {
       sl.display_name AS faculty_name,
       cs.room_label,
       COALESCE(ts.label, CONCAT('P', cs.period_slot_id)) AS slot_label,
+      cs.batch_label,
+      p.status AS plan_status,
       cs.status,
       ap.id AS post_id,
       ap.present_count,
@@ -3204,8 +3288,8 @@ export async function getSlotsAttendanceSummary(filters: {
   // 3. Query class sessions on the date
   const where = [
     "cs.session_date = ?",
-    "cs.status <> 'cancelled'",
-    "(p.status = 'published' OR ap.id IS NOT NULL)",
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
+    "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
   ];
   const params: unknown[] = [date];
 
@@ -3255,6 +3339,8 @@ export async function getSlotsAttendanceSummary(filters: {
     start_time: string | null;
     end_time: string | null;
     slot_label: string;
+    batch_label: string | null;
+    plan_status: string | null;
     subject_code: string | null;
     subject_name: string | null;
     faculty_name: string | null;
@@ -3266,7 +3352,7 @@ export async function getSlotsAttendanceSummary(filters: {
     leave_count: number | null;
   };
 
-  const sessions = await queryAcademic<SessionRow[]>(`
+  const rawSessions = await queryAcademic<SessionRow[]>(`
     SELECT 
       cs.id as session_id,
       cs.college_id,
@@ -3278,6 +3364,8 @@ export async function getSlotsAttendanceSummary(filters: {
       cs.start_time,
       cs.end_time,
       COALESCE(ts.label, CONCAT('P', cs.period_slot_id)) as slot_label,
+      cs.batch_label,
+      p.status as plan_status,
       cs.subject_code,
       cs.subject_name,
       sl.display_name as faculty_name,
@@ -3295,6 +3383,8 @@ export async function getSlotsAttendanceSummary(filters: {
     WHERE ${where.join(" AND ")}
     ORDER BY cs.college_id, p.course_id, cs.branch_id, p.year_of_study, cs.start_time, cs.id
   `, params);
+
+  const sessions = deduplicateDaySessionsBySlot(rawSessions);
 
   // 4. Query distinct student headcount per section from attendance post students
   const postedPostIds = sessions
