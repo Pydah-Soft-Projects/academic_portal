@@ -411,21 +411,29 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
   // Month & Semester Controls
   const [selectedMonth, setSelectedMonth] = useState<number>(new Date().getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
-  const [selectedSemester, setSelectedSemester] = useState<number>(1);
+  const [selectedSemester, setSelectedSemester] = useState<number | "all">(() =>
+    filters.semester && filters.semester !== "all" ? Number(filters.semester) : "all",
+  );
   const [expandedStudentId, setExpandedStudentId] = useState<string | null>(null);
 
   // Derived Year & Semester Options
   const currentYearNum =
     filters.year !== "all" && typeof filters.year === "number" ? filters.year : null;
 
-  const semesterOptions = useMemo(() => {
+  const semesterOptions = useMemo<Array<{ value: number | "all"; label: string }>>(() => {
+    const allOption = {
+      value: "all" as const,
+      label: currentYearNum ? `All Sems (Year ${currentYearNum})` : "All Semesters",
+    };
     if (currentYearNum) {
       return [
+        allOption,
         { value: 1, label: `${currentYearNum}-1 (Sem 1)` },
         { value: 2, label: `${currentYearNum}-2 (Sem 2)` },
       ];
     }
     return [
+      allOption,
       { value: 1, label: "Semester 1" },
       { value: 2, label: "Semester 2" },
       { value: 3, label: "Semester 3" },
@@ -437,7 +445,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
     ];
   }, [currentYearNum]);
 
-  const handleSemesterChange = (newSem: number) => {
+  const handleSemesterChange = (newSem: number | "all") => {
     setSelectedSemester(newSem);
     setFilters({ semester: newSem });
   };
@@ -451,9 +459,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
 
   // Slots Summary Data States (All Colleges Stats Format)
   const [slotsSummaryData, setSlotsSummaryData] = useState<SlotsAttendanceSummaryResult | null>(null);
-  const [viewMode, setViewMode] = useState<"stats" | "sheet">(
-    filters.collegeId === "all" ? "stats" : "sheet",
-  );
+  const [viewMode, setViewMode] = useState<"stats" | "sheet">("stats");
   const [slotsSearchQuery, setSlotsSearchQuery] = useState("");
   const [slotsStatusFilter, setSlotsStatusFilter] = useState<"all" | "posted" | "pending" | "below65" | "above75">("all");
   const [slotsTableViewMode, setSlotsTableViewMode] = useState<"bySection" | "byCohort">("bySection");
@@ -536,9 +542,11 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
     }
   }, [filters.section]);
 
-  // Sync selectedSemester when global filters.semester changes
+  // Sync selectedSemester when global filters.semester changes (including "all")
   useEffect(() => {
-    if (filters.semester && filters.semester !== "all" && typeof filters.semester === "number") {
+    if (filters.semester === "all") {
+      setSelectedSemester("all");
+    } else if (typeof filters.semester === "number") {
       setSelectedSemester(filters.semester);
     }
   }, [filters.semester]);
@@ -584,7 +592,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
         if (activeTab === "today") {
           const params = new URLSearchParams(baseQuery);
           params.set("date", selectedDate);
-          if (selectedSemester) {
+          if (selectedSemester !== "all") {
             params.set("semester", String(selectedSemester));
           }
 
@@ -603,8 +611,8 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
             }
           }
 
-          // 2. If in sheet mode or a specific college/cohort is selected, load the daily sheet
-          if (viewMode === "sheet" || filters.collegeId !== "all" || selectedCohortDetail) {
+          // 2. Load the daily student sheet only when in sheet mode or viewing a cohort detail
+          if (viewMode === "sheet" || selectedCohortDetail) {
             const res = await apiFetch(`/attendance/analytics/daily?${params.toString()}`, {
               cache: "no-store",
             });
@@ -623,7 +631,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
           if (selectedWeekStart) {
             params.set("startDate", selectedWeekStart);
           }
-          if (selectedSemester) {
+          if (selectedSemester !== "all") {
             params.set("semester", String(selectedSemester));
           }
           const res = await apiFetch(`/attendance/analytics/week?${params.toString()}`, {
@@ -642,7 +650,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
           const params = new URLSearchParams(baseQuery);
           params.set("month", String(selectedMonth));
           params.set("year", String(selectedYear));
-          if (selectedSemester) {
+          if (selectedSemester !== "all") {
             params.set("semester", String(selectedSemester));
           }
           const res = await apiFetch(`/attendance/analytics/monthly?${params.toString()}`, {
@@ -653,7 +661,9 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
           if (!cancelled) setMonthlyData(body as MonthlyAttendanceData);
         } else if (activeTab === "semester") {
           const params = new URLSearchParams(baseQuery);
-          params.set("semester", String(selectedSemester));
+          if (selectedSemester !== "all") {
+            params.set("semester", String(selectedSemester));
+          }
           const res = await apiFetch(`/attendance/analytics/semester?${params.toString()}`, {
             cache: "no-store",
           });
@@ -662,7 +672,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
           if (!cancelled) setSemesterData(body as SemesterAttendanceData);
         } else if (activeTab === "overview") {
           const params = new URLSearchParams(baseQuery);
-          if (selectedSemester) {
+          if (selectedSemester !== "all") {
             params.set("semester", String(selectedSemester));
           }
           const res = await apiFetch(`/attendance/analytics?${params.toString()}`, {
@@ -1409,7 +1419,11 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                 <span className="text-slate-500 font-medium">Sem:</span>
                 <select
                   value={selectedSemester}
-                  onChange={(e) => handleSemesterChange(Number(e.target.value))}
+                  onChange={(e) =>
+                    handleSemesterChange(
+                      e.target.value === "all" ? "all" : Number(e.target.value),
+                    )
+                  }
                   className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-semibold text-slate-800 outline-none hover:bg-white focus:bg-white cursor-pointer"
                 >
                   {semesterOptions.map((opt) => (
@@ -1481,7 +1495,11 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                 <span className="text-slate-500 font-medium">Sem:</span>
                 <select
                   value={selectedSemester}
-                  onChange={(e) => handleSemesterChange(Number(e.target.value))}
+                  onChange={(e) =>
+                    handleSemesterChange(
+                      e.target.value === "all" ? "all" : Number(e.target.value),
+                    )
+                  }
                   className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-semibold text-slate-800 outline-none hover:bg-white focus:bg-white cursor-pointer"
                 >
                   {semesterOptions.map((opt) => (
@@ -1534,7 +1552,11 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                 <span className="text-slate-500 font-medium">Sem:</span>
                 <select
                   value={selectedSemester}
-                  onChange={(e) => handleSemesterChange(Number(e.target.value))}
+                  onChange={(e) =>
+                    handleSemesterChange(
+                      e.target.value === "all" ? "all" : Number(e.target.value),
+                    )
+                  }
                   className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-semibold text-slate-800 outline-none hover:bg-white focus:bg-white cursor-pointer"
                 >
                   {semesterOptions.map((opt) => (

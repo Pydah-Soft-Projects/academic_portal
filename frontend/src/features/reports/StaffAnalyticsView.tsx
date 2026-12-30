@@ -209,10 +209,13 @@ export function StaffAnalyticsView({
 
   const [selectedCourseId, setSelectedCourseId] = useState<number | "all">("all");
   const [selectedBranchId, setSelectedBranchId] = useState<number | "all">("all");
+  const [selectedYear, setSelectedYear] = useState<number | "all">("all");
+  const [selectedSemester, setSelectedSemester] = useState<number | "all">("all");
   const [selectedSection, setSelectedSection] = useState<string | "all">("all");
 
-  // Single Date Selection (defaults to today)
-  const [selectedDate, setSelectedDate] = useState<string>(() => academicFilters?.startDate || getTodayIso());
+  // Date Range Selection (defaults to today)
+  const [fromDate, setFromDate] = useState<string>(() => academicFilters?.startDate || getTodayIso());
+  const [toDate, setToDate] = useState<string>(() => academicFilters?.endDate || academicFilters?.startDate || getTodayIso());
 
   // Search & Filter
   const [searchQuery, setSearchQuery] = useState("");
@@ -319,17 +322,21 @@ export function StaffAnalyticsView({
     setSelectedSection("all");
   };
 
-  // Quick Date Stepper (+1 day, -1 day)
+  // Quick Date Range Stepper (+1 day, -1 day)
   const handleShiftDay = (deltaDays: number) => {
-    const cur = new Date(selectedDate + "T00:00:00");
-    cur.setDate(cur.getDate() + deltaDays);
-    const y = cur.getFullYear();
-    const m = String(cur.getMonth() + 1).padStart(2, "0");
-    const d = String(cur.getDate()).padStart(2, "0");
-    setSelectedDate(`${y}-${m}-${d}`);
+    const shiftIso = (iso: string) => {
+      const cur = new Date(iso + "T00:00:00");
+      cur.setDate(cur.getDate() + deltaDays);
+      const y = cur.getFullYear();
+      const m = String(cur.getMonth() + 1).padStart(2, "0");
+      const d = String(cur.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    };
+    setFromDate((prev) => shiftIso(prev));
+    setToDate((prev) => shiftIso(prev));
   };
 
-  // Fetch Report Data from Backend for Single Date
+  // Fetch Report Data from Backend for Date Range
   const fetchReportData = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -347,13 +354,19 @@ export function StaffAnalyticsView({
       if (selectedBranchId !== "all") {
         params.set("branchId", String(selectedBranchId));
       }
+      if (selectedYear !== "all") {
+        params.set("year", String(selectedYear));
+      }
+      if (selectedSemester !== "all") {
+        params.set("semester", String(selectedSemester));
+      }
       if (selectedSection !== "all") {
         params.set("sectionName", selectedSection);
         params.set("section", selectedSection);
       }
-      if (selectedDate) {
-        params.set("startDate", selectedDate);
-        params.set("endDate", selectedDate);
+      if (fromDate) {
+        params.set("startDate", fromDate);
+        params.set("endDate", toDate && toDate >= fromDate ? toDate : fromDate);
       }
       params.set("limit", "10000");
 
@@ -374,8 +387,11 @@ export function StaffAnalyticsView({
     selectedCollegeId,
     selectedCourseId,
     selectedBranchId,
+    selectedYear,
+    selectedSemester,
     selectedSection,
-    selectedDate,
+    fromDate,
+    toDate,
   ]);
 
   useEffect(() => {
@@ -441,10 +457,22 @@ export function StaffAnalyticsView({
     return result;
   }, [rawData, selectedCollegeId]);
 
-  // 2. Identify dates (single selected date)
+  // 2. Identify dates in [fromDate, toDate]
   const allDatesInRange = useMemo<string[]>(() => {
-    return selectedDate ? [selectedDate] : [];
-  }, [selectedDate]);
+    if (!fromDate) return [];
+    const end = toDate && toDate >= fromDate ? toDate : fromDate;
+    const out: string[] = [];
+    const cur = new Date(`${fromDate}T00:00:00Z`);
+    const last = new Date(`${end}T00:00:00Z`);
+    if (Number.isNaN(cur.getTime()) || Number.isNaN(last.getTime())) return [fromDate];
+    let guard = 0;
+    while (cur <= last && guard < 180) {
+      out.push(cur.toISOString().slice(0, 10));
+      cur.setUTCDate(cur.getUTCDate() + 1);
+      guard += 1;
+    }
+    return out;
+  }, [fromDate, toDate]);
 
   // 3. Build faculty rows matrix
   const facultyRows = useMemo<FacultyRowData[]>(() => {
@@ -666,50 +694,56 @@ export function StaffAnalyticsView({
         dateMap.get(s.slotLabel)!.push(s);
       }
 
-      // Build dayBreakdown for selectedDate
-      // In each slot, a faculty teaches 1 slot period.
-      // If attendance was posted for ANY session in that slot -> YES (postedCount = 1).
-      // If attendance was not posted -> NO (pendingCount = 1).
-      // If no session scheduled -> FREE (assignedCount = 0).
+      // Build dayBreakdown for all dates in range
       const dayBreakdown: Record<string, Record<string, FacultySlotSummary>> = {};
-      dayBreakdown[selectedDate] = {};
-      const dateMap = byDateAndSlot.get(selectedDate);
+      for (const d of allDatesInRange) {
+        dayBreakdown[d] = {};
+        const dateMap = byDateAndSlot.get(d);
 
-      for (const slot of detectedSlots) {
-        const sessList = dateMap?.get(slot.label) || [];
-        const isScheduled = sessList.length > 0;
-        const isPosted = isScheduled && sessList.some((s) => s.isConducted);
+        for (const slot of detectedSlots) {
+          const sessList = dateMap?.get(slot.label) || [];
+          const isScheduled = sessList.length > 0;
+          const isPosted = isScheduled && sessList.some((s) => s.isConducted);
 
-        const assignedCount = isScheduled ? 1 : 0;
-        const postedCount = isPosted ? 1 : 0;
-        const pendingCount = isScheduled && !isPosted ? 1 : 0;
+          const assignedCount = isScheduled ? 1 : 0;
+          const postedCount = isPosted ? 1 : 0;
+          const pendingCount = isScheduled && !isPosted ? 1 : 0;
 
-        let status: "YES" | "NO" | "PARTIAL" | "FREE" = "FREE";
-        if (isScheduled) {
-          status = isPosted ? "YES" : "NO";
+          let status: "YES" | "NO" | "PARTIAL" | "FREE" = "FREE";
+          if (isScheduled) {
+            status = isPosted ? "YES" : "NO";
+          }
+
+          dayBreakdown[d][slot.label] = {
+            assignedCount,
+            postedCount,
+            pendingCount,
+            status,
+            sessions: sessList,
+          };
         }
-
-        dayBreakdown[selectedDate][slot.label] = {
-          assignedCount,
-          postedCount,
-          pendingCount,
-          status,
-          sessions: sessList,
-        };
       }
 
-      // Compute active slots view for selectedDate
+      // Compute active slots view aggregated across allDatesInRange
       const slots: Record<string, FacultySlotSummary> = {};
       let totalMasterSlots = 0;
       let totalPostedSlots = 0;
       let totalPendingSlots = 0;
 
       for (const slot of detectedSlots) {
-        const daySummary = dayBreakdown[selectedDate]?.[slot.label];
-        const assignedCount = daySummary?.assignedCount || 0;
-        const postedCount = daySummary?.postedCount || 0;
-        const pendingCount = daySummary?.pendingCount || 0;
-        const relevantSessions = daySummary?.sessions || [];
+        let assignedCount = 0;
+        let postedCount = 0;
+        let pendingCount = 0;
+        const relevantSessions: SlotSessionDetail[] = [];
+
+        for (const d of allDatesInRange) {
+          const daySummary = dayBreakdown[d]?.[slot.label];
+          if (!daySummary) continue;
+          assignedCount += daySummary.assignedCount;
+          postedCount += daySummary.postedCount;
+          pendingCount += daySummary.pendingCount;
+          relevantSessions.push(...daySummary.sessions);
+        }
 
         let status: "YES" | "NO" | "PARTIAL" | "FREE" = "FREE";
         if (assignedCount > 0) {
@@ -752,7 +786,7 @@ export function StaffAnalyticsView({
     }
 
     return rows;
-  }, [rawData, detectedSlots, selectedDate, selectedBranchId, selectedSection]);
+  }, [rawData, detectedSlots, allDatesInRange, selectedBranchId, selectedSection]);
 
   // Filter & Search rows
   const filteredRows = useMemo(() => {
@@ -976,7 +1010,7 @@ export function StaffAnalyticsView({
             ? selectedSection
             : `Section ${selectedSection}`;
 
-      const dateLabel = selectedDate;
+      const dateLabel = fromDate === toDate || !toDate ? fromDate : `${fromDate}_to_${toDate}`;
 
       // Build header rows
       const headerRows: ExcelRow[] = [
@@ -992,7 +1026,7 @@ export function StaffAnalyticsView({
         {
           cells: [
             {
-              value: `College: ${collegeName} | Course: ${courseName} | Branch: ${branchName} | Section: ${sectionLabel} | Date: ${selectedDate} (${formatDateDisplay(selectedDate)})`,
+              value: `College: ${collegeName} | Course: ${courseName} | Branch: ${branchName} | Section: ${sectionLabel} | Date: ${fromDate === toDate || !toDate ? formatDateDisplay(fromDate) : `${formatDateDisplay(fromDate)} to ${formatDateDisplay(toDate)}`}`,
               styleId: "sectionHeader",
               mergeAcross: 4 + detectedSlots.length,
             },
@@ -1165,7 +1199,7 @@ export function StaffAnalyticsView({
               <strong>Course:</strong> ${escapeHtml(courseName)} &nbsp;|&nbsp; 
               <strong>Branch:</strong> ${escapeHtml(branchName)} &nbsp;|&nbsp; 
               <strong>Section:</strong> ${escapeHtml(sectionLabel)} &nbsp;|&nbsp; 
-              <strong>Date:</strong> ${escapeHtml(selectedDate)} (${escapeHtml(formatDateDisplay(selectedDate))})
+              <strong>Date:</strong> ${escapeHtml(fromDate === toDate || !toDate ? formatDateDisplay(fromDate) : `${formatDateDisplay(fromDate)} to ${formatDateDisplay(toDate)}`)}
             </div>
           </div>
 
@@ -1362,7 +1396,51 @@ export function StaffAnalyticsView({
             </select>
           </div>
 
-          {/* 4. Section Dropdown */}
+          {/* 4. Year Dropdown */}
+          <div className="space-y-1">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+              <GraduationCap className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Select Year</span>
+            </label>
+            <select
+              value={selectedYear}
+              onChange={(e) =>
+                setSelectedYear(e.target.value === "all" ? "all" : Number(e.target.value))
+              }
+              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs font-semibold text-navy-950 focus:border-indigo-500 focus:bg-white focus:outline-hidden transition-all shadow-2xs cursor-pointer"
+            >
+              <option value="all">All Years</option>
+              {(masters?.yearOptions?.length ? masters.yearOptions : [1, 2, 3, 4]).map((yr) => (
+                <option key={yr} value={yr}>
+                  Year {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 5. Semester Dropdown */}
+          <div className="space-y-1">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Select Semester</span>
+            </label>
+            <select
+              value={selectedSemester}
+              onChange={(e) =>
+                setSelectedSemester(e.target.value === "all" ? "all" : Number(e.target.value))
+              }
+              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 px-3 py-2 text-xs font-semibold text-navy-950 focus:border-indigo-500 focus:bg-white focus:outline-hidden transition-all shadow-2xs cursor-pointer"
+            >
+              <option value="all">All Semesters</option>
+              {(masters?.semesterOptions?.length ? masters.semesterOptions : [1, 2, 3, 4, 5, 6, 7, 8]).map((sem) => (
+                <option key={sem} value={sem}>
+                  Semester {sem}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 6. Section Dropdown */}
           <div className="space-y-1">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5 text-indigo-600" />
@@ -1382,23 +1460,45 @@ export function StaffAnalyticsView({
             </select>
           </div>
 
-          {/* 5. Single Date Selection */}
+          {/* 7. From Date */}
           <div className="space-y-1">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
               <Calendar className="h-3.5 w-3.5 text-indigo-600" />
-              <span>Select Date</span>
+              <span>From Date</span>
             </label>
             <input
               type="date"
-              value={selectedDate}
+              value={fromDate}
               onChange={(e) => {
-                if (e.target.value) setSelectedDate(e.target.value);
+                const next = e.target.value;
+                if (!next) return;
+                setFromDate(next);
+                if (toDate && next > toDate) setToDate(next);
               }}
               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-navy-950 focus:border-indigo-500 focus:outline-hidden transition-all shadow-2xs cursor-pointer"
             />
           </div>
 
-          {/* 6. Quick Date Navigation */}
+          {/* 8. To Date */}
+          <div className="space-y-1">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+              <span>To Date</span>
+            </label>
+            <input
+              type="date"
+              value={toDate}
+              min={fromDate}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (!next) return;
+                setToDate(next < fromDate ? fromDate : next);
+              }}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-navy-950 focus:border-indigo-500 focus:outline-hidden transition-all shadow-2xs cursor-pointer"
+            />
+          </div>
+
+          {/* 9. Quick Date Navigation */}
           <div className="space-y-1">
             <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
               <Clock className="h-3.5 w-3.5 text-indigo-600" />
@@ -1416,10 +1516,14 @@ export function StaffAnalyticsView({
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedDate(getTodayIso())}
+                onClick={() => {
+                  const t = getTodayIso();
+                  setFromDate(t);
+                  setToDate(t);
+                }}
                 className={cn(
                   "rounded-lg px-2 py-1.5 text-[11px] font-bold transition-all shadow-2xs cursor-pointer",
-                  selectedDate === getTodayIso()
+                  fromDate === getTodayIso() && toDate === getTodayIso()
                     ? "bg-navy-900 text-white shadow-xs"
                     : "bg-slate-100 text-slate-700 hover:bg-slate-200",
                 )}
@@ -1428,15 +1532,30 @@ export function StaffAnalyticsView({
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedDate(getYesterdayIso())}
+                onClick={() => {
+                  const y = getYesterdayIso();
+                  setFromDate(y);
+                  setToDate(y);
+                }}
                 className={cn(
                   "rounded-lg px-2 py-1.5 text-[11px] font-bold transition-all shadow-2xs cursor-pointer",
-                  selectedDate === getYesterdayIso()
+                  fromDate === getYesterdayIso() && toDate === getYesterdayIso()
                     ? "bg-navy-900 text-white shadow-xs"
                     : "bg-slate-100 text-slate-700 hover:bg-slate-200",
                 )}
               >
                 Yesterday
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const r = getLastNDaysRange(7);
+                  setFromDate(r.start);
+                  setToDate(r.end);
+                }}
+                className="rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 px-2 py-1.5 text-[11px] font-bold transition-all shadow-2xs cursor-pointer"
+              >
+                7 Days
               </button>
               <button
                 type="button"
@@ -1548,7 +1667,9 @@ export function StaffAnalyticsView({
                   Faculty Time Table Slots Attendance Matrix
                 </h2>
                 <span className="rounded-md bg-indigo-100 text-indigo-900 px-2 py-0.5 text-[10px] font-extrabold border border-indigo-200">
-                  {formatDateDisplay(selectedDate)}
+                  {fromDate === toDate || !toDate
+                    ? formatDateDisplay(fromDate)
+                    : `${formatDateDisplay(fromDate)} – ${formatDateDisplay(toDate)}`}
                 </span>
                 {selectedBranchId !== "all" && (
                   <span className="rounded-md bg-blue-100 text-blue-900 px-2 py-0.5 text-[10px] font-extrabold border border-blue-200">
@@ -1771,8 +1892,9 @@ export function StaffAnalyticsView({
                             );
                           }
 
-                          // Slot period attendance status on selectedDate
-                          const isPosted = slotSummary.postedCount > 0;
+                          // Slot period attendance status across selected date(s)
+                          const isAllPosted = slotSummary.pendingCount === 0;
+                          const isPartial = slotSummary.postedCount > 0 && slotSummary.pendingCount > 0;
                           const conductedSess = slotSummary.sessions.find((s) => s.isConducted);
                           const displaySess = conductedSess || slotSummary.sessions[0];
 
@@ -1782,26 +1904,34 @@ export function StaffAnalyticsView({
                               onClick={() => setActiveFacultyModal(row)}
                               className={cn(
                                 "py-2.5 px-2 text-center border-l border-slate-100 cursor-pointer transition-all hover:scale-102",
-                                isPosted
+                                isAllPosted
                                   ? "bg-emerald-50/70 hover:bg-emerald-100/80"
-                                  : "bg-rose-50/70 hover:bg-rose-100/80",
+                                  : isPartial
+                                    ? "bg-amber-50/70 hover:bg-amber-100/80"
+                                    : "bg-rose-50/70 hover:bg-rose-100/80",
                               )}
                               title={
-                                isPosted
-                                  ? `YES: Attendance Posted for ${displaySess?.subjectName || "Subject"} (${displaySess?.sectionName || ""})`
-                                  : `NO: Pending Attendance for ${displaySess?.subjectName || "Subject"} (${displaySess?.sectionName || ""})`
+                                isAllPosted
+                                  ? `YES: Attendance Posted (${slotSummary.postedCount}/${slotSummary.assignedCount}) for ${displaySess?.subjectName || "Subject"}`
+                                  : isPartial
+                                    ? `PARTIAL: ${slotSummary.postedCount}/${slotSummary.assignedCount} Posted for ${displaySess?.subjectName || "Subject"}`
+                                    : `NO: Pending Attendance (${slotSummary.pendingCount}) for ${displaySess?.subjectName || "Subject"}`
                               }
                             >
                               <div className="flex flex-col items-center justify-center gap-0.5">
-                                {isPosted ? (
+                                {isAllPosted ? (
                                   <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 text-white px-2 py-0.5 text-[10px] font-black shadow-2xs">
                                     <Check className="h-3 w-3 stroke-[3]" />
-                                    <span>Yes</span>
+                                    <span>{allDatesInRange.length > 1 ? `${slotSummary.postedCount}/${slotSummary.assignedCount}` : "Yes"}</span>
+                                  </span>
+                                ) : isPartial ? (
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 text-white px-2 py-0.5 text-[10px] font-black shadow-2xs">
+                                    <span>{slotSummary.postedCount}/{slotSummary.assignedCount}</span>
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 rounded-md bg-rose-600 text-white px-2 py-0.5 text-[10px] font-black shadow-2xs">
                                     <X className="h-3 w-3 stroke-[3]" />
-                                    <span>No</span>
+                                    <span>{allDatesInRange.length > 1 ? `0/${slotSummary.assignedCount}` : "No"}</span>
                                   </span>
                                 )}
 
@@ -1812,12 +1942,12 @@ export function StaffAnalyticsView({
                                   </div>
                                 )}
 
-                                {isPosted && displaySess?.attendancePct != null && (
+                                {isAllPosted && allDatesInRange.length === 1 && displaySess?.attendancePct != null && (
                                   <div className="text-[8.5px] font-semibold text-emerald-800">
                                     {displaySess.presentCount}/{displaySess.presentCount + displaySess.absentCount} ({displaySess.attendancePct}%)
                                   </div>
                                 )}
-                                {!isPosted && (
+                                {!isAllPosted && allDatesInRange.length === 1 && (
                                   <div className="text-[8.5px] font-bold text-rose-700">
                                     Pending
                                   </div>
