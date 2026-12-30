@@ -62,6 +62,7 @@ type Payload = {
     posted: boolean;
   };
   posted: boolean;
+  staffAbsent?: { absent: boolean; label: string | null } | null;
   students: StudentMark[];
 };
 
@@ -268,7 +269,10 @@ export function AttendancePostSessionView() {
     return map;
   }, [students, payload?.session.sections]);
 
+  const isStaffAbsentLocked = Boolean(payload?.staffAbsent?.absent);
+
   function handleMarkAllVisible(status: AttendanceMark) {
+    if (isStaffAbsentLocked) return;
     const visibleIds = new Set(filtered.map((s) => s.id));
     setStudents((prev) =>
       prev.map((s) => (visibleIds.has(s.id) ? { ...s, status } : s)),
@@ -277,11 +281,13 @@ export function AttendancePostSessionView() {
   }
 
   function setStatus(id: string, status: AttendanceMark) {
+    if (isStaffAbsentLocked) return;
     setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, status } : s)));
     setSaved(null);
   }
 
   function handleOpenSubmitModal() {
+    if (isStaffAbsentLocked) return;
     setError(null);
     if (payload?.posted && !editReason.trim()) {
       setError("Please enter an edit reason before updating.");
@@ -369,7 +375,7 @@ export function AttendancePostSessionView() {
                 <Link href={backHref}>
                   <Button variant="secondary" className="px-2.5 py-1.5 text-xs">Back</Button>
                 </Link>
-                <Button className="px-3 py-1.5 text-xs font-semibold" disabled={busy || students.length === 0} onClick={handleOpenSubmitModal}>
+                <Button className="px-3 py-1.5 text-xs font-semibold" disabled={busy || students.length === 0 || isStaffAbsentLocked} onClick={handleOpenSubmitModal}>
                   {busy ? "Saving…" : payload.posted ? "Update" : "Submit"}
                 </Button>
               </>
@@ -392,12 +398,18 @@ export function AttendancePostSessionView() {
           </div>
           <Button
             className="h-7 px-2.5 text-[11px] font-semibold shrink-0"
-            disabled={busy || students.length === 0}
+            disabled={busy || students.length === 0 || isStaffAbsentLocked}
             onClick={handleOpenSubmitModal}
           >
             {busy ? "Saving…" : payload.posted ? "Update" : "Submit"}
           </Button>
         </div>
+
+        {isStaffAbsentLocked && (
+          <div className="mb-1.5 rounded-lg border border-purple-200 bg-purple-50 px-3 py-1.5 text-[11px] font-semibold text-purple-900">
+            Attendance posting is locked for {payload.session.date} ({payload.staffAbsent?.label || "Absent"} in HRMS).
+          </div>
+        )}
 
         <div className="mb-1 sm:mb-2 flex items-center justify-between gap-1.5">
           <div className="hidden sm:flex items-center gap-2 min-w-0">

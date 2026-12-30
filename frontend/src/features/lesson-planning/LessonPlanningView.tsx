@@ -320,12 +320,26 @@ export function LessonPlanningView() {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | "theory" | "lab">("all");
   const [selectedAcademicYear, setSelectedAcademicYear] = useState<string>("");
-  const [selectedCollegeId, setSelectedCollegeId] = useState<number | "all">("all");
-  const [selectedCourseId, setSelectedCourseId] = useState<number | "all">("all");
-  const [selectedBranchId, setSelectedBranchId] = useState<number | "all">("all");
+  const [selectedCollegeId, setSelectedCollegeId] = useState<number | "all">(
+    () => filters.collegeId,
+  );
+  const [selectedCourseId, setSelectedCourseId] = useState<number | "all">(
+    () => filters.courseId,
+  );
+  const [selectedBranchId, setSelectedBranchId] = useState<number | "all">(
+    () => filters.branchId,
+  );
   const [selectedYear, setSelectedYear] = useState<number | "all">("all");
   const [selectedSemester, setSelectedSemester] = useState<number | "all">("all");
   const [selectedSection, setSelectedSection] = useState<string>("all");
+
+  // Keep local college/course/branch filters in sync with global header filters
+  useEffect(() => {
+    setSelectedCollegeId(filters.collegeId);
+    setSelectedCourseId(filters.courseId);
+    setSelectedBranchId(filters.branchId);
+    setSelectedSection("all");
+  }, [filters.collegeId, filters.courseId, filters.branchId]);
 
   // Editor state
   const [selectedSubject, setSelectedSubject] = useState<AssignedSubjectItem | null>(null);
@@ -429,13 +443,37 @@ export function LessonPlanningView() {
       if (s.name?.trim()) names.add(s.name.trim());
     }
     for (const item of overview?.items ?? []) {
+      if (selectedBranchId !== "all" && item.branchId !== selectedBranchId) continue;
+      if (
+        selectedBranchId === "all" &&
+        (selectedCollegeId !== "all" || selectedCourseId !== "all") &&
+        !branchIdsInScope.has(item.branchId)
+      ) {
+        continue;
+      }
       if (item.sectionName?.trim()) names.add(item.sectionName.trim());
     }
     for (const sub of subjects) {
+      if (selectedBranchId !== "all" && sub.branchId !== selectedBranchId) continue;
+      if (
+        selectedBranchId === "all" &&
+        (selectedCollegeId !== "all" || selectedCourseId !== "all") &&
+        !branchIdsInScope.has(sub.branchId)
+      ) {
+        continue;
+      }
       if (sub.sectionName?.trim()) names.add(sub.sectionName.trim());
     }
     return [...names].sort((a, b) => a.localeCompare(b));
-  }, [masters?.sections, availableBranches, selectedBranchId, overview?.items, subjects]);
+  }, [
+    masters?.sections,
+    availableBranches,
+    selectedCollegeId,
+    selectedCourseId,
+    selectedBranchId,
+    overview?.items,
+    subjects,
+  ]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -450,18 +488,21 @@ export function LessonPlanningView() {
       const planParams = new URLSearchParams();
       if (currentAY) planParams.set("academicYear", currentAY);
 
+      const effectiveCollegeId =
+        selectedCollegeId !== "all" ? selectedCollegeId : filters.collegeId;
+      const effectiveCourseId =
+        selectedCourseId !== "all" ? selectedCourseId : filters.courseId;
+      const effectiveBranchId =
+        selectedBranchId !== "all" ? selectedBranchId : filters.branchId;
+
       const overviewParams = new URLSearchParams();
       if (currentAY) overviewParams.set("academicYear", currentAY);
       if (selectedSemester !== "all") overviewParams.set("semester", String(selectedSemester));
       if (selectedYear !== "all") overviewParams.set("yearOfStudy", String(selectedYear));
       if (selectedSection !== "all") overviewParams.set("sectionName", selectedSection);
-      if (selectedCollegeId !== "all") overviewParams.set("collegeId", String(selectedCollegeId));
-      if (selectedCourseId !== "all") overviewParams.set("courseId", String(selectedCourseId));
-      if (selectedBranchId !== "all") {
-        overviewParams.set("branchId", String(selectedBranchId));
-      } else if (filters.branchId && filters.branchId !== "all") {
-        overviewParams.set("branchId", String(filters.branchId));
-      }
+      if (effectiveCollegeId !== "all") overviewParams.set("collegeId", String(effectiveCollegeId));
+      if (effectiveCourseId !== "all") overviewParams.set("courseId", String(effectiveCourseId));
+      if (effectiveBranchId !== "all") overviewParams.set("branchId", String(effectiveBranchId));
 
       const [dashRes, planRes, overviewRes] = await Promise.all([
         apiFetch(`/faculty/dashboard?${dashParams.toString()}`),
@@ -498,6 +539,8 @@ export function LessonPlanningView() {
     canViewOversight,
     currentAY,
     filters.branchId,
+    filters.collegeId,
+    filters.courseId,
     filters.date,
     selectedBranchId,
     selectedCollegeId,
@@ -586,6 +629,16 @@ export function LessonPlanningView() {
   const filteredOverviewItems = useMemo(() => {
     const items = overview?.items ?? [];
     return items.filter((item) => {
+      if (selectedYear !== "all" && item.yearOfStudy !== selectedYear) return false;
+      if (selectedSemester !== "all" && item.semesterNumber !== selectedSemester) return false;
+      if (selectedBranchId !== "all" && item.branchId !== selectedBranchId) return false;
+      if (selectedSection !== "all" && (item.sectionName ?? "") !== selectedSection) return false;
+      const branchMeta = branchById.get(item.branchId);
+      const itemCourseId = item.courseId ?? branchMeta?.courseId;
+      const courseMeta = itemCourseId ? courseById.get(itemCourseId) : undefined;
+      const itemCollegeId = item.collegeId ?? courseMeta?.collegeId;
+      if (selectedCourseId !== "all" && itemCourseId !== selectedCourseId) return false;
+      if (selectedCollegeId !== "all" && itemCollegeId !== selectedCollegeId) return false;
       if (statusFilter === "pending" && item.status !== "pending") return false;
       if (statusFilter === "conflict" && !item.hasSlotConflict) return false;
       if (
@@ -606,7 +659,20 @@ export function LessonPlanningView() {
       }
       return true;
     });
-  }, [overview, statusFilter, typeFilter, search]);
+  }, [
+    overview,
+    selectedYear,
+    selectedSemester,
+    selectedBranchId,
+    selectedSection,
+    selectedCourseId,
+    selectedCollegeId,
+    branchById,
+    courseById,
+    statusFilter,
+    typeFilter,
+    search,
+  ]);
 
   const sectionBreakdown = useMemo(() => {
     const map = new Map<
@@ -620,7 +686,7 @@ export function LessonPlanningView() {
         pending: number;
       }
     >();
-    for (const item of overview?.items ?? []) {
+    for (const item of filteredOverviewItems) {
       const sec = item.sectionName?.trim() || "Unassigned";
       const entry = map.get(sec) ?? {
         section: sec,
@@ -641,7 +707,7 @@ export function LessonPlanningView() {
       map.set(sec, entry);
     }
     return [...map.values()].sort((a, b) => a.section.localeCompare(b.section));
-  }, [overview?.items]);
+  }, [filteredOverviewItems]);
 
   const openSubjectPlanner = (sub: AssignedSubjectItem) => {
     setStatusMessage(null);

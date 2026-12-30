@@ -329,17 +329,17 @@ export function CreateUserPanel(props: Props) {
       
       <div className="grid gap-4 xl:grid-cols-3">
         {/* 1 · User Information */}
-        <section className="rounded-xl border border-sky-200 bg-sky-50/40 p-4 shadow-sm">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-sky-600 text-xs font-bold text-white">
+        <section className="min-w-0 rounded-xl border border-sky-200 bg-sky-50/40 p-4 shadow-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-600 text-xs font-bold text-white">
                 1
               </span>
               <h3 className="text-sm font-semibold text-navy-900">User Information</h3>
             </div>
             <Button
               type="button"
-              className="!h-8 !bg-violet-700 !px-3 !text-xs hover:!bg-violet-800"
+              className="!h-8 !bg-violet-700 !px-3 !text-xs hover:!bg-violet-800 whitespace-nowrap shrink-0"
               onClick={() => setImportOpen(true)}
             >
               <Search className="mr-1.5 h-3.5 w-3.5" />

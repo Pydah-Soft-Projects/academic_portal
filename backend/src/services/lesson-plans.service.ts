@@ -1,5 +1,5 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { executeAcademic, getAcademicPool, queryAcademic } from "../db/pools.js";
+import { executeAcademic, getAcademicPool, queryAcademic, queryStudent } from "../db/pools.js";
 import {
   enforceAcademicScope,
   hasAnyPermission,
@@ -937,6 +937,7 @@ export async function listLessonPlansOverview(
 
   const ttWhere: string[] = [
     "tp.status = 'published'",
+    "COALESCE(tp.is_sandbox, 0) = 0",
     "te.subject_id IS NOT NULL",
     "te.faculty_staff_link_id IS NOT NULL",
     "te.entry_type IN ('theory', 'lab')",
@@ -1115,9 +1116,12 @@ export async function listLessonPlansOverview(
     lpWhere.push("(section_name = ? OR section_name IS NULL)");
     lpParams.push(filters.sectionName);
   }
-  if (filters.collegeId) {
+  if (scoped.collegeId != null) {
     lpWhere.push("(college_id = ? OR college_id IS NULL)");
-    lpParams.push(filters.collegeId);
+    lpParams.push(scoped.collegeId);
+  } else if (scoped.collegeIds?.length) {
+    lpWhere.push(`(college_id IN (${scoped.collegeIds.map(() => "?").join(", ")}) OR college_id IS NULL)`);
+    lpParams.push(...scoped.collegeIds);
   }
   if (filters.courseId) {
     lpWhere.push("(course_id = ? OR course_id IS NULL)");
@@ -1213,9 +1217,52 @@ export async function listLessonPlansOverview(
     };
   });
 
+  // Resolve missing collegeId/courseId on unmatched plans from student DB branch hierarchy
+  const unmatchedPlans = hydratedPlans.filter((p) => !matchedPlanIds.has(p.id));
+  const branchScopeMeta = new Map<number, { courseId: number; collegeId: number }>();
+  const branchIdsNeedingLookup = [
+    ...new Set(
+      unmatchedPlans
+        .filter((p) => (p.collegeId == null || p.courseId == null) && p.branchId > 0)
+        .map((p) => p.branchId),
+    ),
+  ];
+  if (branchIdsNeedingLookup.length > 0) {
+    const metaRows = await queryStudent<Array<RowDataPacket & { branch_id: number; course_id: number; college_id: number }>>(
+      `SELECT cb.id AS branch_id, cb.course_id, c.college_id
+       FROM course_branches cb
+       INNER JOIN courses c ON c.id = cb.course_id
+       WHERE cb.id IN (${branchIdsNeedingLookup.map(() => "?").join(", ")})`,
+      branchIdsNeedingLookup,
+    ).catch(() => []);
+    for (const m of metaRows) {
+      branchScopeMeta.set(Number(m.branch_id), {
+        courseId: Number(m.course_id),
+        collegeId: Number(m.college_id),
+      });
+    }
+  }
+
   // Include any saved lesson plans that weren't matched to a current timetable row
-  for (const p of hydratedPlans) {
-    if (matchedPlanIds.has(p.id)) continue;
+  for (const p of unmatchedPlans) {
+    const resolvedMeta = p.branchId > 0 ? branchScopeMeta.get(p.branchId) : undefined;
+    const effectiveCollegeId = p.collegeId ?? resolvedMeta?.collegeId ?? null;
+    const effectiveCourseId = p.courseId ?? resolvedMeta?.courseId ?? null;
+
+    if (scoped.collegeId != null && effectiveCollegeId !== scoped.collegeId) {
+      continue;
+    }
+    if (
+      scoped.collegeId == null &&
+      scoped.collegeIds?.length &&
+      (effectiveCollegeId == null || !scoped.collegeIds.includes(effectiveCollegeId))
+    ) {
+      continue;
+    }
+    if (filters.courseId && effectiveCourseId !== filters.courseId) {
+      continue;
+    }
+
     const k = `plan::${p.id}`;
     items.push({
       key: k,
@@ -1232,8 +1279,8 @@ export async function listLessonPlansOverview(
       timetableActualIsEstimated: false,
       hasSlotConflict: false,
       slotDifference: 0,
-      collegeId: p.collegeId,
-      courseId: p.courseId,
+      collegeId: effectiveCollegeId,
+      courseId: effectiveCourseId,
       branchId: p.branchId,
       yearOfStudy: p.yearOfStudy,
       semesterNumber: p.semesterNumber,

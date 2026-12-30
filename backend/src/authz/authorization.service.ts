@@ -351,13 +351,19 @@ export async function loadAuthzContext(userId: number): Promise<AuthzContext> {
            JOIN ap_timetable_plans p ON p.id = te.plan_id
            JOIN ap_staff_link sl ON sl.id = te.faculty_staff_link_id
            JOIN ap_users u ON u.hrms_employee_id = sl.hrms_employee_id
-           WHERE u.id = ? AND p.branch_id IS NOT NULL
+           WHERE u.id = ?
+             AND p.branch_id IS NOT NULL
+             AND p.status = 'published'
+             AND COALESCE(p.is_sandbox, 0) = 0
            UNION
            SELECT cs.college_id, cs.branch_id
            FROM ap_class_sessions cs
+           LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
            JOIN ap_staff_link sl ON sl.id = cs.faculty_staff_link_id
            JOIN ap_users u ON u.hrms_employee_id = sl.hrms_employee_id
-           WHERE u.id = ? AND cs.branch_id IS NOT NULL
+           WHERE u.id = ?
+             AND cs.branch_id IS NOT NULL
+             AND (p.id IS NULL OR (p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0))
          ) teaching`,
         [userId, userId],
       );

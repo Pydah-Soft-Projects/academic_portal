@@ -59,7 +59,7 @@ const REPORT_TABS: ReportDef[] = [
   },
   {
     key: "staff-analytics",
-    title: "Staff Analytics",
+    title: "Staff Reports",
     permissions: ["today_timetable.view", "workload.view", "reports.view"],
   },
   {

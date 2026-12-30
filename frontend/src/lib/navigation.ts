@@ -275,7 +275,7 @@ export const NAV_GROUPS: NavGroup[] = [
         permissions: ["today_timetable.view", "timetable.view", "reports.view"],
       },
       {
-        label: "Staff Analytics",
+        label: "Staff Reports",
         href: "/reports?tab=staff-analytics",
         icon: Users,
         permissions: ["today_timetable.view", "workload.view", "reports.view"],

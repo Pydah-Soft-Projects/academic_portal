@@ -368,7 +368,7 @@ export async function getFacultyDetail(hrmsEmployeeId: string) {
          ts.label AS slot_label, ts.start_time, ts.end_time,
          e.room_label
        FROM ap_timetable_entries e
-       INNER JOIN ap_timetable_plans p ON p.id = e.plan_id AND p.status = 'published'
+       INNER JOIN ap_timetable_plans p ON p.id = e.plan_id AND p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0
        INNER JOIN ap_timing_template_slots ts
          ON ts.id = COALESCE(e.timing_slot_id, e.period_slot_id)
          AND ts.slot_type = 'CLASS'

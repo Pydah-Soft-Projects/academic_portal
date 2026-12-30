@@ -183,6 +183,7 @@ async function getAssignedSubjectIdsForStaff(staffLinkId: number | null): Promis
     WHERE te.faculty_staff_link_id = ?
       AND te.subject_id IS NOT NULL
       AND tp.status = 'published'
+      AND COALESCE(tp.is_sandbox, 0) = 0
     `,
     [staffLinkId],
   );

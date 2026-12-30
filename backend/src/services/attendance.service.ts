@@ -1,6 +1,7 @@
 import type { RowDataPacket } from "mysql2";
 import {
   executeAcademic,
+  getHrmsDb,
   queryAcademic,
   queryStudent,
   withAcademicTransaction,
@@ -12,10 +13,13 @@ import {
 } from "./timetables.service.js";
 import { ensureSessionsForDate } from "./class-sessions.service.js";
 import {
+  eachIsoDateInclusive,
   holidayAppliesToScope,
+  isSunday,
   listCustomHolidays,
   type HolidayScope,
 } from "./student-academic-dates.service.js";
+import { listPublicHolidays } from "./nager-public-holidays.service.js";
 
 export type AttendanceMark = "present" | "absent" | "od" | "leave";
 
@@ -742,6 +746,11 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
     byCollege,
   };
 
+  const staffAbsent =
+    currentStaffLinkId != null && currentStaffLinkId > 0
+      ? await checkStaffAbsentOnDate(currentStaffLinkId, date)
+      : null;
+
   return {
     date,
     source: {
@@ -754,6 +763,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
     posted: sessions.filter((s) => s.posted).length,
     mySessionsCount: sessions.filter((s) => s.isMySession).length,
     currentStaffLinkId: currentStaffLinkId ?? null,
+    staffAbsent,
     abstract,
     data: sessions,
   };
@@ -1063,7 +1073,10 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
   return deduped;
 }
 
-export async function getAttendanceSession(sessionId: number) {
+export async function getAttendanceSession(
+  sessionId: number,
+  options?: { checkStaffLinkId?: number | null },
+) {
   const row = await loadSessionContext(sessionId);
   if (!row) {
     throw Object.assign(new Error("Class session not found"), { status: 404 });
@@ -1232,6 +1245,12 @@ export async function getAttendanceSession(sessionId: number) {
   const rooms = Array.from(new Set(siblingRows.map((s) => s.room_label).filter(Boolean))) as string[];
   const roomLabel = rooms.join(", ") || primaryMapped.roomLabel;
 
+  const sessionDateStr = primaryMapped.date || asDate(row.session_date) || todayIso();
+  const staffAbsent =
+    options?.checkStaffLinkId != null && options.checkStaffLinkId > 0
+      ? await checkStaffAbsentOnDate(options.checkStaffLinkId, sessionDateStr)
+      : null;
+
   return {
     session: {
       ...primaryMapped,
@@ -1248,6 +1267,7 @@ export async function getAttendanceSession(sessionId: number) {
       posted: allPosted,
     },
     posted: allPosted,
+    staffAbsent,
     students: allMergedStudents.map((item) => ({
       id: String(item.student.id),
       studentDbId: Number(item.student.id),
@@ -1781,11 +1801,156 @@ export type DailyAttendanceAnalyticsResult = {
   };
 };
 
+export async function checkStaffAbsentOnDate(
+  staffLinkId: number,
+  dateStr: string,
+): Promise<{ absent: boolean; label: string | null }> {
+  if (!staffLinkId || !dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return { absent: false, label: null };
+  }
+  if (isSunday(dateStr)) {
+    return { absent: false, label: null };
+  }
+  try {
+    const [customHolidays, publicHolidaysRes] = await Promise.all([
+      listCustomHolidays({ startDate: dateStr, endDate: dateStr }).catch(() => []),
+      listPublicHolidays({ startDate: dateStr, endDate: dateStr }).catch(() => ({ holidays: [] })),
+    ]);
+    if (customHolidays.length > 0 || (publicHolidaysRes.holidays ?? []).length > 0) {
+      return { absent: false, label: null };
+    }
+
+    const staffRows = await queryAcademic<(RowDataPacket & { hrms_employee_id: string | null })[]>(
+      `SELECT hrms_employee_id FROM ap_staff_link WHERE id = ? LIMIT 1`,
+      [staffLinkId],
+    );
+    const empNo = staffRows[0]?.hrms_employee_id?.trim();
+    if (!empNo) return { absent: false, label: null };
+
+    const hrmsDb = await getHrmsDb().catch(() => null);
+    if (!hrmsDb) return { absent: false, label: null };
+
+    const dayStart = new Date(`${dateStr}T00:00:00+05:30`);
+    const dayEnd = new Date(`${dateStr}T23:59:59.999+05:30`);
+
+    const [hrmsHoliday, leaves, ods, rawLogs, dailies] = await Promise.all([
+      hrmsDb
+        .collection("holidays")
+        .findOne({
+          $or: [
+            { date: dateStr },
+            { date: { $gte: dayStart, $lte: dayEnd } },
+          ],
+        })
+        .catch(() => null),
+      hrmsDb
+        .collection("leaves")
+        .find({
+          emp_no: empNo,
+          status: { $nin: ["rejected", "cancelled"] },
+          $or: [
+            { fromDate: { $lte: dayEnd }, toDate: { $gte: dayStart } },
+            { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } },
+          ],
+        })
+        .project({ leaveType: 1 })
+        .toArray()
+        .catch(() => []),
+      hrmsDb
+        .collection("ods")
+        .find({
+          emp_no: empNo,
+          status: { $nin: ["rejected", "cancelled"] },
+          $or: [
+            { fromDate: { $lte: dayEnd }, toDate: { $gte: dayStart } },
+            { fromDate: { $lte: dateStr }, toDate: { $gte: dateStr } },
+          ],
+        })
+        .project({ _id: 1 })
+        .toArray()
+        .catch(() => []),
+      hrmsDb
+        .collection("attendancerawlogs")
+        .find({
+          $or: [{ employeeNumber: empNo }, { emp_no: empNo }],
+          $and: [
+            {
+              $or: [
+                { timestamp: { $gte: dayStart, $lte: dayEnd } },
+                { date: { $gte: dayStart, $lte: dayEnd } },
+                { date: dateStr },
+              ],
+            },
+          ],
+        })
+        .project({ _id: 1 })
+        .limit(1)
+        .toArray()
+        .catch(() => []),
+      hrmsDb
+        .collection("attendancedailies")
+        .find({
+          $or: [{ emp_no: empNo }, { employeeNumber: empNo }],
+          $and: [
+            {
+              $or: [
+                { date: dateStr },
+                { date: { $gte: dayStart, $lte: dayEnd } },
+              ],
+            },
+          ],
+        })
+        .project({ status: 1, shifts: 1, odHours: 1 })
+        .toArray()
+        .catch(() => []),
+    ]);
+
+    if (hrmsHoliday) return { absent: false, label: null };
+
+    for (const dl of dailies) {
+      const st = String(dl.status || "").trim().toLowerCase();
+      const shifts = Array.isArray(dl.shifts) ? dl.shifts : [];
+      const hasInTime = shifts.some((s: { inTime?: unknown }) => s?.inTime != null);
+      if (
+        ["h", "holiday", "wo", "week_off", "weekoff", "week off"].includes(st) ||
+        shifts.some((s: { status?: unknown }) =>
+          ["h", "holiday", "wo", "week_off", "weekoff", "week off"].includes(
+            String(s?.status || "").trim().toLowerCase(),
+          ),
+        )
+      ) {
+        return { absent: false, label: null };
+      }
+      if (
+        hasInTime ||
+        ["present", "p", "pd", "partial", "half_day", "od"].includes(st) ||
+        Number(dl.odHours || 0) > 0
+      ) {
+        return { absent: false, label: null };
+      }
+    }
+
+    if (rawLogs.length > 0 || ods.length > 0) {
+      return { absent: false, label: null };
+    }
+
+    if (leaves.length > 0) {
+      const lt = leaves[0]?.leaveType ? `Leave (${leaves[0].leaveType})` : "On Leave";
+      return { absent: true, label: lt };
+    }
+
+    return { absent: true, label: "No Thumb (Absent)" };
+  } catch {
+    return { absent: false, label: null };
+  }
+}
+
 export type MonthDayStatus = {
   date: string;
   total: number;
   posted: number;
-  status: "completed" | "partial" | "not_started";
+  status: "completed" | "partial" | "not_started" | "holiday" | "staff_absent";
+  label?: string;
 };
 
 export async function getAttendanceMonthStatus(filters: {
@@ -1820,7 +1985,7 @@ export async function getAttendanceMonthStatus(filters: {
   const where = [
     "cs.session_date >= ?",
     "cs.session_date <= ?",
-    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived', 'holiday')",
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
     "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
   ];
   const params: unknown[] = [startDate, endDate];
@@ -1868,32 +2033,305 @@ export async function getAttendanceMonthStatus(filters: {
     session_date: string;
     total: number;
     posted: number;
+    holiday_count: number;
   };
 
-  const rows = await queryAcademic<Row[]>(
-    `
-    SELECT
-      DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
-      COUNT(DISTINCT cs.id) AS total,
-      COUNT(DISTINCT CASE WHEN ap.id IS NOT NULL OR cs.status = 'posted' THEN cs.id END) AS posted
-    FROM ap_class_sessions cs
-    LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
-    LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
-    WHERE ${where.join(" AND ")}
-    GROUP BY DATE_FORMAT(cs.session_date, '%Y-%m-%d')
-    `,
-    params,
-  );
+  const [rows, customHolidays, publicHolidaysRes, hrmsHolidays] = await Promise.all([
+    queryAcademic<Row[]>(
+      `
+      SELECT
+        DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
+        COUNT(DISTINCT CASE WHEN cs.status <> 'holiday' THEN cs.id END) AS total,
+        COUNT(DISTINCT CASE WHEN ap.id IS NOT NULL OR cs.status = 'posted' THEN cs.id END) AS posted,
+        COUNT(DISTINCT CASE WHEN cs.status = 'holiday' THEN cs.id END) AS holiday_count
+      FROM ap_class_sessions cs
+      LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
+      WHERE ${where.join(" AND ")}
+      GROUP BY DATE_FORMAT(cs.session_date, '%Y-%m-%d')
+      `,
+      params,
+    ),
+    listCustomHolidays({ startDate, endDate }).catch(() => []),
+    listPublicHolidays({ startDate, endDate }).catch(() => ({ holidays: [] })),
+    (async () => {
+      try {
+        const hrmsDb = await getHrmsDb().catch(() => null);
+        if (!hrmsDb) return [];
+        const monthStartDt = new Date(`${startDate}T00:00:00+05:30`);
+        const monthEndDt = new Date(`${endDate}T23:59:59.999+05:30`);
+        return await hrmsDb
+          .collection("holidays")
+          .find({
+            $or: [
+              { date: { $gte: startDate, $lte: endDate } },
+              { date: { $gte: monthStartDt, $lte: monthEndDt } },
+            ],
+          })
+          .project({ date: 1, name: 1, title: 1 })
+          .toArray()
+          .catch(() => []);
+      } catch {
+        return [];
+      }
+    })(),
+  ]);
+
+  const scopeFilter: HolidayScope = {
+    collegeId: filters.collegeId ?? null,
+    courseId: filters.courseId ?? null,
+    branchId: filters.branchId ?? null,
+    batch: filters.batch ?? null,
+    yearOfStudy: filters.year ?? null,
+    semesterNumber: filters.semester ?? null,
+  };
+
+  const holidayLabelByDate = new Map<string, string>();
+  for (const h of customHolidays) {
+    const matchesScope =
+      !filters.collegeId && !filters.courseId && !filters.branchId
+        ? h.targetCollege == null && h.targetCourse == null && h.targetBranch == null
+        : holidayAppliesToScope(h, scopeFilter);
+    if (matchesScope) {
+      const d = h.holidayDate.slice(0, 10);
+      if (!holidayLabelByDate.has(d)) {
+        holidayLabelByDate.set(d, h.title || "Institute Holiday");
+      }
+    }
+  }
+  for (const ph of publicHolidaysRes.holidays ?? []) {
+    if (!holidayLabelByDate.has(ph.date)) {
+      holidayLabelByDate.set(ph.date, ph.localName || ph.title || "Public Holiday");
+    }
+  }
+  for (const hh of hrmsHolidays) {
+    const rawD = hh.date;
+    const dStr =
+      typeof rawD === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rawD.trim())
+        ? rawD.trim()
+        : rawD
+          ? new Date(new Date(rawD as string | Date).getTime() + 5.5 * 60 * 60 * 1000)
+              .toISOString()
+              .slice(0, 10)
+          : "";
+    if (dStr && dStr >= startDate && dStr <= endDate && !holidayLabelByDate.has(dStr)) {
+      holidayLabelByDate.set(
+        dStr,
+        String(hh.name || hh.title || "HRMS Holiday"),
+      );
+    }
+  }
+
+  // Staff absent / leave days from HRMS when viewing a specific staff member
+  const staffAbsentByDate = new Map<string, string>();
+  const staffPresentDates = new Set<string>();
+  let hrmsChecked = false;
+  if (filters.facultyStaffLinkId != null && filters.facultyStaffLinkId > 0) {
+    try {
+      const staffRows = await queryAcademic<(RowDataPacket & { hrms_employee_id: string | null })[]>(
+        `SELECT hrms_employee_id FROM ap_staff_link WHERE id = ? LIMIT 1`,
+        [filters.facultyStaffLinkId],
+      );
+      const empNo = staffRows[0]?.hrms_employee_id?.trim();
+      if (empNo) {
+        const hrmsDb = await getHrmsDb().catch(() => null);
+        if (hrmsDb) {
+          hrmsChecked = true;
+          const monthStartDt = new Date(`${startDate}T00:00:00+05:30`);
+          const monthEndDt = new Date(`${endDate}T23:59:59.999+05:30`);
+          const toIstYmd = (val: unknown): string | null => {
+            if (!val) return null;
+            if (typeof val === "string" && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+              return val.trim();
+            }
+            const dt = new Date(val as string | Date);
+            if (isNaN(dt.getTime())) return null;
+            return new Date(dt.getTime() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+          };
+
+          const [leaves, dailies, rawLogs, ods] = await Promise.all([
+            hrmsDb
+              .collection("leaves")
+              .find({
+                emp_no: empNo,
+                status: { $nin: ["rejected", "cancelled"] },
+                $or: [
+                  { fromDate: { $lte: monthEndDt }, toDate: { $gte: monthStartDt } },
+                  { fromDate: { $lte: endDate }, toDate: { $gte: startDate } },
+                ],
+              })
+              .project({ leaveType: 1, fromDate: 1, toDate: 1 })
+              .toArray()
+              .catch(() => []),
+            hrmsDb
+              .collection("attendancedailies")
+              .find({
+                $or: [{ emp_no: empNo }, { employeeNumber: empNo }],
+                $or2: undefined,
+                $and: [
+                  {
+                    $or: [
+                      { date: { $gte: startDate, $lte: endDate } },
+                      { date: { $gte: monthStartDt, $lte: monthEndDt } },
+                    ],
+                  },
+                ],
+              })
+              .project({ date: 1, status: 1, shifts: 1, odHours: 1 })
+              .toArray()
+              .catch(() => []),
+            hrmsDb
+              .collection("attendancerawlogs")
+              .find({
+                $or: [{ employeeNumber: empNo }, { emp_no: empNo }],
+                $and: [
+                  {
+                    $or: [
+                      { timestamp: { $gte: monthStartDt, $lte: monthEndDt } },
+                      { date: { $gte: monthStartDt, $lte: monthEndDt } },
+                      { date: { $gte: startDate, $lte: endDate } },
+                    ],
+                  },
+                ],
+              })
+              .project({ timestamp: 1, date: 1, createdAt: 1 })
+              .toArray()
+              .catch(() => []),
+            hrmsDb
+              .collection("ods")
+              .find({
+                emp_no: empNo,
+                status: { $nin: ["rejected", "cancelled"] },
+                $or: [
+                  { fromDate: { $lte: monthEndDt }, toDate: { $gte: monthStartDt } },
+                  { fromDate: { $lte: endDate }, toDate: { $gte: startDate } },
+                ],
+              })
+              .project({ fromDate: 1, toDate: 1 })
+              .toArray()
+              .catch(() => []),
+          ]);
+
+          for (const log of rawLogs) {
+            const dStr = toIstYmd(log.timestamp || log.createdAt || log.date);
+            if (dStr && dStr >= startDate && dStr <= endDate) {
+              staffPresentDates.add(dStr);
+            }
+          }
+
+          for (const od of ods) {
+            const fStr = toIstYmd(od.fromDate);
+            const tStr = toIstYmd(od.toDate) || fStr;
+            if (!fStr) continue;
+            const clampStart = fStr < startDate ? startDate : fStr;
+            const clampEnd = (tStr || fStr) > endDate ? endDate : (tStr || fStr);
+            if (clampStart <= clampEnd) {
+              for (const d of eachIsoDateInclusive(clampStart, clampEnd)) {
+                staffPresentDates.add(d);
+              }
+            }
+          }
+
+          for (const lv of leaves) {
+            const fStr = toIstYmd(lv.fromDate);
+            const tStr = toIstYmd(lv.toDate) || fStr;
+            if (!fStr) continue;
+            const clampStart = fStr < startDate ? startDate : fStr;
+            const clampEnd = (tStr || fStr) > endDate ? endDate : (tStr || fStr);
+            if (clampStart <= clampEnd) {
+              for (const d of eachIsoDateInclusive(clampStart, clampEnd)) {
+                staffAbsentByDate.set(d, lv.leaveType ? `Leave (${lv.leaveType})` : "On Leave");
+              }
+            }
+          }
+
+          for (const dl of dailies) {
+            const dStr = toIstYmd(dl.date);
+            if (!dStr || dStr < startDate || dStr > endDate) continue;
+            const st = String(dl.status || "").trim().toLowerCase();
+            const shifts = Array.isArray(dl.shifts) ? dl.shifts : [];
+            const hasInTime = shifts.some((s: { inTime?: unknown }) => s?.inTime != null);
+            const isHolidayDaily =
+              ["h", "holiday", "wo", "week_off", "weekoff", "week off"].includes(st) ||
+              shifts.some((s: { status?: unknown }) =>
+                ["h", "holiday", "wo", "week_off", "weekoff", "week off"].includes(
+                  String(s?.status || "").trim().toLowerCase(),
+                ),
+              );
+            if (isHolidayDaily) {
+              if (!holidayLabelByDate.has(dStr)) {
+                holidayLabelByDate.set(
+                  dStr,
+                  ["wo", "week_off", "weekoff", "week off"].includes(st)
+                    ? "Week Off"
+                    : "HRMS Holiday",
+                );
+              }
+            } else if (
+              hasInTime ||
+              ["present", "p", "pd", "partial", "half_day", "od"].includes(st) ||
+              Number(dl.odHours || 0) > 0
+            ) {
+              staffPresentDates.add(dStr);
+            } else if (
+              ["absent", "a", "leave", "l", "lop"].includes(st) &&
+              !staffAbsentByDate.has(dStr)
+            ) {
+              staffAbsentByDate.set(dStr, st === "leave" || st === "l" ? "On Leave" : "Staff Absent");
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore HRMS fallback errors
+    }
+  }
+
+  const sessionMap = new Map<string, { total: number; posted: number; holidayCount: number }>();
+  for (const r of rows) {
+    sessionMap.set(String(r.session_date).slice(0, 10), {
+      total: Number(r.total || 0),
+      posted: Number(r.posted || 0),
+      holidayCount: Number(r.holiday_count || 0),
+    });
+  }
 
   const days: Record<string, MonthDayStatus> = {};
-  for (const r of rows) {
-    const d = String(r.session_date).slice(0, 10);
-    const total = Number(r.total || 0);
-    const posted = Number(r.posted || 0);
-    if (total <= 0) continue;
+  for (const d of eachIsoDateInclusive(startDate, endDate)) {
+    const sess = sessionMap.get(d) ?? { total: 0, posted: 0, holidayCount: 0 };
+    const holidayLabel = holidayLabelByDate.get(d);
+    const sunday = isSunday(d);
+    const sessionHoliday = sess.holidayCount > 0 && sess.total === 0;
+
+    if (sunday || holidayLabel || sessionHoliday) {
+      days[d] = {
+        date: d,
+        total: sess.total,
+        posted: sess.posted,
+        status: "holiday",
+        label: holidayLabel || (sunday ? "Sunday" : "Holiday"),
+      };
+      continue;
+    }
+
+    const staffAbsentLabel =
+      staffAbsentByDate.get(d) ||
+      (hrmsChecked && !staffPresentDates.has(d) ? "No Thumb (Absent)" : undefined);
+    if (staffAbsentLabel && sess.posted === 0) {
+      days[d] = {
+        date: d,
+        total: sess.total,
+        posted: sess.posted,
+        status: "staff_absent",
+        label: staffAbsentLabel,
+      };
+      continue;
+    }
+
+    if (sess.total <= 0) continue;
     const status: MonthDayStatus["status"] =
-      posted >= total ? "completed" : posted > 0 ? "partial" : "not_started";
-    days[d] = { date: d, total, posted, status };
+      sess.posted >= sess.total ? "completed" : sess.posted > 0 ? "partial" : "not_started";
+    days[d] = { date: d, total: sess.total, posted: sess.posted, status };
   }
 
   return { month: monthStr, days };

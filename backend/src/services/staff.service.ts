@@ -378,7 +378,10 @@ async function loadDailyStaffOverviewPool(
         `SELECT DISTINCT te.faculty_staff_link_id AS staff_id
          FROM ap_timetable_entries te
          JOIN ap_timetable_plans p ON p.id = te.plan_id
-         WHERE p.college_id IN (${cPlaceholders}) AND te.faculty_staff_link_id IS NOT NULL
+         WHERE p.college_id IN (${cPlaceholders})
+           AND p.status = 'published'
+           AND COALESCE(p.is_sandbox, 0) = 0
+           AND te.faculty_staff_link_id IS NOT NULL
          UNION
          SELECT DISTINCT cs.faculty_staff_link_id AS staff_id
          FROM ap_class_sessions cs

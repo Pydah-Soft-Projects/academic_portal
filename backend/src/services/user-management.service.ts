@@ -1861,7 +1861,8 @@ export async function syncAllTimetableStaffUsers(input?: {
     FROM ap_timetable_entries e
     INNER JOIN ap_timetable_plans p ON p.id = e.plan_id
     WHERE e.faculty_staff_link_id IS NOT NULL
-      AND p.status IN ('published', 'draft', 'in_review')
+      AND p.status = 'published'
+      AND COALESCE(p.is_sandbox, 0) = 0
     `,
   );
 
@@ -1922,7 +1923,8 @@ export async function syncAllTimetableStaffUsers(input?: {
         WHERE e.faculty_staff_link_id = ?
           AND p.college_id = ?
           AND p.branch_id = ?
-          AND p.status IN ('published', 'draft', 'in_review')
+          AND p.status = 'published'
+          AND COALESCE(p.is_sandbox, 0) = 0
         `,
         [assignment.staff_link_id, assignment.college_id, assignment.branch_id],
       );
@@ -1962,8 +1964,8 @@ export async function syncAllTimetableStaffUsers(input?: {
 }
 
 /**
- * Synchronize all active HRMS teaching faculty into ap_users and ap_staff_link with the 'staff' role.
- * Ensures all existing staff in HRMS or ap_staff_link receive active portal accounts with the 'staff' role.
+ * Synchronize teaching faculty who have published master timetable assignments into ap_users and ap_staff_link
+ * using their actual published college/branch scope (never a hardcoded default college).
  */
 export async function syncAllHrmsTeachingStaffUsers(input?: {
   actorUserId?: number | null;
@@ -1982,8 +1984,50 @@ export async function syncAllHrmsTeachingStaffUsers(input?: {
     .project(HRMS_EMPLOYEE_PROJECTION)
     .toArray();
 
+  // Only published, non-sandbox master timetables determine staff college/branch placement
+  const publishedRows = await queryAcademic<
+    (RowDataPacket & {
+      staff_link_id: number;
+      hrms_employee_id: string;
+      display_name: string | null;
+      college_id: number;
+      branch_id: number | null;
+    })[]
+  >(
+    `
+    SELECT DISTINCT
+      sl.id AS staff_link_id,
+      sl.hrms_employee_id,
+      sl.display_name,
+      p.college_id,
+      p.branch_id
+    FROM ap_timetable_entries e
+    INNER JOIN ap_timetable_plans p ON p.id = e.plan_id
+    INNER JOIN ap_staff_link sl ON sl.id = e.faculty_staff_link_id
+    WHERE e.faculty_staff_link_id IS NOT NULL
+      AND p.status = 'published'
+      AND COALESCE(p.is_sandbox, 0) = 0
+      AND p.college_id IS NOT NULL
+    `,
+  );
+
+  const scopesByHrmsId = new Map<string, Array<{ staffLinkId: number; collegeId: number; branchId: number | null; displayName: string | null }>>();
+  for (const r of publishedRows) {
+    const key = String(r.hrms_employee_id ?? "").trim();
+    if (!key) continue;
+    const list = scopesByHrmsId.get(key) ?? [];
+    list.push({
+      staffLinkId: Number(r.staff_link_id),
+      collegeId: Number(r.college_id),
+      branchId: r.branch_id != null ? Number(r.branch_id) : null,
+      displayName: r.display_name,
+    });
+    scopesByHrmsId.set(key, list);
+  }
+
   let totalHrmsTeachingStaff = 0;
   let syncedStaffCount = 0;
+  const syncedKeys = new Set<string>();
 
   for (const raw of emps) {
     const profile = extractHrmsStaffProfile(raw as Record<string, unknown>, lookups);
@@ -1992,34 +2036,40 @@ export async function syncAllHrmsTeachingStaffUsers(input?: {
     }
     totalHrmsTeachingStaff++;
 
-    try {
-      const res = await ensureStaffUserForSubjectAssignment({
-        hrmsEmployeeId: profile.hrmsId,
-        displayName: profile.name,
-        collegeId: 1,
-        actorUserId: input?.actorUserId,
-        ipAddress: input?.ipAddress,
-      });
-      if (res) {
-        syncedStaffCount++;
+    const scopes = scopesByHrmsId.get(profile.hrmsId) ?? [];
+    for (const sc of scopes) {
+      try {
+        const res = await ensureStaffUserForSubjectAssignment({
+          facultyStaffLinkId: sc.staffLinkId,
+          hrmsEmployeeId: profile.hrmsId,
+          displayName: profile.name,
+          collegeId: sc.collegeId,
+          branchId: sc.branchId,
+          actorUserId: input?.actorUserId,
+          ipAddress: input?.ipAddress,
+        });
+        if (res) {
+          syncedStaffCount++;
+          syncedKeys.add(`${profile.hrmsId}:${sc.collegeId}:${sc.branchId ?? "all"}`);
+        }
+      } catch (err) {
+        console.warn("Failed to ensure staff user for HRMS teaching employee", profile.hrmsId, err);
       }
-    } catch (err) {
-      console.warn("Failed to ensure staff user for HRMS teaching employee", profile.hrmsId, err);
     }
   }
 
-  // Also ensure every record in ap_staff_link has an active staff account
-  const linkRows = await queryAcademic<
-    (RowDataPacket & { id: number; hrms_employee_id: string; display_name: string | null })[]
-  >(`SELECT id, hrms_employee_id, display_name FROM ap_staff_link`);
-
-  for (const sl of linkRows) {
+  // Also ensure every published timetable assignment in ap_staff_link has an active staff account
+  for (const r of publishedRows) {
+    const hrmsId = String(r.hrms_employee_id ?? "").trim();
+    const scopeKey = `${hrmsId}:${Number(r.college_id)}:${r.branch_id ?? "all"}`;
+    if (syncedKeys.has(scopeKey)) continue;
     try {
       const res = await ensureStaffUserForSubjectAssignment({
-        facultyStaffLinkId: Number(sl.id),
-        hrmsEmployeeId: sl.hrms_employee_id,
-        displayName: sl.display_name,
-        collegeId: 1,
+        facultyStaffLinkId: Number(r.staff_link_id),
+        hrmsEmployeeId: hrmsId,
+        displayName: r.display_name,
+        collegeId: Number(r.college_id),
+        branchId: r.branch_id != null ? Number(r.branch_id) : null,
         actorUserId: input?.actorUserId,
         ipAddress: input?.ipAddress,
       });
@@ -2027,7 +2077,7 @@ export async function syncAllHrmsTeachingStaffUsers(input?: {
         syncedStaffCount++;
       }
     } catch (err) {
-      console.warn("Failed to ensure staff user for ap_staff_link", sl.id, err);
+      console.warn("Failed to ensure staff user for ap_staff_link", r.staff_link_id, err);
     }
   }
 

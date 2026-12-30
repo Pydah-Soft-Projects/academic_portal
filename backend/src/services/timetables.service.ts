@@ -1500,7 +1500,7 @@ export async function getTimetablePlanner(filters: TimetablePlannerFilters = {})
 
 async function resolveFacultyLink(
   assignment: AssignmentInput,
-  context?: {
+  _context?: {
     collegeId?: number | null;
     branchId?: number | null;
     actorUserId?: number | null;
@@ -1509,23 +1509,7 @@ async function resolveFacultyLink(
 ) {
   if (!assignment.hrmsEmployeeId && !assignment.facultyStaffLinkId) return null;
 
-  if (context?.collegeId) {
-    try {
-      const result = await ensureStaffUserForSubjectAssignment({
-        hrmsEmployeeId: assignment.hrmsEmployeeId ?? null,
-        facultyStaffLinkId: assignment.facultyStaffLinkId ?? null,
-        displayName: assignment.facultyName ?? null,
-        collegeId: context.collegeId,
-        branchId: context.branchId ?? null,
-        actorUserId: context.actorUserId ?? null,
-        ipAddress: context.ipAddress ?? null,
-      });
-      if (result) return result.staffLinkId;
-    } catch (err) {
-      console.warn("Could not ensure staff user profile on resolveFacultyLink", err);
-    }
-  }
-
+  // Draft/sandbox saves only link the staff identity; user role/scope access is granted only on master publish.
   if (assignment.facultyStaffLinkId) return assignment.facultyStaffLinkId;
   if (!assignment.hrmsEmployeeId) return null;
   return ensureStaffLink({
@@ -2932,25 +2916,27 @@ export async function publishTimetablePlan(
   // 2. Only after validation succeeds: freeze current EMS subject labels into entry snapshots
   const snapshotRefresh = await refreshEntrySubjectSnapshots(planId);
 
-  // 3. Ensure staff user profiles for unique faculty only (once per faculty, not per slot)
-  const uniqueFacultyIds = [
-    ...new Set(
-      entries
-        .map((e) => e.faculty_staff_link_id)
-        .filter((id): id is number => typeof id === "number" && id > 0),
-    ),
-  ];
-  for (const facultyId of uniqueFacultyIds) {
-    try {
-      await ensureStaffUserForSubjectAssignment({
-        facultyStaffLinkId: facultyId,
-        collegeId: plan.college_id,
-        branchId: plan.branch_id,
-        actorUserId: options?.actorUserId,
-        ipAddress: options?.ipAddress,
-      });
-    } catch (err) {
-      console.warn("Could not ensure staff user profile on publish for faculty", facultyId, err);
+  // 3. Ensure staff user profiles for unique faculty only on master publish (never for sandbox)
+  if (!isSandboxPlan) {
+    const uniqueFacultyIds = [
+      ...new Set(
+        entries
+          .map((e) => e.faculty_staff_link_id)
+          .filter((id): id is number => typeof id === "number" && id > 0),
+      ),
+    ];
+    for (const facultyId of uniqueFacultyIds) {
+      try {
+        await ensureStaffUserForSubjectAssignment({
+          facultyStaffLinkId: facultyId,
+          collegeId: plan.college_id,
+          branchId: plan.branch_id,
+          actorUserId: options?.actorUserId,
+          ipAddress: options?.ipAddress,
+        });
+      } catch (err) {
+        console.warn("Could not ensure staff user profile on publish for faculty", facultyId, err);
+      }
     }
   }
 

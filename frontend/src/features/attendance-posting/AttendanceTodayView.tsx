@@ -86,6 +86,7 @@ type ListResponse = {
   posted: number;
   mySessionsCount?: number;
   currentStaffLinkId?: number | null;
+  staffAbsent?: { absent: boolean; label: string | null } | null;
   data: AttendanceSessionCard[];
   generated?: { planCount: number; created: number } | null;
   source?: { sessions: string; holidays: string };
@@ -727,6 +728,20 @@ export function AttendanceTodayView() {
         </div>
       )}
 
+      {/* Staff Absent / Leave Lock Banner */}
+      {isMyOnlyScope && payload?.staffAbsent?.absent ? (
+        <Card className="border-purple-200 bg-purple-50">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="h-4 w-4 text-purple-700 shrink-0 mt-0.5" />
+            <p className="text-xs font-semibold text-purple-900">
+              Attendance Posting Locked — You are marked{" "}
+              <strong>{payload.staffAbsent.label || "Absent"}</strong> in HRMS on{" "}
+              {formatDate(fromYMD(date))}. Attendance cannot be posted for dates when you are absent.
+            </p>
+          </div>
+        </Card>
+      ) : null}
+
       {/* Row: Search on Left & Status Filters */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-0.5">
         {/* Quick Search on Left side */}
@@ -1032,21 +1047,32 @@ export function AttendanceTodayView() {
               </div>
 
               <div className="mt-2.5 pt-0.5">
-                <Link href={`/attendance-posting/${item.id}?date=${encodeURIComponent(date)}`} className="block w-full">
+                {isMyOnlyScope && payload?.staffAbsent?.absent && !item.posted ? (
                   <Button
-                    className="w-full h-7.5 sm:h-8 text-xs font-semibold active:scale-[0.99] transition-transform"
-                    variant={item.posted ? "secondary" : "primary"}
+                    className="w-full h-7.5 sm:h-8 text-xs font-semibold opacity-60 cursor-not-allowed"
+                    variant="secondary"
+                    disabled
+                    title={`Disabled: ${payload.staffAbsent.label || "Staff Absent"} in HRMS`}
                   >
-                    {item.posted
-                      ? "Review / Edit Attendance"
-                      : item.isMySession
-                        ? (item.sections && item.sections.length > 1) ||
-                          (item.branches && item.branches.length > 1)
-                          ? "Post Attendance (Combined)"
-                          : "Post Attendance"
-                        : "Post Attendance (Dept / Substitute)"}
+                    {payload.staffAbsent.label || "Absent"} — Posting Locked
                   </Button>
-                </Link>
+                ) : (
+                  <Link href={`/attendance-posting/${item.id}?date=${encodeURIComponent(date)}`} className="block w-full">
+                    <Button
+                      className="w-full h-7.5 sm:h-8 text-xs font-semibold active:scale-[0.99] transition-transform"
+                      variant={item.posted ? "secondary" : "primary"}
+                    >
+                      {item.posted
+                        ? "Review / Edit Attendance"
+                        : item.isMySession
+                          ? (item.sections && item.sections.length > 1) ||
+                            (item.branches && item.branches.length > 1)
+                            ? "Post Attendance (Combined)"
+                            : "Post Attendance"
+                          : "Post Attendance (Dept / Substitute)"}
+                    </Button>
+                  </Link>
+                )}
               </div>
             </Card>
           ))}
@@ -1080,7 +1106,8 @@ type MonthDayStatus = {
   date: string;
   total: number;
   posted: number;
-  status: "completed" | "partial" | "not_started";
+  status: "completed" | "partial" | "not_started" | "holiday" | "staff_absent";
+  label?: string;
 };
 
 function AttendanceCalendarModal({
@@ -1273,21 +1300,29 @@ function AttendanceCalendarModal({
                   title={
                     isFuture
                       ? "Future date"
-                      : info
-                        ? `${ymd}: ${info.posted}/${info.total} sessions posted`
-                        : `${ymd}: No sessions`
+                      : info?.status === "holiday"
+                        ? `${ymd}: ${info.label || "Holiday"}`
+                        : info?.status === "staff_absent"
+                          ? `${ymd}: ${info.label || "Staff Absent / Leave"}`
+                          : info
+                            ? `${ymd}: ${info.posted}/${info.total} sessions posted`
+                            : `${ymd}: No sessions`
                   }
                   className={cn(
                     "relative flex h-9 items-center justify-center rounded-lg text-xs font-bold transition-all",
                     isFuture
                       ? "text-slate-300 cursor-not-allowed"
-                      : status === "completed"
-                        ? "bg-emerald-500 text-white hover:bg-emerald-600"
-                        : status === "partial"
-                          ? "bg-amber-400 text-amber-950 hover:bg-amber-500"
-                          : status === "not_started"
-                            ? "bg-rose-500 text-white hover:bg-rose-600"
-                            : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200",
+                      : status === "holiday"
+                        ? "bg-sky-100 text-sky-900 border border-sky-300 hover:bg-sky-200"
+                        : status === "staff_absent"
+                          ? "bg-purple-500 text-white hover:bg-purple-600"
+                          : status === "completed"
+                            ? "bg-emerald-500 text-white hover:bg-emerald-600"
+                            : status === "partial"
+                              ? "bg-amber-400 text-amber-950 hover:bg-amber-500"
+                              : status === "not_started"
+                                ? "bg-rose-500 text-white hover:bg-rose-600"
+                                : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200",
                     isSelected && "ring-2 ring-navy-900 ring-offset-1",
                   )}
                 >
@@ -1298,7 +1333,7 @@ function AttendanceCalendarModal({
           </div>
 
           {/* Legend */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px] font-semibold">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-slate-100 pt-3 text-[11px] font-semibold">
             <div className="flex items-center gap-1.5">
               <span className="h-3 w-3 rounded-full bg-emerald-500" />
               <span className="text-slate-700">Completed</span>
@@ -1311,6 +1346,16 @@ function AttendanceCalendarModal({
               <span className="h-3 w-3 rounded-full bg-rose-500" />
               <span className="text-slate-700">Not Started</span>
             </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-full bg-sky-200 border border-sky-400" />
+              <span className="text-slate-700">Holiday</span>
+            </div>
+            {(mine || Object.values(dayStatusMap).some((d) => d.status === "staff_absent")) && (
+              <div className="flex items-center gap-1.5">
+                <span className="h-3 w-3 rounded-full bg-purple-500" />
+                <span className="text-slate-700">Absent / Leave</span>
+              </div>
+            )}
           </div>
 
           {/* Footer */}

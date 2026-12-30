@@ -571,7 +571,7 @@ export const PERMISSION_MATRIX_MODULES: MatrixModuleDef[] = [
     href: "/reports",
     iconName: "FileBarChart2",
     sidebarUnlockPermissions: ["reports.view"],
-    accessNote: "Unlocks reports navigation including Timetables, Staff Analytics, Subject Analytics, and Student Reports.",
+    accessNote: "Unlocks reports navigation including Timetables, Staff Reports, Subject Analytics, and Student Reports.",
     permissions: [asDef("reports.view")],
   },
 

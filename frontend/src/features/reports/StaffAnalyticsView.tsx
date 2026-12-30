@@ -224,6 +224,11 @@ export function StaffAnalyticsView({
 
   // Modal for individual faculty audit
   const [activeFacultyModal, setActiveFacultyModal] = useState<FacultyRowData | null>(null);
+  const [modalDateFilter, setModalDateFilter] = useState<string>("all");
+
+  useEffect(() => {
+    setModalDateFilter("all");
+  }, [activeFacultyModal?.hrmsId]);
 
   // Fetch status
   const [loading, setLoading] = useState(false);
@@ -421,8 +426,8 @@ export function StaffAnalyticsView({
         timeList.length === 1
           ? timeList[0]
           : selectedCollegeId !== "all" && timeList[0]
-          ? timeList[0]
-          : "Class Slot";
+            ? timeList[0]
+            : "Class Slot";
 
       result.push({
         label,
@@ -920,6 +925,22 @@ export function StaffAnalyticsView({
     return list;
   }, [activeFacultyModal]);
 
+  const modalDateSummaries = useMemo(() => {
+    if (!activeFacultyModal || allDatesInRange.length <= 1) return [];
+    return allDatesInRange.map((d) => {
+      const slotsForDate = mergedAuditSlots.filter((s) => s.date === d);
+      const total = slotsForDate.length;
+      const posted = slotsForDate.filter((s) => s.isConducted).length;
+      const pending = total - posted;
+      return { date: d, total, posted, pending };
+    });
+  }, [activeFacultyModal, allDatesInRange, mergedAuditSlots]);
+
+  const visibleAuditSlots = useMemo(() => {
+    if (modalDateFilter === "all") return mergedAuditSlots;
+    return mergedAuditSlots.filter((s) => s.date === modalDateFilter);
+  }, [mergedAuditSlots, modalDateFilter]);
+
   const handleSort = (field: SortField) => {
     if (sortField === field) {
       setSortAsc((prev) => !prev);
@@ -1213,7 +1234,7 @@ export function StaffAnalyticsView({
               </div>
               <div>
                 <h1 className="text-lg font-black tracking-tight text-navy-950">
-                  Staff Analytics &amp; Master Slot Attendance Audit
+                  Staff Reports &amp; Master Slot Attendance Audit
                 </h1>
                 <p className="text-xs text-slate-500">
                   Faculty master timetable slots tracking &bull; Slot-by-slot attendance posting verification (Yes / No)
@@ -1427,126 +1448,6 @@ export function StaffAnalyticsView({
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. SUMMARY KPI OVERVIEW CARDS */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
-        {/* Card 1: Active Faculty */}
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Faculty Staff
-            </span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700">
-              <Users className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-navy-950">{stats.totalFaculty}</span>
-            <span className="text-[11px] font-semibold text-slate-500">Members</span>
-          </div>
-          <div className="mt-1 text-[11px] text-slate-500">
-            Across selected academic scope
-          </div>
-        </div>
-
-        {/* Card 2: Master Timetable Slots */}
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Master Slots
-            </span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
-              <CalendarDays className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-navy-950">{stats.totalSlots}</span>
-            <span className="text-[11px] font-semibold text-blue-700">Scheduled</span>
-          </div>
-          <div className="mt-1 text-[11px] text-slate-500">
-            Assigned from master timetable
-          </div>
-        </div>
-
-        {/* Card 3: Attendance Posted (YES) */}
-        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-emerald-800 uppercase tracking-wider">
-              Posted (Yes)
-            </span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-800">
-              <CheckCircle2 className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-emerald-900">{stats.totalPosted}</span>
-            <span className="text-[11px] font-bold text-emerald-700">Slots Verified</span>
-          </div>
-          <div className="mt-1 text-[11px] text-emerald-700">
-            Attendance submitted &amp; held
-          </div>
-        </div>
-
-        {/* Card 4: Attendance Pending (NO) */}
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-rose-800 uppercase tracking-wider">
-              Pending (No)
-            </span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-100 text-rose-800">
-              <XCircle className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-black text-rose-900">{stats.totalPending}</span>
-            <span className="text-[11px] font-bold text-rose-700">Unposted Slots</span>
-          </div>
-          <div className="mt-1 text-[11px] text-rose-700">
-            {stats.defaulterCount} staff with 0 postings
-          </div>
-        </div>
-
-        {/* Card 5: Overall Posting Rate % */}
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs relative overflow-hidden">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-              Posting Compliance
-            </span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
-              <CheckCheck className="h-4 w-4" />
-            </div>
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span
-              className={cn(
-                "text-2xl font-black",
-                stats.overallRate >= 80
-                  ? "text-emerald-700"
-                  : stats.overallRate >= 50
-                    ? "text-amber-700"
-                    : "text-rose-700",
-              )}
-            >
-              {stats.overallRate}%
-            </span>
-            <span className="text-[11px] font-bold text-slate-500">Compliance</span>
-          </div>
-          {/* Visual progress bar */}
-          <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-            <div
-              className={cn(
-                "h-full rounded-full transition-all duration-500",
-                stats.overallRate >= 80
-                  ? "bg-emerald-500"
-                  : stats.overallRate >= 50
-                    ? "bg-amber-500"
-                    : "bg-rose-500",
-              )}
-              style={{ width: `${Math.min(100, Math.max(0, stats.overallRate))}%` }}
-            />
           </div>
         </div>
       </div>
@@ -2070,10 +1971,85 @@ export function StaffAnalyticsView({
 
             {/* Modal Sessions Table */}
             <div className="p-4 overflow-y-auto flex-1">
+              {/* Date-wise Summary Cards (shown when multiple dates are selected) */}
+              {modalDateSummaries.length > 1 && (
+                <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-600">
+                      Date-Wise Breakdown (Click a date to filter)
+                    </span>
+                    {modalDateFilter !== "all" && (
+                      <button
+                        type="button"
+                        onClick={() => setModalDateFilter("all")}
+                        className="text-[10px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                      >
+                        Show All Dates
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setModalDateFilter("all")}
+                      className={cn(
+                        "rounded-lg border px-2.5 py-1.5 text-left transition-all cursor-pointer",
+                        modalDateFilter === "all"
+                          ? "border-navy-900 bg-navy-900 text-white shadow-xs"
+                          : "border-slate-200 bg-white text-slate-700 hover:border-slate-300",
+                      )}
+                    >
+                      <div className="text-[10px] font-bold uppercase tracking-wide opacity-90">
+                        All Dates ({modalDateSummaries.length})
+                      </div>
+                      <div className="text-[11px] font-black mt-0.5">
+                        {mergedAuditSlots.filter((s) => s.isConducted).length} / {mergedAuditSlots.length} Posted
+                      </div>
+                    </button>
+
+                    {modalDateSummaries.map((ds) => {
+                      const isSelected = modalDateFilter === ds.date;
+                      const allDone = ds.total > 0 && ds.posted === ds.total;
+                      const partial = ds.posted > 0 && ds.posted < ds.total;
+                      const noneDone = ds.total > 0 && ds.posted === 0;
+                      return (
+                        <button
+                          key={ds.date}
+                          type="button"
+                          onClick={() => setModalDateFilter(isSelected ? "all" : ds.date)}
+                          className={cn(
+                            "rounded-lg border px-2.5 py-1.5 text-left transition-all cursor-pointer",
+                            isSelected
+                              ? "ring-2 ring-navy-900 ring-offset-1"
+                              : "",
+                            allDone
+                              ? "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100/70"
+                              : partial
+                                ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100/70"
+                                : noneDone
+                                  ? "border-rose-300 bg-rose-50 text-rose-900 hover:bg-rose-100/70"
+                                  : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50",
+                          )}
+                        >
+                          <div className="text-[10px] font-bold whitespace-nowrap">
+                            {formatDateDisplay(ds.date)}
+                          </div>
+                          <div className="text-[11px] font-black mt-0.5 whitespace-nowrap">
+                            {ds.total === 0
+                              ? "0 Slots"
+                              : `${ds.posted} / ${ds.total} Posted`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="mb-3 flex items-center justify-between">
                 <div>
                   <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
-                    Session Audit Roster ({mergedAuditSlots.length} Master Slots)
+                    Session Audit Roster ({visibleAuditSlots.length} Master Slots)
                   </h4>
                   <p className="text-[10px] text-slate-500 font-semibold mt-0.5">
                     Period sections and lab splits merged &bull; Period slot centered in table
@@ -2082,16 +2058,16 @@ export function StaffAnalyticsView({
                 <div className="flex items-center gap-2 text-[10px] font-bold text-slate-500">
                   <span className="flex items-center gap-1 text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                     <Check className="h-3 w-3" />
-                    <span>{activeFacultyModal.totalPostedSlots} Posted</span>
+                    <span>{visibleAuditSlots.filter((s) => s.isConducted).length} Posted</span>
                   </span>
                   <span className="flex items-center gap-1 text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                     <X className="h-3 w-3" />
-                    <span>{activeFacultyModal.totalPendingSlots} Pending</span>
+                    <span>{visibleAuditSlots.filter((s) => !s.isConducted).length} Pending</span>
                   </span>
                 </div>
               </div>
 
-              {mergedAuditSlots.length === 0 ? (
+              {visibleAuditSlots.length === 0 ? (
                 <div className="py-12 text-center text-slate-500 text-xs">
                   No session assignments recorded for this period.
                 </div>
@@ -2112,7 +2088,7 @@ export function StaffAnalyticsView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {mergedAuditSlots.map((s, sIdx) => (
+                      {visibleAuditSlots.map((s, sIdx) => (
                         <tr key={s.key || sIdx} className="hover:bg-slate-50 transition-colors">
                           {/* 1. Date */}
                           <td className="py-2.5 px-3 font-semibold text-slate-800">

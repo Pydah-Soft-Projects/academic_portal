@@ -13,6 +13,7 @@ import {
   shouldRestrictToOwnTeachingLoad,
 } from "../authz/faculty-self-scope.js";
 import {
+  checkStaffAbsentOnDate,
   getAttendanceAnalytics,
   getAttendanceMonthStatus,
   getAttendanceSession,
@@ -406,6 +407,15 @@ attendanceRouter.get(
           branchId: meta.branchId,
         });
       }
+      if (userStaffLinkId != null && (isOwnClass || shouldRestrictToOwnTeachingLoad(getAuthz(req)))) {
+        const abs = await checkStaffAbsentOnDate(userStaffLinkId, meta.sessionDate);
+        if (abs.absent) {
+          res.status(403).json({
+            message: `Attendance posting is disabled for ${meta.sessionDate} because you are marked ${abs.label || "absent"} in HRMS.`,
+          });
+          return;
+        }
+      }
       const facultyStaffLinkId = await facultyFilter(req);
       if (
         !isOwnClass &&
@@ -415,7 +425,11 @@ attendanceRouter.get(
         res.status(403).json({ message: "You can only view attendance for your own assigned classes" });
         return;
       }
-      res.json(await getAttendanceSession(sessionId));
+      const checkStaffId =
+        userStaffLinkId != null && (isOwnClass || shouldRestrictToOwnTeachingLoad(getAuthz(req)))
+          ? userStaffLinkId
+          : null;
+      res.json(await getAttendanceSession(sessionId, { checkStaffLinkId: checkStaffId }));
     } catch (error) {
       const status = statusFromError(error);
       if (status === 400 || status === 403 || status === 404 || status === 401) {
@@ -461,6 +475,15 @@ attendanceRouter.get(
           collegeId: meta.collegeId,
           branchId: meta.branchId,
         });
+      }
+      if (userStaffLinkId != null && (isOwnClass || shouldRestrictToOwnTeachingLoad(getAuthz(req)))) {
+        const abs = await checkStaffAbsentOnDate(userStaffLinkId, meta.sessionDate);
+        if (abs.absent) {
+          res.status(403).json({
+            message: `Attendance posting is disabled for ${meta.sessionDate} because you are marked ${abs.label || "absent"} in HRMS.`,
+          });
+          return;
+        }
       }
       const facultyStaffLinkId = await facultyFilter(req);
       const body = req.body as {
