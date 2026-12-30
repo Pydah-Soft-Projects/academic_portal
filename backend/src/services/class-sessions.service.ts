@@ -341,6 +341,7 @@ export async function generateClassSessions(input: {
       e.student_count,
       e.weekly_rotation,
       e.rotation_pattern,
+      COALESCE(e.attendance_mandatory, 1) AS attendance_mandatory,
       s.label AS slot_label,
       s.start_time,
       s.end_time,
@@ -437,8 +438,8 @@ export async function generateClassSessions(input: {
              period_slot_id, timing_slot_id, section_name, branch_id, subject_id,
              subject_code, subject_name, subject_type_snapshot, faculty_staff_link_id,
              room_label, batch_label, student_ids, student_count, weekly_rotation,
-             rotation_pattern, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')
+             rotation_pattern, attendance_mandatory, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')
           ON DUPLICATE KEY UPDATE
             plan_id = VALUES(plan_id),
             faculty_staff_link_id = VALUES(faculty_staff_link_id),
@@ -454,6 +455,7 @@ export async function generateClassSessions(input: {
             end_time = VALUES(end_time),
             weekly_rotation = VALUES(weekly_rotation),
             rotation_pattern = VALUES(rotation_pattern),
+            attendance_mandatory = VALUES(attendance_mandatory),
             status = IF(status = 'posted', status, 'scheduled')
           `,
           [
@@ -482,6 +484,7 @@ export async function generateClassSessions(input: {
             effectiveStudentCount,
             entry.weekly_rotation ? 1 : 0,
             entry.rotation_pattern ?? null,
+            entry.attendance_mandatory == null ? 1 : Number(entry.attendance_mandatory) ? 1 : 0,
           ],
         );
         if ((result as ResultSetHeader).affectedRows > 0) created += 1;

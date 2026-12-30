@@ -33,6 +33,7 @@ import {
   listSubjectsForPlanner,
   listTimetableReportRows,
   listTimetableScopeVersions,
+  updatePlanAttendanceMandatory,
   listTimetableSections,
   publishTimetablePlan,
   reviewTimetablePlan,
@@ -1060,6 +1061,43 @@ timetablesRouter.get("/sandbox/reports", requirePermission("timetable.view", "co
     }
     const data = await getSandboxReports({ collegeId, academicYear, branchId, action, search });
     res.json(data);
+  } catch (error) {
+    sendAuthzError(res, error, next);
+  }
+});
+
+timetablesRouter.patch("/plans/:planId/attendance-mandatory", requirePermission("timetable.edit"), async (req: AuthedRequest, res, next) => {
+  try {
+    const planId = Number(req.params.planId);
+    if (!planId || Number.isNaN(planId)) {
+      res.status(400).json({ message: "Invalid planId" });
+      return;
+    }
+    const scope = await getTimetablePlanScope(planId);
+    if (!scope) {
+      res.status(404).json({ message: "Timetable plan not found" });
+      return;
+    }
+    ensureEntityScope(req, {
+      collegeId: scope.collegeId,
+      branchId: scope.branchId,
+    });
+    const body = req.body as {
+      subjectId?: number | null;
+      subjectCode?: string | null;
+      customLabel?: string | null;
+      batchLabel?: string | null;
+      attendanceMandatory: boolean;
+    };
+    const result = await updatePlanAttendanceMandatory({
+      planId,
+      subjectId: body.subjectId ?? null,
+      subjectCode: body.subjectCode ?? null,
+      customLabel: body.customLabel ?? null,
+      batchLabel: body.batchLabel ?? null,
+      attendanceMandatory: Boolean(body.attendanceMandatory),
+    });
+    res.json(result);
   } catch (error) {
     sendAuthzError(res, error, next);
   }

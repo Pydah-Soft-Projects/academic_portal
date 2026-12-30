@@ -329,17 +329,23 @@ export function LessonPlanningView() {
   const [selectedBranchId, setSelectedBranchId] = useState<number | "all">(
     () => filters.branchId,
   );
-  const [selectedYear, setSelectedYear] = useState<number | "all">("all");
-  const [selectedSemester, setSelectedSemester] = useState<number | "all">("all");
+  const [selectedYear, setSelectedYear] = useState<number | "all">(
+    () => (filters.year !== "all" ? filters.year : "all"),
+  );
+  const [selectedSemester, setSelectedSemester] = useState<number | "all">(
+    () => (filters.semester !== "all" ? filters.semester : "all"),
+  );
   const [selectedSection, setSelectedSection] = useState<string>("all");
 
-  // Keep local college/course/branch filters in sync with global header filters
+  // Keep local college/course/branch/year/semester filters in sync with global header filters
   useEffect(() => {
-    setSelectedCollegeId(filters.collegeId);
-    setSelectedCourseId(filters.courseId);
-    setSelectedBranchId(filters.branchId);
+    if (filters.collegeId !== "all") setSelectedCollegeId(filters.collegeId);
+    if (filters.courseId !== "all") setSelectedCourseId(filters.courseId);
+    if (filters.branchId !== "all") setSelectedBranchId(filters.branchId);
+    if (filters.year !== "all") setSelectedYear(filters.year);
+    if (filters.semester !== "all") setSelectedSemester(filters.semester);
     setSelectedSection("all");
-  }, [filters.collegeId, filters.courseId, filters.branchId]);
+  }, [filters.collegeId, filters.courseId, filters.branchId, filters.year, filters.semester]);
 
   // Editor state
   const [selectedSubject, setSelectedSubject] = useState<AssignedSubjectItem | null>(null);
@@ -432,6 +438,96 @@ export function LessonPlanningView() {
     return list;
   }, [masters?.branches, selectedCourseId, selectedCollegeId, availableCourses]);
 
+  const yearOptionsList = useMemo(
+    () => (masters?.yearOptions?.length ? masters.yearOptions : [1, 2, 3, 4]),
+    [masters?.yearOptions],
+  );
+
+  const semesterOptionsList = useMemo(
+    () => (masters?.semesterOptions?.length ? masters.semesterOptions : [1, 2, 3, 4, 5, 6, 7, 8]),
+    [masters?.semesterOptions],
+  );
+
+  // Auto-select specific College, Course, Branch, Year, and Semester instead of "All"
+  useEffect(() => {
+    const colleges = masters?.colleges ?? [];
+    if (colleges.length === 0) return;
+
+    if (
+      selectedCollegeId === "all" ||
+      !colleges.some((c) => c.id === selectedCollegeId)
+    ) {
+      const nextCol =
+        filters.collegeId !== "all" && colleges.some((c) => c.id === filters.collegeId)
+          ? filters.collegeId
+          : colleges[0].id;
+      setSelectedCollegeId(nextCol);
+      return;
+    }
+
+    if (
+      availableCourses.length > 0 &&
+      (selectedCourseId === "all" || !availableCourses.some((c) => c.id === selectedCourseId))
+    ) {
+      const nextCrs =
+        filters.courseId !== "all" && availableCourses.some((c) => c.id === filters.courseId)
+          ? filters.courseId
+          : availableCourses[0].id;
+      setSelectedCourseId(nextCrs);
+      return;
+    }
+
+    if (
+      availableBranches.length > 0 &&
+      (selectedBranchId === "all" || !availableBranches.some((b) => b.id === selectedBranchId))
+    ) {
+      const nextBr =
+        filters.branchId !== "all" && availableBranches.some((b) => b.id === filters.branchId)
+          ? filters.branchId
+          : availableBranches[0].id;
+      setSelectedBranchId(nextBr);
+      return;
+    }
+
+    if (
+      yearOptionsList.length > 0 &&
+      (selectedYear === "all" || !yearOptionsList.includes(selectedYear))
+    ) {
+      const nextYr =
+        filters.year !== "all" && yearOptionsList.includes(filters.year)
+          ? filters.year
+          : yearOptionsList[0];
+      setSelectedYear(nextYr);
+    }
+
+    if (
+      semesterOptionsList.length > 0 &&
+      (selectedSemester === "all" || !semesterOptionsList.includes(selectedSemester))
+    ) {
+      const nextSem =
+        filters.semester !== "all" && semesterOptionsList.includes(filters.semester)
+          ? filters.semester
+          : semesterOptionsList[0];
+      setSelectedSemester(nextSem);
+    }
+  }, [
+    masters?.colleges,
+    availableCourses,
+    availableBranches,
+    yearOptionsList,
+    semesterOptionsList,
+    selectedCollegeId,
+    selectedCourseId,
+    selectedBranchId,
+    selectedYear,
+    selectedSemester,
+    filters.collegeId,
+    filters.courseId,
+    filters.branchId,
+    filters.year,
+    filters.semester,
+  ]);
+
   const availableSections = useMemo(() => {
     const names = new Set<string>();
     const branchIdsInScope = new Set(availableBranches.map((b) => b.id));
@@ -475,25 +571,25 @@ export function LessonPlanningView() {
     subjects,
   ]);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     startLoading();
     try {
-      const dashParams = new URLSearchParams();
-      if (filters.date) dashParams.set("date", filters.date);
-      if (currentAY) dashParams.set("academicYear", currentAY);
-      if (selectedSemester !== "all") dashParams.set("semester", String(selectedSemester));
-
-      const planParams = new URLSearchParams();
-      if (currentAY) planParams.set("academicYear", currentAY);
-
       const effectiveCollegeId =
         selectedCollegeId !== "all" ? selectedCollegeId : filters.collegeId;
       const effectiveCourseId =
         selectedCourseId !== "all" ? selectedCourseId : filters.courseId;
       const effectiveBranchId =
         selectedBranchId !== "all" ? selectedBranchId : filters.branchId;
+
+      const overviewReady =
+        canViewOversight &&
+        effectiveCollegeId !== "all" &&
+        effectiveCourseId !== "all" &&
+        effectiveBranchId !== "all" &&
+        selectedYear !== "all" &&
+        selectedSemester !== "all";
 
       const overviewParams = new URLSearchParams();
       if (currentAY) overviewParams.set("academicYear", currentAY);
@@ -504,23 +600,40 @@ export function LessonPlanningView() {
       if (effectiveCourseId !== "all") overviewParams.set("courseId", String(effectiveCourseId));
       if (effectiveBranchId !== "all") overviewParams.set("branchId", String(effectiveBranchId));
 
+      const shouldFetchMyData = !canViewOversight || viewTab === "my";
+      const dashParams = new URLSearchParams();
+      if (filters.date) dashParams.set("date", filters.date);
+      if (currentAY) dashParams.set("academicYear", currentAY);
+      if (selectedSemester !== "all") dashParams.set("semester", String(selectedSemester));
+
+      const planParams = new URLSearchParams();
+      if (currentAY) planParams.set("academicYear", currentAY);
+
       const [dashRes, planRes, overviewRes] = await Promise.all([
-        apiFetch(`/faculty/dashboard?${dashParams.toString()}`),
-        apiFetch(`/lesson-plans?${planParams.toString()}`),
-        canViewOversight
-          ? apiFetch(`/lesson-plans/overview?${overviewParams.toString()}`)
+        shouldFetchMyData
+          ? apiFetch(`/faculty/dashboard?${dashParams.toString()}`, { signal })
+          : Promise.resolve(null),
+        shouldFetchMyData
+          ? apiFetch(`/lesson-plans?${planParams.toString()}`, { signal })
+          : Promise.resolve(null),
+        overviewReady
+          ? apiFetch(`/lesson-plans/overview?${overviewParams.toString()}`, { signal })
           : Promise.resolve(null),
       ]);
 
-      if (dashRes.ok) {
-        const dashJson = (await dashRes.json()) as FacultyDashboardPayload;
-        setFaculty(dashJson.faculty);
-        setSubjects(dashJson.assignedSubjects ?? []);
-      } else if (!canViewOversight) {
-        throw new Error("Failed to load your assigned subjects.");
+      if (signal?.aborted) return;
+
+      if (dashRes) {
+        if (dashRes.ok) {
+          const dashJson = (await dashRes.json()) as FacultyDashboardPayload;
+          setFaculty(dashJson.faculty);
+          setSubjects(dashJson.assignedSubjects ?? []);
+        } else if (!canViewOversight) {
+          throw new Error("Failed to load your assigned subjects.");
+        }
       }
 
-      if (planRes.ok) {
+      if (planRes && planRes.ok) {
         const planJson = (await planRes.json()) as { lessonPlans?: LessonPlanDto[] };
         setPlans(planJson.lessonPlans ?? []);
       }
@@ -530,13 +643,17 @@ export function LessonPlanningView() {
         setOverview(overviewJson);
       }
     } catch (err) {
+      if ((err as { name?: string })?.name === "AbortError") return;
       setError(err instanceof Error ? err.message : "Failed to load lesson planning data.");
     } finally {
-      setLoading(false);
-      stopLoading();
+      if (!signal?.aborted) {
+        setLoading(false);
+        stopLoading();
+      }
     }
   }, [
     canViewOversight,
+    viewTab,
     currentAY,
     filters.branchId,
     filters.collegeId,
@@ -559,7 +676,9 @@ export function LessonPlanningView() {
   }, [canViewOversight, subjects.length]);
 
   useEffect(() => {
-    void loadData();
+    const controller = new AbortController();
+    void loadData(controller.signal);
+    return () => controller.abort();
   }, [loadData]);
 
   const plansBySubjectKey = useMemo(() => {
@@ -2222,17 +2341,26 @@ export function LessonPlanningView() {
               College
             </label>
             <select
-              value={selectedCollegeId}
+              value={selectedCollegeId === "all" ? "" : selectedCollegeId}
               onChange={(e) => {
-                const val = e.target.value === "all" ? "all" : Number(e.target.value);
+                const val = Number(e.target.value);
+                if (!val) return;
                 setSelectedCollegeId(val);
-                setSelectedCourseId("all");
-                setSelectedBranchId("all");
+                const nextCourses = (masters?.courses ?? []).filter((c) => c.collegeId === val);
+                const firstCourseId = nextCourses[0]?.id;
+                setSelectedCourseId(firstCourseId ?? "all");
+                const nextBranches =
+                  firstCourseId != null
+                    ? (masters?.branches ?? []).filter((b) => b.courseId === firstCourseId)
+                    : [];
+                setSelectedBranchId(nextBranches[0]?.id ?? "all");
                 setSelectedSection("all");
               }}
               className="h-9 w-full rounded-md border border-border-strong bg-white px-2.5 text-sm text-text-main focus:border-primary focus:outline-none"
             >
-              <option value="all">All Colleges</option>
+              {(masters?.colleges ?? []).length === 0 ? (
+                <option value="">Select College</option>
+              ) : null}
               {(masters?.colleges ?? []).map((col) => (
                 <option key={col.id} value={col.id}>
                   {col.name}
@@ -2246,16 +2374,20 @@ export function LessonPlanningView() {
               Course
             </label>
             <select
-              value={selectedCourseId}
+              value={selectedCourseId === "all" ? "" : selectedCourseId}
               onChange={(e) => {
-                const val = e.target.value === "all" ? "all" : Number(e.target.value);
+                const val = Number(e.target.value);
+                if (!val) return;
                 setSelectedCourseId(val);
-                setSelectedBranchId("all");
+                const nextBranches = (masters?.branches ?? []).filter((b) => b.courseId === val);
+                setSelectedBranchId(nextBranches[0]?.id ?? "all");
                 setSelectedSection("all");
               }}
               className="h-9 w-full rounded-md border border-border-strong bg-white px-2.5 text-sm text-text-main focus:border-primary focus:outline-none"
             >
-              <option value="all">All Courses</option>
+              {availableCourses.length === 0 ? (
+                <option value="">Select Course</option>
+              ) : null}
               {availableCourses.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -2269,14 +2401,18 @@ export function LessonPlanningView() {
               Branch
             </label>
             <select
-              value={selectedBranchId}
+              value={selectedBranchId === "all" ? "" : selectedBranchId}
               onChange={(e) => {
-                setSelectedBranchId(e.target.value === "all" ? "all" : Number(e.target.value));
+                const val = Number(e.target.value);
+                if (!val) return;
+                setSelectedBranchId(val);
                 setSelectedSection("all");
               }}
               className="h-9 w-full rounded-md border border-border-strong bg-white px-2.5 text-sm text-text-main focus:border-primary focus:outline-none"
             >
-              <option value="all">All Branches</option>
+              {availableBranches.length === 0 ? (
+                <option value="">Select Branch</option>
+              ) : null}
               {availableBranches.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name}
@@ -2290,14 +2426,14 @@ export function LessonPlanningView() {
               Year
             </label>
             <select
-              value={selectedYear}
-              onChange={(e) =>
-                setSelectedYear(e.target.value === "all" ? "all" : Number(e.target.value))
-              }
+              value={selectedYear === "all" ? "" : selectedYear}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (val) setSelectedYear(val);
+              }}
               className="h-9 w-full rounded-md border border-border-strong bg-white px-2.5 text-sm text-text-main focus:border-primary focus:outline-none"
             >
-              <option value="all">All Years</option>
-              {(masters?.yearOptions?.length ? masters.yearOptions : [1, 2, 3, 4]).map((yr) => (
+              {yearOptionsList.map((yr) => (
                 <option key={yr} value={yr}>
                   Year {yr}
                 </option>
@@ -2310,17 +2446,14 @@ export function LessonPlanningView() {
               Semester
             </label>
             <select
-              value={selectedSemester}
-              onChange={(e) =>
-                setSelectedSemester(e.target.value === "all" ? "all" : Number(e.target.value))
-              }
+              value={selectedSemester === "all" ? "" : selectedSemester}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (val) setSelectedSemester(val);
+              }}
               className="h-9 w-full rounded-md border border-border-strong bg-white px-2.5 text-sm text-text-main focus:border-primary focus:outline-none"
             >
-              <option value="all">All Semesters</option>
-              {(masters?.semesterOptions?.length
-                ? masters.semesterOptions
-                : [1, 2, 3, 4, 5, 6, 7, 8]
-              ).map((sem) => (
+              {semesterOptionsList.map((sem) => (
                 <option key={sem} value={sem}>
                   Semester {sem}
                 </option>
@@ -2368,7 +2501,11 @@ export function LessonPlanningView() {
                 Total Subjects
               </div>
               <div className="mt-1 text-xl font-bold text-navy-900">
-                {overview?.summary.totalAssignments ?? 0}
+                {loading ? (
+                  <div className="h-7 w-10 animate-pulse rounded bg-slate-200" />
+                ) : (
+                  overview?.summary.totalAssignments ?? 0
+                )}
               </div>
             </Card>
             <Card
@@ -2382,7 +2519,11 @@ export function LessonPlanningView() {
                 Pending
               </div>
               <div className="mt-1 text-xl font-bold text-amber-700">
-                {overview?.summary.pendingCount ?? 0}
+                {loading ? (
+                  <div className="h-7 w-10 animate-pulse rounded bg-amber-200/70" />
+                ) : (
+                  overview?.summary.pendingCount ?? 0
+                )}
               </div>
             </Card>
             <Card
@@ -2396,7 +2537,11 @@ export function LessonPlanningView() {
                 Drafted
               </div>
               <div className="mt-1 text-xl font-bold text-slate-800">
-                {overview?.summary.draftCount ?? 0}
+                {loading ? (
+                  <div className="h-7 w-10 animate-pulse rounded bg-slate-200" />
+                ) : (
+                  overview?.summary.draftCount ?? 0
+                )}
               </div>
             </Card>
             <Card
@@ -2410,7 +2555,11 @@ export function LessonPlanningView() {
                 For HOD Review
               </div>
               <div className="mt-1 text-xl font-bold text-indigo-700">
-                {overview?.summary.pendingHodCount ?? 0}
+                {loading ? (
+                  <div className="h-7 w-10 animate-pulse rounded bg-indigo-200/70" />
+                ) : (
+                  overview?.summary.pendingHodCount ?? 0
+                )}
               </div>
             </Card>
             <Card
@@ -2424,7 +2573,11 @@ export function LessonPlanningView() {
                 Approved (HOD)
               </div>
               <div className="mt-1 text-xl font-bold text-emerald-700">
-                {overview?.summary.approvedCount ?? 0}
+                {loading ? (
+                  <div className="h-7 w-10 animate-pulse rounded bg-emerald-200/70" />
+                ) : (
+                  overview?.summary.approvedCount ?? 0
+                )}
               </div>
             </Card>
             <Card className="p-3">
@@ -2556,7 +2709,47 @@ export function LessonPlanningView() {
           </div>
 
           {loading ? (
-            <Card className="h-48 animate-pulse bg-slate-100/70 p-4" />
+            <Card className="overflow-hidden">
+              <div className="border-b border-border bg-slate-50 px-4 py-3 flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+                  <div className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                  <span>Loading lesson plans...</span>
+                </div>
+                <div className="h-3 w-28 animate-pulse rounded bg-slate-200" />
+              </div>
+              <div className="divide-y divide-border">
+                {[1, 2, 3, 4, 5, 6].map((rowIdx) => (
+                  <div
+                    key={rowIdx}
+                    className="grid grid-cols-12 items-center gap-4 px-4 py-3.5"
+                  >
+                    <div className="col-span-3 space-y-1.5">
+                      <div className="h-4 w-4/5 animate-pulse rounded bg-slate-200" />
+                      <div className="h-3 w-2/5 animate-pulse rounded bg-slate-100" />
+                    </div>
+                    <div className="col-span-2 space-y-1.5">
+                      <div className="h-3.5 w-3/4 animate-pulse rounded bg-slate-200" />
+                      <div className="h-3 w-1/2 animate-pulse rounded bg-slate-100" />
+                    </div>
+                    <div className="col-span-2">
+                      <div className="h-3.5 w-2/3 animate-pulse rounded bg-slate-200" />
+                    </div>
+                    <div className="col-span-1">
+                      <div className="h-5 w-14 animate-pulse rounded-full bg-slate-200" />
+                    </div>
+                    <div className="col-span-2">
+                      <div className="h-5 w-24 animate-pulse rounded-full bg-slate-200" />
+                    </div>
+                    <div className="col-span-1">
+                      <div className="h-3.5 w-12 animate-pulse rounded bg-slate-200" />
+                    </div>
+                    <div className="col-span-1 flex justify-end">
+                      <div className="h-7 w-16 animate-pulse rounded bg-slate-200" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
           ) : filteredOverviewItems.length === 0 ? (
             <Card className="p-8 text-center">
               <ListChecks className="mx-auto mb-2 h-8 w-8 text-slate-300" />
@@ -2757,8 +2950,21 @@ export function LessonPlanningView() {
         </div>
       ) : loading ? (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {[1, 2, 3].map((i) => (
-            <Card key={i} className="h-40 animate-pulse bg-slate-100/70 p-4" />
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <Card key={i} className="p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-1.5 flex-1">
+                  <div className="h-4 w-3/4 animate-pulse rounded bg-slate-200" />
+                  <div className="h-3 w-1/2 animate-pulse rounded bg-slate-100" />
+                </div>
+                <div className="h-5 w-16 animate-pulse rounded-full bg-slate-200" />
+              </div>
+              <div className="flex gap-2">
+                <div className="h-5 w-20 animate-pulse rounded bg-slate-100" />
+                <div className="h-5 w-24 animate-pulse rounded bg-slate-100" />
+              </div>
+              <div className="h-8 w-full animate-pulse rounded bg-slate-100" />
+            </Card>
           ))}
         </div>
       ) : filteredSubjects.length === 0 ? (

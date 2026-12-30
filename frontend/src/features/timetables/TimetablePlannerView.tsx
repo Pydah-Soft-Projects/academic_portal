@@ -94,6 +94,7 @@ type SlotCellEntry = {
   studentCount?: number | null;
   weeklyRotation?: boolean | null;
   rotationPattern?: string | null;
+  attendanceMandatory?: boolean | null;
 };
 
 type SlotCell = {
@@ -150,7 +151,7 @@ type PlannerResponse = {
     }>
   >;
   grid: Record<string, Record<number, SlotCell>>;
-  subjects: Array<{ id: number; code: string; name: string; type: string }>;
+  subjects: Array<{ id: number; code: string; name: string; type: string; credits?: number | null }>;
   faculty: Array<{
     hrmsEmployeeId: string;
     name: string;
@@ -189,6 +190,7 @@ type LocalAssignment = {
   studentCount?: number | null;
   weeklyRotation?: boolean | null;
   rotationPattern?: string | null;
+  attendanceMandatory?: boolean | null;
   reasonCategory?: string | null;
   changeRemarks?: string | null;
 };
@@ -261,6 +263,7 @@ function assignmentSignature(assignments: LocalAssignment[]): string {
         studentIds: item.studentIds ?? null,
         weeklyRotation: Boolean(item.weeklyRotation),
         rotationPattern: item.rotationPattern ?? null,
+        attendanceMandatory: item.attendanceMandatory !== false,
       }))
       .sort((a, b) =>
         `${a.dayOfWeek}:${a.timingSlotId}:${a.batchLabel}:${a.subjectId}`.localeCompare(
@@ -1716,6 +1719,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
               customLabel: ent.customLabel ?? "",
               weeklyRotation: Boolean(ent.weeklyRotation),
               rotationPattern: ent.rotationPattern ?? null,
+              attendanceMandatory: ent.attendanceMandatory !== false,
             }));
           }
         }
@@ -1999,6 +2003,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
               studentCount: ent.studentCount ?? null,
               weeklyRotation: Boolean(ent.weeklyRotation),
               rotationPattern: ent.rotationPattern ?? null,
+              attendanceMandatory: ent.attendanceMandatory !== false,
             });
           }
         }
@@ -2898,6 +2903,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
               : null,
         weeklyRotation: Boolean(a.weeklyRotation),
         rotationPattern: a.rotationPattern ?? null,
+        attendanceMandatory: a.attendanceMandatory !== false,
       })),
     };
   };
@@ -3320,17 +3326,45 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
 
   const uniqueAllocations = useMemo(() => {
     if (!planner?.days?.length) return [];
+    const slotDurationMinutes = (startTime?: string | null, endTime?: string | null): number => {
+      const parseMins = (t?: string | null) => {
+        if (!t) return null;
+        const parts = t.trim().split(":");
+        if (parts.length < 2) return null;
+        const hh = Number(parts[0]);
+        const mm = Number(parts[1]);
+        return Number.isFinite(hh) && Number.isFinite(mm) ? hh * 60 + mm : null;
+      };
+      const s = parseMins(startTime);
+      const e = parseMins(endTime);
+      if (s != null && e != null && e > s) return e - s;
+      return 50;
+    };
+
+    const subjectCreditsById = new Map<number, number | null>();
+    const subjectCreditsByCode = new Map<string, number | null>();
+    for (const s of planner.subjects ?? []) {
+      const c = s.credits != null ? Number(s.credits) : null;
+      subjectCreditsById.set(s.id, c);
+      if (s.code) subjectCreditsByCode.set(s.code.trim().toLowerCase(), c);
+    }
+
     type AllocAccum = {
+      subjectId: number | null;
       subjectCode: string;
       subjectName: string;
+      credits: number | null;
       facultyName: string;
       roomLabel: string;
       batchLabel: string;
       customLabel: string;
       weeklyRotation: boolean;
       rotationPattern?: string | null;
+      attendanceMandatory: boolean;
       weeklySlots: number;
+      weeklyMinutes: number;
       dayCounts: Record<string, number>;
+      dayMinutes: Record<string, number>;
       slotLabelsByDay: Record<string, string[]>;
     };
     const map = new Map<string, AllocAccum>();
@@ -3339,13 +3373,19 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
       key: string,
       dayCode: string,
       slotLabel: string,
-      base: Omit<AllocAccum, "weeklySlots" | "dayCounts" | "slotLabelsByDay">,
+      slotMins: number,
+      base: Omit<AllocAccum, "weeklySlots" | "weeklyMinutes" | "dayCounts" | "dayMinutes" | "slotLabelsByDay">,
     ) => {
       const normalizedDay = dayCode.toUpperCase() === "THU" ? "THUR" : dayCode.toUpperCase();
       const existing = map.get(key);
       if (existing) {
         existing.weeklySlots += 1;
+        existing.weeklyMinutes += slotMins;
         existing.dayCounts[normalizedDay] = (existing.dayCounts[normalizedDay] ?? 0) + 1;
+        existing.dayMinutes[normalizedDay] = (existing.dayMinutes[normalizedDay] ?? 0) + slotMins;
+        if (!base.attendanceMandatory) {
+          existing.attendanceMandatory = false;
+        }
         if (slotLabel) {
           existing.slotLabelsByDay[normalizedDay] = [
             ...(existing.slotLabelsByDay[normalizedDay] ?? []),
@@ -3356,10 +3396,22 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
         map.set(key, {
           ...base,
           weeklySlots: 1,
+          weeklyMinutes: slotMins,
           dayCounts: { [normalizedDay]: 1 },
+          dayMinutes: { [normalizedDay]: slotMins },
           slotLabelsByDay: slotLabel ? { [normalizedDay]: [slotLabel] } : {},
         });
       }
+    };
+
+    const resolveCredits = (subjectId?: number | null, subjectCode?: string | null): number | null => {
+      if (subjectId != null && subjectCreditsById.has(subjectId)) {
+        return subjectCreditsById.get(subjectId) ?? null;
+      }
+      if (subjectCode && subjectCreditsByCode.has(subjectCode.trim().toLowerCase())) {
+        return subjectCreditsByCode.get(subjectCode.trim().toLowerCase()) ?? null;
+      }
+      return null;
     };
 
     for (const day of planner.days) {
@@ -3367,6 +3419,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
       const dayCode = DAY_LABEL_TO_CODE[day] ?? day;
       for (const slot of daySlots) {
         if (isNonClassTimingSlot(slot)) continue;
+        const slotMins = slotDurationMinutes(slot.startTime, slot.endTime);
         const cell = planner.grid[day]?.[slot.id];
         const locals = assignmentsBySlot.get(`${dayCode}:${slot.id}`) ?? [];
 
@@ -3374,27 +3427,33 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
           for (const local of locals) {
             if (local.customLabel) {
               const key = `custom:${local.customLabel.trim().toLowerCase()}:${local.batchLabel.trim().toLowerCase()}`;
-              recordAlloc(key, dayCode, slot.label, {
+              recordAlloc(key, dayCode, slot.label, slotMins, {
+                subjectId: null,
                 subjectCode: "—",
                 subjectName: local.customLabel,
+                credits: null,
                 facultyName: local.facultyName || "—",
                 roomLabel: local.roomLabel || "—",
                 batchLabel: local.batchLabel || "",
                 customLabel: local.customLabel,
                 weeklyRotation: Boolean(local.weeklyRotation),
                 rotationPattern: local.rotationPattern ?? null,
+                attendanceMandatory: local.attendanceMandatory !== false,
               });
             } else if (local.subjectName || local.subjectCode) {
               const key = `${local.subjectCode || local.subjectId}:${local.facultyName || ""}:${local.batchLabel.trim().toLowerCase()}`;
-              recordAlloc(key, dayCode, slot.label, {
+              recordAlloc(key, dayCode, slot.label, slotMins, {
+                subjectId: local.subjectId ?? null,
                 subjectCode: local.subjectCode || "—",
                 subjectName: local.subjectName || "Subject",
+                credits: resolveCredits(local.subjectId, local.subjectCode),
                 facultyName: local.facultyName || "Unassigned",
                 roomLabel: local.roomLabel || "—",
                 batchLabel: local.batchLabel || "",
                 customLabel: "",
                 weeklyRotation: Boolean(local.weeklyRotation),
                 rotationPattern: local.rotationPattern ?? null,
+                attendanceMandatory: local.attendanceMandatory !== false,
               });
             }
           }
@@ -3402,27 +3461,33 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
           for (const entry of cell.entries) {
             if (entry.customLabel) {
               const key = `custom:${entry.customLabel.trim().toLowerCase()}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
-              recordAlloc(key, dayCode, slot.label, {
+              recordAlloc(key, dayCode, slot.label, slotMins, {
+                subjectId: null,
                 subjectCode: "—",
                 subjectName: entry.customLabel,
+                credits: null,
                 facultyName: entry.facultyName || "—",
                 roomLabel: entry.roomLabel || "—",
                 batchLabel: entry.batchLabel || "",
                 customLabel: entry.customLabel,
                 weeklyRotation: Boolean(entry.weeklyRotation),
                 rotationPattern: entry.rotationPattern ?? null,
+                attendanceMandatory: entry.attendanceMandatory !== false,
               });
             } else if (entry.subjectName || entry.subjectCode) {
               const key = `${entry.subjectCode || entry.subjectId}:${entry.facultyName || ""}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
-              recordAlloc(key, dayCode, slot.label, {
+              recordAlloc(key, dayCode, slot.label, slotMins, {
+                subjectId: entry.subjectId ?? null,
                 subjectCode: entry.subjectCode || "—",
                 subjectName: entry.subjectName || "Subject",
+                credits: resolveCredits(entry.subjectId, entry.subjectCode),
                 facultyName: entry.facultyName || "Unassigned",
                 roomLabel: entry.roomLabel || "—",
                 batchLabel: entry.batchLabel || "",
                 customLabel: "",
                 weeklyRotation: Boolean(entry.weeklyRotation),
                 rotationPattern: entry.rotationPattern ?? null,
+                attendanceMandatory: entry.attendanceMandatory !== false,
               });
             }
           }
@@ -3430,27 +3495,33 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
           const entry = cell.entry;
           if (entry.customLabel) {
             const key = `custom:${entry.customLabel.trim().toLowerCase()}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
-            recordAlloc(key, dayCode, slot.label, {
+            recordAlloc(key, dayCode, slot.label, slotMins, {
+              subjectId: null,
               subjectCode: "—",
               subjectName: entry.customLabel,
+              credits: null,
               facultyName: entry.facultyName || "—",
               roomLabel: entry.roomLabel || "—",
               batchLabel: entry.batchLabel || "",
               customLabel: entry.customLabel,
               weeklyRotation: Boolean(entry.weeklyRotation),
               rotationPattern: entry.rotationPattern ?? null,
+              attendanceMandatory: entry.attendanceMandatory !== false,
             });
           } else if (entry.subjectName || entry.subjectCode) {
             const key = `${entry.subjectCode || entry.subjectId}:${entry.facultyName || ""}:${(entry.batchLabel ?? "").trim().toLowerCase()}`;
-            recordAlloc(key, dayCode, slot.label, {
+            recordAlloc(key, dayCode, slot.label, slotMins, {
+              subjectId: entry.subjectId ?? null,
               subjectCode: entry.subjectCode || "—",
               subjectName: entry.subjectName || "Subject",
+              credits: resolveCredits(entry.subjectId, entry.subjectCode),
               facultyName: entry.facultyName || "Unassigned",
               roomLabel: entry.roomLabel || "—",
               batchLabel: entry.batchLabel || "",
               customLabel: "",
               weeklyRotation: Boolean(entry.weeklyRotation),
               rotationPattern: entry.rotationPattern ?? null,
+              attendanceMandatory: entry.attendanceMandatory !== false,
             });
           }
         }
@@ -3471,29 +3542,36 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
 
     const list = Array.from(map.values()).map((alloc) => {
       let totalAssignedSlots = alloc.weeklySlots * 16;
+      let totalAssignedMinutes = alloc.weeklyMinutes * 16;
       let isEstimated = true;
       if (hasSemDates && startIso && endIso) {
         const cur = new Date(`${startIso}T00:00:00Z`);
         const end = new Date(`${endIso}T00:00:00Z`);
         if (!Number.isNaN(cur.getTime()) && !Number.isNaN(end.getTime())) {
           let total = 0;
+          let totalMins = 0;
           while (cur <= end) {
             const utcDay = cur.getUTCDay();
             if (utcDay !== 0) {
               const code = jsDayToCode[utcDay];
               if (code) {
                 total += alloc.dayCounts[code] ?? 0;
+                totalMins += alloc.dayMinutes[code] ?? 0;
               }
             }
             cur.setUTCDate(cur.getUTCDate() + 1);
           }
           totalAssignedSlots = total;
+          totalAssignedMinutes = totalMins;
           isEstimated = false;
         }
       }
+      const totalAssignedHours = Math.round((totalAssignedMinutes / 60) * 10) / 10;
       return {
         ...alloc,
         totalAssignedSlots,
+        totalAssignedMinutes,
+        totalAssignedHours,
         isEstimated,
       };
     });
@@ -3506,10 +3584,86 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
       (acc, a) => ({
         weeklySlots: acc.weeklySlots + a.weeklySlots,
         totalAssignedSlots: acc.totalAssignedSlots + a.totalAssignedSlots,
+        totalAssignedMinutes: acc.totalAssignedMinutes + a.totalAssignedMinutes,
       }),
-      { weeklySlots: 0, totalAssignedSlots: 0 },
+      { weeklySlots: 0, totalAssignedSlots: 0, totalAssignedMinutes: 0 },
     );
   }, [uniqueAllocations]);
+
+  const handleToggleAttendanceMandatory = async (
+    alloc: (typeof uniqueAllocations)[number],
+    nextChecked: boolean,
+  ) => {
+    const matchesAlloc = (item: {
+      subjectId?: number | null;
+      subjectCode?: string | null;
+      customLabel?: string | null;
+      batchLabel?: string | null;
+    }) => {
+      const sameBatch =
+        !alloc.batchLabel ||
+        (item.batchLabel ?? "").trim().toLowerCase() === alloc.batchLabel.trim().toLowerCase();
+      if (!sameBatch) return false;
+      if (alloc.customLabel) {
+        return (item.customLabel ?? "").trim().toLowerCase() === alloc.customLabel.trim().toLowerCase();
+      }
+      if (alloc.subjectId != null && item.subjectId != null) {
+        return Number(item.subjectId) === Number(alloc.subjectId);
+      }
+      return (item.subjectCode ?? "").trim().toLowerCase() === alloc.subjectCode.trim().toLowerCase();
+    };
+
+    setAssignments((prev) =>
+      prev.map((a) => (matchesAlloc(a) ? { ...a, attendanceMandatory: nextChecked } : a)),
+    );
+    setPlanner((prev) => {
+      if (!prev) return prev;
+      const nextGrid: typeof prev.grid = {};
+      for (const [day, slots] of Object.entries(prev.grid)) {
+        const nextDay: typeof slots = {};
+        for (const [slotId, cell] of Object.entries(slots)) {
+          nextDay[Number(slotId)] = {
+            ...cell,
+            entry: cell.entry && matchesAlloc(cell.entry)
+              ? { ...cell.entry, attendanceMandatory: nextChecked }
+              : cell.entry,
+            entries: cell.entries
+              ? cell.entries.map((e) =>
+                  matchesAlloc(e) ? { ...e, attendanceMandatory: nextChecked } : e,
+                )
+              : cell.entries,
+          };
+        }
+        nextGrid[day] = nextDay;
+      }
+      return { ...prev, grid: nextGrid };
+    });
+
+    if (planner?.context?.planId) {
+      try {
+        const res = await apiFetch(
+          `/timetables/plans/${planner.context.planId}/attendance-mandatory`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              subjectId: alloc.subjectId,
+              subjectCode: alloc.subjectCode,
+              customLabel: alloc.customLabel || null,
+              batchLabel: alloc.batchLabel || null,
+              attendanceMandatory: nextChecked,
+            }),
+          },
+        );
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          setError(err.message || "Failed to update attendance mandatory setting.");
+        }
+      } catch {
+        setError("Failed to update attendance mandatory setting.");
+      }
+    }
+  };
 
   const fieldClass =
     "h-10 w-full rounded-lg border border-border bg-white px-3 text-sm text-navy-900 outline-none transition-colors focus:border-navy-700 focus:ring-2 focus:ring-navy-900/10";
@@ -4204,9 +4358,11 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                       <th className="py-2 px-3 print:py-1 print:px-2 w-28 print:text-[10px] border-r border-border">Batch / Group</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 w-28 print:text-[10px] border-r border-border">Subject Code</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 print:text-[10px] border-r border-border">Subject Name</th>
+                      <th className="py-2 px-3 print:py-1 print:px-2 w-20 text-center print:text-[10px] border-r border-border">Credits</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 print:text-[10px] border-r border-border">Faculty Name</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 w-24 text-center print:text-[10px] border-r border-border">Periods / Wk</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 w-32 text-center print:text-[10px] border-r border-border">Total Assigned Hours</th>
+                      <th className="py-2 px-3 print:py-1 print:px-2 w-28 text-center print:text-[10px] border-r border-border">Attendance Mandatory</th>
                       <th className="py-2 px-3 print:py-1 print:px-2 w-28 print:text-[10px]">Room / Special</th>
                     </tr>
                   </thead>
@@ -4244,6 +4400,9 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                           </span>
                         </td>
                         <td className="py-2 px-3 print:py-1 print:px-2 font-semibold text-slate-800 print:text-[10px] border-r border-border">{alloc.subjectName}</td>
+                        <td className="py-2 px-3 print:py-1 print:px-2 text-center font-semibold text-slate-700 print:text-[10px] border-r border-border">
+                          {alloc.credits != null ? alloc.credits : "—"}
+                        </td>
                         <td className="py-2 px-3 print:py-1 print:px-2 font-medium text-slate-700 print:text-[10px] border-r border-border">{alloc.facultyName}</td>
                         <td className="py-2 px-3 print:py-1 print:px-2 text-center font-semibold text-navy-900 print:text-[10px] border-r border-border">
                           {alloc.weeklySlots}
@@ -4252,8 +4411,30 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                           <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-indigo-100/70">
                             <CalendarCheck className="h-3.5 w-3.5 text-indigo-600 print:hidden" />
                             {alloc.isEstimated ? "~" : ""}
-                            {alloc.totalAssignedSlots} Slots
+                            {alloc.totalAssignedSlots} Hours
                           </span>
+                        </td>
+                        <td
+                          className="py-2 px-3 print:py-1 print:px-2 text-center border-r border-border"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <label className="inline-flex items-center justify-center gap-1.5 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={alloc.attendanceMandatory}
+                              onChange={(e) =>
+                                void handleToggleAttendanceMandatory(alloc, e.target.checked)
+                              }
+                              className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                            />
+                            <span
+                              className={`text-[10.5px] font-semibold ${
+                                alloc.attendanceMandatory ? "text-emerald-700" : "text-slate-400"
+                              }`}
+                            >
+                              {alloc.attendanceMandatory ? "Yes" : "No"}
+                            </span>
+                          </label>
                         </td>
                         <td className="py-2 px-3 print:py-1 print:px-2 text-slate-500 font-medium print:text-[10px]">
                           {alloc.roomLabel !== "—" ? `Room ${alloc.roomLabel}` : alloc.customLabel || "—"}
@@ -4263,7 +4444,7 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                   </tbody>
                   <tfoot>
                     <tr className="bg-slate-50 font-bold text-navy-900 border-t border-border text-[11px] print:text-[10px]">
-                      <td colSpan={5} className="py-2 px-3 print:py-1 print:px-2 text-right border-r border-border">
+                      <td colSpan={6} className="py-2 px-3 print:py-1 print:px-2 text-right border-r border-border">
                         Total Assigned
                       </td>
                       <td className="py-2 px-3 print:py-1 print:px-2 text-center border-r border-border">
@@ -4271,8 +4452,9 @@ export function TimetablePlannerView({ embedded = false }: { embedded?: boolean 
                       </td>
                       <td className="py-2 px-3 print:py-1 print:px-2 text-center text-indigo-700 print:text-slate-900 border-r border-border">
                         {planner.semesterDates?.startDate && planner.semesterDates?.endDate ? "" : "~"}
-                        {allocationTotals.totalAssignedSlots} Slots
+                        {allocationTotals.totalAssignedSlots} Hours
                       </td>
+                      <td className="py-2 px-3 print:py-1 print:px-2 border-r border-border" />
                       <td className="py-2 px-3 print:py-1 print:px-2" />
                     </tr>
                   </tfoot>

@@ -125,6 +125,7 @@ type EntryRow = RowDataPacket & {
   student_count?: number | null;
   weekly_rotation?: number | boolean | null;
   rotation_pattern?: string | null;
+  attendance_mandatory?: number | boolean | null;
   custom_label: string | null;
   faculty_name?: string | null;
   faculty_hrms_id?: string | null;
@@ -154,6 +155,8 @@ export type AssignmentInput = {
   weeklyRotation?: boolean | number | null;
   /** 4-week monthly rotation pattern: e.g. "1,2,1,2" (W1, W2, W3, W4) */
   rotationPattern?: string | null;
+  /** Whether attendance posting is mandatory for this subject/slot (default true) */
+  attendanceMandatory?: boolean | number | null;
   /** Label for free/special periods (CRT, Games, Library, etc.) */
   customLabel?: string | null;
   /** Specific branches this assignment applies to in combined timetable */
@@ -1161,6 +1164,7 @@ function buildGrid(
     studentCount: number | null;
     weeklyRotation?: boolean;
     rotationPattern?: string | null;
+    attendanceMandatory?: boolean;
     customLabel: string | null;
   };
 
@@ -1213,6 +1217,8 @@ function buildGrid(
           studentCount: found.student_count ?? (parsedStudentIds ? parsedStudentIds.length : null),
           weeklyRotation: Boolean(found.weekly_rotation),
           rotationPattern: found.rotation_pattern ?? null,
+          attendanceMandatory:
+            found.attendance_mandatory == null ? true : Boolean(Number(found.attendance_mandatory)),
           customLabel: found.custom_label ?? null,
         };
       });
@@ -1489,6 +1495,8 @@ export async function getTimetablePlanner(filters: TimetablePlannerFilters = {})
       facultyName: e.faculty_name,
       roomLabel: e.room_label,
       batchLabel: e.batch_label ?? null,
+      attendanceMandatory:
+        e.attendance_mandatory == null ? true : Boolean(Number(e.attendance_mandatory)),
       customLabel: e.custom_label ?? null,
     })),
     subjects,
@@ -2736,14 +2744,16 @@ export async function saveTimetableDraft(input: {
             : null;
       const weeklyRotation = a.weeklyRotation ? 1 : 0;
       const rotationPattern = (a.rotationPattern ?? "").trim() || null;
+      const attendanceMandatory =
+        a.attendanceMandatory === false || a.attendanceMandatory === 0 ? 0 : 1;
 
       await conn.execute(
         `
         INSERT INTO ap_timetable_entries
           (plan_id, day_of_week, period_slot_id, timing_slot_id, subject_id, subject_code,
            subject_name, subject_type_snapshot, entry_type, faculty_staff_link_id, room_label,
-           batch_label, student_ids, student_count, weekly_rotation, rotation_pattern, custom_label)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           batch_label, student_ids, student_count, weekly_rotation, rotation_pattern, attendance_mandatory, custom_label)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         [
           planId,
@@ -2762,6 +2772,7 @@ export async function saveTimetableDraft(input: {
           studentCount,
           weeklyRotation,
           rotationPattern,
+          attendanceMandatory,
           customLabel,
         ],
       );
@@ -7609,5 +7620,60 @@ export async function compareSandboxPlanWithMaster(sandboxPlanId: number) {
   };
 }
 
+
+export async function updatePlanAttendanceMandatory(input: {
+  planId: number;
+  subjectId?: number | null;
+  subjectCode?: string | null;
+  customLabel?: string | null;
+  batchLabel?: string | null;
+  attendanceMandatory: boolean;
+}): Promise<{ updatedEntries: number; updatedSessions: number }> {
+  const val = input.attendanceMandatory ? 1 : 0;
+  const entryWhere: string[] = ["plan_id = ?"];
+  const entryParams: unknown[] = [input.planId];
+  const sessionWhere: string[] = ["plan_id = ?"];
+  const sessionParams: unknown[] = [input.planId];
+
+  if (input.subjectId != null && Number(input.subjectId) > 0) {
+    entryWhere.push("subject_id = ?");
+    entryParams.push(Number(input.subjectId));
+    sessionWhere.push("subject_id = ?");
+    sessionParams.push(Number(input.subjectId));
+  } else if (input.customLabel && input.customLabel.trim()) {
+    entryWhere.push("custom_label = ?");
+    entryParams.push(input.customLabel.trim());
+    sessionWhere.push("subject_name = ?");
+    sessionParams.push(input.customLabel.trim());
+  } else if (input.subjectCode && input.subjectCode.trim() && input.subjectCode !== "—") {
+    entryWhere.push("subject_code = ?");
+    entryParams.push(input.subjectCode.trim());
+    sessionWhere.push("subject_code = ?");
+    sessionParams.push(input.subjectCode.trim());
+  } else {
+    throw Object.assign(new Error("subjectId, subjectCode, or customLabel is required"), { status: 400 });
+  }
+
+  if (input.batchLabel && input.batchLabel.trim()) {
+    entryWhere.push("COALESCE(batch_label, '') = ?");
+    entryParams.push(input.batchLabel.trim());
+    sessionWhere.push("COALESCE(batch_label, '') = ?");
+    sessionParams.push(input.batchLabel.trim());
+  }
+
+  const entryRes = await executeAcademic(
+    `UPDATE ap_timetable_entries SET attendance_mandatory = ? WHERE ${entryWhere.join(" AND ")}`,
+    [val, ...entryParams],
+  );
+  const sessionRes = await executeAcademic(
+    `UPDATE ap_class_sessions SET attendance_mandatory = ? WHERE ${sessionWhere.join(" AND ")}`,
+    [val, ...sessionParams],
+  );
+
+  return {
+    updatedEntries: Number((entryRes as { affectedRows?: number }).affectedRows ?? 0),
+    updatedSessions: Number((sessionRes as { affectedRows?: number }).affectedRows ?? 0),
+  };
+}
 
 export { getTimingTemplateDetail };

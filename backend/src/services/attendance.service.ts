@@ -440,6 +440,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
 
   const where = [
     "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
+    "COALESCE(cs.attendance_mandatory, 1) = 1",
     "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
   ];
   const params: unknown[] = [];
@@ -553,6 +554,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
       cs.faculty_staff_link_id,
       sl.display_name AS faculty_name,
       cs.room_label,
+      COALESCE(cs.attendance_mandatory, 1) AS attendance_mandatory,
       COALESCE(cs.batch_label, te.batch_label) AS batch_label,
       COALESCE(cs.student_ids, te.student_ids) AS student_ids,
       COALESCE(cs.student_count, te.student_count) AS student_count,
@@ -794,6 +796,7 @@ async function loadSessionContext(sessionId: number) {
       cs.faculty_staff_link_id,
       sl.display_name AS faculty_name,
       cs.room_label,
+      COALESCE(cs.attendance_mandatory, 1) AS attendance_mandatory,
       COALESCE(cs.batch_label, te.batch_label) AS batch_label,
       COALESCE(cs.student_ids, te.student_ids) AS student_ids,
       COALESCE(cs.student_count, te.student_count) AS student_count,
@@ -1042,6 +1045,7 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
       cs.faculty_staff_link_id,
       sl.display_name AS faculty_name,
       cs.room_label,
+      COALESCE(cs.attendance_mandatory, 1) AS attendance_mandatory,
       COALESCE(cs.batch_label, te.batch_label) AS batch_label,
       COALESCE(cs.student_ids, te.student_ids) AS student_ids,
       COALESCE(cs.student_count, te.student_count) AS student_count,
@@ -1083,6 +1087,12 @@ export async function getAttendanceSession(
   }
   if (row.status === "cancelled") {
     throw Object.assign(new Error("This class session is cancelled"), { status: 400 });
+  }
+  if (Number((row as { attendance_mandatory?: number }).attendance_mandatory ?? 1) === 0) {
+    throw Object.assign(
+      new Error("Attendance posting is not required for this subject."),
+      { status: 400 },
+    );
   }
 
   const date = asDate(row.session_date)!;
@@ -1319,6 +1329,12 @@ export async function postAttendance(
   }
   if (row.status === "cancelled") {
     throw Object.assign(new Error("This class session is cancelled"), { status: 400 });
+  }
+  if (Number((row as { attendance_mandatory?: number }).attendance_mandatory ?? 1) === 0) {
+    throw Object.assign(
+      new Error("Attendance posting is not required for this subject."),
+      { status: 400 },
+    );
   }
 
   const date = asDate(row.session_date)!;
@@ -2041,8 +2057,8 @@ export async function getAttendanceMonthStatus(filters: {
       `
       SELECT
         DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
-        COUNT(DISTINCT CASE WHEN cs.status <> 'holiday' THEN cs.id END) AS total,
-        COUNT(DISTINCT CASE WHEN ap.id IS NOT NULL OR cs.status = 'posted' THEN cs.id END) AS posted,
+        COUNT(DISTINCT CASE WHEN cs.status <> 'holiday' AND COALESCE(cs.attendance_mandatory, 1) = 1 THEN cs.id END) AS total,
+        COUNT(DISTINCT CASE WHEN COALESCE(cs.attendance_mandatory, 1) = 1 AND (ap.id IS NOT NULL OR cs.status = 'posted') THEN cs.id END) AS posted,
         COUNT(DISTINCT CASE WHEN cs.status = 'holiday' THEN cs.id END) AS holiday_count
       FROM ap_class_sessions cs
       LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id

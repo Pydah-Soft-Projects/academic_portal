@@ -979,124 +979,6 @@ export async function listLessonPlansOverview(
     ttParams.push(...scoped.branchIds);
   }
 
-  const assignmentRows = await queryAcademic<OverviewAssignmentRow[]>(
-    `
-    SELECT
-      te.faculty_staff_link_id,
-      COALESCE(sl.display_name, sl.hrms_employee_id, CONCAT('Staff #', te.faculty_staff_link_id)) AS faculty_name,
-      sl.hrms_employee_id AS faculty_hrms_id,
-      sl.department_name AS faculty_department,
-      te.subject_id,
-      te.subject_code,
-      te.subject_name,
-      CASE
-        WHEN MAX(CASE WHEN LOWER(COALESCE(te.subject_type_snapshot, '')) = 'lab' OR te.entry_type = 'lab' THEN 1 ELSE 0 END) = 1 THEN 'lab'
-        ELSE 'theory'
-      END AS slot_type,
-      COUNT(te.id) AS weekly_periods,
-      tp.college_id,
-      tp.course_id,
-      tp.branch_id,
-      tp.year_of_study,
-      tp.semester_number,
-      tp.section_name,
-      MAX(tp.batch) AS batch,
-      tp.academic_year_label
-    FROM ap_timetable_entries te
-    INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
-    LEFT JOIN ap_staff_link sl ON sl.id = te.faculty_staff_link_id
-    LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(te.timing_slot_id, te.period_slot_id)
-    WHERE ${ttWhere.join(" AND ")}
-    GROUP BY
-      te.faculty_staff_link_id,
-      sl.display_name,
-      sl.hrms_employee_id,
-      sl.department_name,
-      te.subject_id,
-      te.subject_code,
-      te.subject_name,
-      tp.college_id,
-      tp.course_id,
-      tp.branch_id,
-      tp.year_of_study,
-      tp.semester_number,
-      tp.section_name,
-      tp.academic_year_label
-    ORDER BY te.subject_name ASC, faculty_name ASC, tp.section_name ASC
-    `,
-    ttParams,
-  );
-
-  // Fetch day-of-week schedule + semester dates to compute exact timetable actual slots
-  const dayScheduleRows = await queryAcademic<DayScheduleRow[]>(
-    `
-    SELECT
-      te.faculty_staff_link_id,
-      te.subject_id,
-      tp.branch_id,
-      tp.year_of_study,
-      tp.semester_number,
-      tp.section_name,
-      tp.academic_year_label,
-      te.day_of_week,
-      COUNT(DISTINCT te.id) AS periods_on_day,
-      COALESCE(MIN(CASE WHEN s.college_id = tp.college_id THEN s.start_date END), MIN(s.start_date)) AS sem_start_date,
-      COALESCE(MAX(CASE WHEN s.college_id = tp.college_id THEN s.end_date END), MAX(s.end_date)) AS sem_end_date
-    FROM ap_timetable_entries te
-    INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
-    LEFT JOIN student_database.academic_years ay
-      ON ay.year_label COLLATE utf8mb4_unicode_ci = tp.academic_year_label COLLATE utf8mb4_unicode_ci
-    LEFT JOIN student_database.semesters s
-      ON (s.college_id = tp.college_id OR s.college_id IS NULL)
-      AND s.course_id = tp.course_id
-      AND (
-        (tp.batch IS NOT NULL AND tp.batch != '' AND s.batch COLLATE utf8mb4_unicode_ci = tp.batch COLLATE utf8mb4_unicode_ci)
-        OR ((tp.batch IS NULL OR tp.batch = '') AND s.year_of_study = tp.year_of_study)
-      )
-      AND s.semester_number = tp.semester_number
-      AND s.academic_year_id = ay.id
-    WHERE ${ttWhere.join(" AND ")}
-    GROUP BY
-      te.faculty_staff_link_id,
-      te.subject_id,
-      tp.branch_id,
-      tp.year_of_study,
-      tp.semester_number,
-      tp.section_name,
-      tp.academic_year_label,
-      te.day_of_week
-    `,
-    ttParams,
-  ).catch(() => [] as DayScheduleRow[]);
-
-  const scheduleMetaByKey = new Map<
-    string,
-    { dayPeriods: Map<string, number>; semStart: unknown; semEnd: unknown }
-  >();
-  for (const d of dayScheduleRows) {
-    const effectiveAy = d.academic_year_label || filters.academicYear || "2026-2027";
-    const k = overviewKey({
-      facultyStaffLinkId: Number(d.faculty_staff_link_id),
-      subjectId: Number(d.subject_id),
-      branchId: Number(d.branch_id),
-      yearOfStudy: d.year_of_study != null ? Number(d.year_of_study) : null,
-      semesterNumber: d.semester_number != null ? Number(d.semester_number) : null,
-      sectionName: d.section_name,
-      academicYear: effectiveAy,
-    });
-    let entry = scheduleMetaByKey.get(k);
-    if (!entry) {
-      entry = { dayPeriods: new Map<string, number>(), semStart: d.sem_start_date, semEnd: d.sem_end_date };
-      scheduleMetaByKey.set(k, entry);
-    }
-    const dayCode = normalizeDayCode(d.day_of_week);
-    if (dayCode) {
-      entry.dayPeriods.set(dayCode, (entry.dayPeriods.get(dayCode) ?? 0) + (Number(d.periods_on_day) || 0));
-    }
-    if (!entry.semStart && d.sem_start_date) entry.semStart = d.sem_start_date;
-    if (!entry.semEnd && d.sem_end_date) entry.semEnd = d.sem_end_date;
-  }
-
   // Load all lesson plans in scope (validated via academic_year, no batch restriction)
   const lpWhere: string[] = ["1=1"];
   const lpParams: unknown[] = [];
@@ -1135,10 +1017,185 @@ export async function listLessonPlansOverview(
     lpParams.push(...scoped.branchIds);
   }
 
-  const planRows = await queryAcademic<PlanRow[]>(
-    `SELECT * FROM ap_lesson_plans WHERE ${lpWhere.join(" AND ")} ORDER BY updated_at DESC, id DESC`,
-    lpParams,
-  );
+  type SemDateRow = RowDataPacket & {
+    college_id: number | null;
+    course_id: number | null;
+    year_of_study: number | null;
+    batch: string | null;
+    semester_number: number | null;
+    year_label: string | null;
+    start_date: unknown;
+    end_date: unknown;
+  };
+
+  const [assignmentRows, dayScheduleRows, planRows, semesterDateRows] = await Promise.all([
+    queryAcademic<OverviewAssignmentRow[]>(
+      `
+      SELECT
+        te.faculty_staff_link_id,
+        COALESCE(sl.display_name, sl.hrms_employee_id, CONCAT('Staff #', te.faculty_staff_link_id)) AS faculty_name,
+        sl.hrms_employee_id AS faculty_hrms_id,
+        sl.department_name AS faculty_department,
+        te.subject_id,
+        te.subject_code,
+        te.subject_name,
+        CASE
+          WHEN MAX(CASE WHEN LOWER(COALESCE(te.subject_type_snapshot, '')) = 'lab' OR te.entry_type = 'lab' THEN 1 ELSE 0 END) = 1 THEN 'lab'
+          ELSE 'theory'
+        END AS slot_type,
+        COUNT(te.id) AS weekly_periods,
+        tp.college_id,
+        tp.course_id,
+        tp.branch_id,
+        tp.year_of_study,
+        tp.semester_number,
+        tp.section_name,
+        MAX(tp.batch) AS batch,
+        tp.academic_year_label
+      FROM ap_timetable_entries te
+      INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
+      LEFT JOIN ap_staff_link sl ON sl.id = te.faculty_staff_link_id
+      WHERE ${ttWhere.join(" AND ")}
+      GROUP BY
+        te.faculty_staff_link_id,
+        sl.display_name,
+        sl.hrms_employee_id,
+        sl.department_name,
+        te.subject_id,
+        te.subject_code,
+        te.subject_name,
+        tp.college_id,
+        tp.course_id,
+        tp.branch_id,
+        tp.year_of_study,
+        tp.semester_number,
+        tp.section_name,
+        tp.academic_year_label
+      ORDER BY te.subject_name ASC, faculty_name ASC, tp.section_name ASC
+      `,
+      ttParams,
+    ),
+    queryAcademic<DayScheduleRow[]>(
+      `
+      SELECT
+        te.faculty_staff_link_id,
+        te.subject_id,
+        tp.branch_id,
+        tp.year_of_study,
+        tp.semester_number,
+        tp.section_name,
+        tp.academic_year_label,
+        te.day_of_week,
+        COUNT(DISTINCT te.id) AS periods_on_day
+      FROM ap_timetable_entries te
+      INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
+      WHERE ${ttWhere.join(" AND ")}
+      GROUP BY
+        te.faculty_staff_link_id,
+        te.subject_id,
+        tp.branch_id,
+        tp.year_of_study,
+        tp.semester_number,
+        tp.section_name,
+        tp.academic_year_label,
+        te.day_of_week
+      `,
+      ttParams,
+    ).catch(() => [] as DayScheduleRow[]),
+    queryAcademic<PlanRow[]>(
+      `SELECT * FROM ap_lesson_plans WHERE ${lpWhere.join(" AND ")} ORDER BY updated_at DESC, id DESC`,
+      lpParams,
+    ),
+    queryStudent<SemDateRow[]>(
+      `
+      SELECT s.college_id, s.course_id, s.year_of_study, s.batch, s.semester_number, ay.year_label, s.start_date, s.end_date
+      FROM semesters s
+      INNER JOIN academic_years ay ON ay.id = s.academic_year_id
+      ${filters.academicYear ? "WHERE ay.year_label = ?" : ""}
+      `,
+      filters.academicYear ? [filters.academicYear] : [],
+    ).catch(() => [] as SemDateRow[]),
+  ]);
+
+  const resolveSemDates = (row: {
+    collegeId: number | null;
+    courseId: number | null;
+    yearOfStudy: number | null;
+    batch: string | null;
+    semesterNumber: number | null;
+    academicYear: string;
+  }): { semStart: unknown; semEnd: unknown } => {
+    const ay = row.academicYear.trim().toLowerCase();
+    const batchNorm = (row.batch ?? "").trim().toLowerCase();
+    let best: SemDateRow | null = null;
+    for (const s of semesterDateRows) {
+      if (s.year_label && s.year_label.trim().toLowerCase() !== ay) continue;
+      if (row.courseId != null && s.course_id != null && Number(s.course_id) !== row.courseId) continue;
+      if (row.semesterNumber != null && s.semester_number != null && Number(s.semester_number) !== row.semesterNumber) continue;
+      if (s.college_id != null && row.collegeId != null && Number(s.college_id) !== row.collegeId) continue;
+      if (batchNorm) {
+        if ((s.batch ?? "").trim().toLowerCase() !== batchNorm) continue;
+      } else if (row.yearOfStudy != null && s.year_of_study != null && Number(s.year_of_study) !== row.yearOfStudy) {
+        continue;
+      }
+      if (!best || (s.college_id != null && best.college_id == null)) {
+        best = s;
+      }
+    }
+    return { semStart: best?.start_date ?? null, semEnd: best?.end_date ?? null };
+  };
+
+  const scheduleMetaByKey = new Map<
+    string,
+    { dayPeriods: Map<string, number>; semStart: unknown; semEnd: unknown }
+  >();
+  for (const d of dayScheduleRows) {
+    const effectiveAy = d.academic_year_label || filters.academicYear || "2026-2027";
+    const k = overviewKey({
+      facultyStaffLinkId: Number(d.faculty_staff_link_id),
+      subjectId: Number(d.subject_id),
+      branchId: Number(d.branch_id),
+      yearOfStudy: d.year_of_study != null ? Number(d.year_of_study) : null,
+      semesterNumber: d.semester_number != null ? Number(d.semester_number) : null,
+      sectionName: d.section_name,
+      academicYear: effectiveAy,
+    });
+    let entry = scheduleMetaByKey.get(k);
+    if (!entry) {
+      entry = { dayPeriods: new Map<string, number>(), semStart: null, semEnd: null };
+      scheduleMetaByKey.set(k, entry);
+    }
+    const dayCode = normalizeDayCode(d.day_of_week);
+    if (dayCode) {
+      entry.dayPeriods.set(dayCode, (entry.dayPeriods.get(dayCode) ?? 0) + (Number(d.periods_on_day) || 0));
+    }
+  }
+  for (const row of assignmentRows) {
+    const effectiveAy = row.academic_year_label || filters.academicYear || "2026-2027";
+    const k = overviewKey({
+      facultyStaffLinkId: Number(row.faculty_staff_link_id),
+      subjectId: Number(row.subject_id),
+      branchId: Number(row.branch_id),
+      yearOfStudy: row.year_of_study != null ? Number(row.year_of_study) : null,
+      semesterNumber: row.semester_number != null ? Number(row.semester_number) : null,
+      sectionName: row.section_name,
+      academicYear: effectiveAy,
+    });
+    const entry = scheduleMetaByKey.get(k);
+    if (entry && !entry.semStart && !entry.semEnd) {
+      const { semStart, semEnd } = resolveSemDates({
+        collegeId: row.college_id != null ? Number(row.college_id) : null,
+        courseId: row.course_id != null ? Number(row.course_id) : null,
+        yearOfStudy: row.year_of_study != null ? Number(row.year_of_study) : null,
+        batch: row.batch ?? null,
+        semesterNumber: row.semester_number != null ? Number(row.semester_number) : null,
+        academicYear: effectiveAy,
+      });
+      entry.semStart = semStart;
+      entry.semEnd = semEnd;
+    }
+  }
+
   const hydratedPlans = await hydratePlans(planRows);
 
   const planByExactKey = new Map<string, LessonPlanDto>();
