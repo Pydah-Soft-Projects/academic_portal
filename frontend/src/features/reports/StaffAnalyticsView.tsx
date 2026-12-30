@@ -1205,7 +1205,7 @@ export function StaffAnalyticsView({
           </table>
 
           <div style="margin-top: 24px; font-size: 10px; color: #94a3b8; text-align: right;">
-            Report generated on ${new Date().toLocaleString()} &bull; Pydah Academic Portal
+            Report generated on ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true })} &bull; Pydah Academic Portal
           </div>
         </div>
       `;

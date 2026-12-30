@@ -118,13 +118,15 @@ export function formatLastLogin(value: string | null) {
   const normalized = hasZone ? raw : `${raw.includes("T") ? raw : raw.replace(" ", "T")}Z`;
   const d = new Date(normalized);
   if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
     year: "numeric",
-    month: "numeric",
-    day: "numeric",
     hour: "numeric",
     minute: "2-digit",
     second: "2-digit",
+    hour12: true,
   });
 }
 

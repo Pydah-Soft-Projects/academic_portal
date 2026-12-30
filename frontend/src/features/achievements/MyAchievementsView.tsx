@@ -993,7 +993,7 @@ export function MyAchievementsView() {
                 if (targetHistory.length === 0) {
                   return (
                     <div className="p-4 rounded-xl bg-slate-50 text-xs text-slate-500 text-center">
-                      Submitted on {historyTarget.createdAt ? new Date(historyTarget.createdAt).toLocaleDateString() : "recently"}. Awaiting initial HOD review.
+                      Submitted on {historyTarget.createdAt ? new Date(historyTarget.createdAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" }) : "recently"}. Awaiting initial HOD review.
                     </div>
                   );
                 }
@@ -1008,7 +1008,7 @@ export function MyAchievementsView() {
                             {hist.action.replace(/_/g, " ")}
                           </span>
                           <span className="text-[11px] text-slate-400">
-                            {hist.createdAt ? new Date(hist.createdAt).toLocaleString() : ""}
+                            {hist.createdAt ? new Date(hist.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }) : ""}
                           </span>
                         </div>
                         <p className="text-slate-600 text-[11px]">

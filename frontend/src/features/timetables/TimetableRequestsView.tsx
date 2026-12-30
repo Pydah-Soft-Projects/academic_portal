@@ -1223,7 +1223,7 @@ export function TimetableRequestsView() {
                         Submitted by <strong className="text-slate-700">{req.requesterName}</strong> ({req.requesterRoleKey.toUpperCase()})
                       </span>
                       <span>•</span>
-                      <span>{new Date(req.createdAt).toLocaleString()}</span>
+                      <span>{new Date(req.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true })}</span>
 
                       {req.reviewerName ? (
                         <>
@@ -1231,7 +1231,7 @@ export function TimetableRequestsView() {
                           <span className="flex items-center gap-1 text-emerald-700 font-medium">
                             <ShieldCheck className="h-3 w-3 text-emerald-600" />
                             Reviewed by <strong>{req.reviewerName}</strong>
-                            {req.reviewedAt ? ` (${new Date(req.reviewedAt).toLocaleDateString()})` : null}
+                            {req.reviewedAt ? ` (${new Date(req.reviewedAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" })})` : null}
                           </span>
                         </>
                       ) : null}
