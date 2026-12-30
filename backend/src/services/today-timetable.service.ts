@@ -1009,27 +1009,45 @@ export async function getAllBatchesDailyTimetableData(filters: {
     }
   }
 
-  // 1. Fetch valid sections from student database to exclude phantom cohorts
+  // 1. Fetch valid sections from student database to exclude phantom cohorts and discover active sections
   const branchValidSecs = new Map<string, Set<string>>();
   try {
-    const studentSecRows = await queryStudent<Array<RowDataPacket & { batch: string; section_name: string }>>(
+    const secWhere: string[] = [
+      "TRIM(COALESCE(s.student_status, '')) COLLATE utf8mb4_unicode_ci = 'Regular' COLLATE utf8mb4_unicode_ci",
+    ];
+    const secParams: unknown[] = [];
+    if (filters.collegeId) {
+      secWhere.push("s.college_id = ?");
+      secParams.push(filters.collegeId);
+    }
+    if (filters.branchId) {
+      secWhere.push("s.branch_id = ?");
+      secParams.push(filters.branchId);
+    } else if (filters.branchIds?.length) {
+      secWhere.push(`s.branch_id IN (${filters.branchIds.map(() => "?").join(",")})`);
+      secParams.push(...filters.branchIds);
+    }
+
+    const studentSecRows = await queryStudent<
+      Array<RowDataPacket & { branch_id: number; batch: string; section_name: string }>
+    >(
       `
-      SELECT TRIM(s.batch) as batch, COALESCE(NULLIF(TRIM(ss.section_name COLLATE utf8mb4_unicode_ci), ''), NULLIF(TRIM(s.section COLLATE utf8mb4_unicode_ci), '')) as section_name
+      SELECT s.branch_id, TRIM(s.batch) as batch, COALESCE(NULLIF(TRIM(ss.section_name COLLATE utf8mb4_unicode_ci), ''), NULLIF(TRIM(s.section COLLATE utf8mb4_unicode_ci), '')) as section_name
       FROM students s
       LEFT JOIN student_sections ss ON ss.student_id = s.id
-      WHERE s.branch_id = ?
-        AND TRIM(COALESCE(s.student_status, '')) COLLATE utf8mb4_unicode_ci = 'Regular' COLLATE utf8mb4_unicode_ci
-      GROUP BY TRIM(s.batch), section_name
+      WHERE ${secWhere.join(" AND ")}
+      GROUP BY s.branch_id, TRIM(s.batch), section_name
       HAVING section_name IS NOT NULL AND section_name <> ''
       `,
-      [filters.branchId],
+      secParams,
     );
     for (const sr of studentSecRows) {
       const bKey = (sr.batch || "").trim().replace(/^batch\s*/i, "");
       const sKey = (sr.section_name || "").trim().toUpperCase().replace(/^(?:(?:SECTION|SEC)[\s.:_-]*)+/i, "");
-      if (bKey && sKey) {
-        if (!branchValidSecs.has(bKey)) branchValidSecs.set(bKey, new Set());
-        branchValidSecs.get(bKey)!.add(sKey);
+      if (sr.branch_id && bKey && sKey) {
+        const mapKey = `${sr.branch_id}|${bKey}`;
+        if (!branchValidSecs.has(mapKey)) branchValidSecs.set(mapKey, new Set());
+        branchValidSecs.get(mapKey)!.add(sKey);
       }
     }
   } catch (err) {
@@ -1112,7 +1130,8 @@ export async function getAllBatchesDailyTimetableData(filters: {
     const sec = p.section_name ? String(p.section_name).trim() : null;
     const cleanSec = sec ? sec.toUpperCase().replace(/^(?:(?:SECTION|SEC)[\s.:_-]*)+/i, "").trim() : null;
 
-    if (cleanSec && branchValidSecs.has(rawB) && !branchValidSecs.get(rawB)!.has(cleanSec)) {
+    const validSecsForBatch = branchValidSecs.get(`${p.branch_id}|${rawB}`);
+    if (cleanSec && validSecsForBatch && !validSecsForBatch.has(cleanSec)) {
       continue; // Skip phantom cohort that has 0 students in the database!
     }
 
@@ -1158,23 +1177,54 @@ export async function getAllBatchesDailyTimetableData(filters: {
       for (const sc of studentCohorts) {
         const b = String(sc.batch || "").trim();
         if (!b) continue;
+        const rawB = b.replace(/^batch\s*/i, "");
         const y = Number(sc.current_year) || 1;
         const s = Number(sc.current_semester) || 1;
-        const key = `${filters.collegeId}_${filters.branchId}_${b}_${y}_${s}_`;
-        if (!cohortsMap.has(key)) {
-          cohortsMap.set(key, {
-            collegeId: filters.collegeId,
-            courseId: resolvedCourseId,
-            branchId: filters.branchId,
-            batch: b,
-            year: y,
-            semester: s,
-            section: null,
-          });
+        const validSecsForBatch = branchValidSecs.get(`${filters.branchId}|${rawB}`);
+        const targetSections: (string | null)[] =
+          validSecsForBatch && validSecsForBatch.size > 0
+            ? Array.from(validSecsForBatch).sort()
+            : [null];
+
+        for (const sec of targetSections) {
+          const key = `${filters.collegeId}_${filters.branchId}_${b}_${y}_${s}_${sec || ""}`;
+          if (!cohortsMap.has(key)) {
+            cohortsMap.set(key, {
+              collegeId: filters.collegeId,
+              courseId: resolvedCourseId,
+              branchId: filters.branchId,
+              batch: b,
+              year: y,
+              semester: s,
+              section: sec,
+            });
+          }
         }
       }
     } catch (err) {
       console.warn("Could not query students table for cohort fallback:", err);
+    }
+  }
+
+  // 2b. Ensure every valid student section for an already-discovered (college, branch, batch, year, semester)
+  // is also included even if that section has no published master timetable yet (shows empty slots).
+  for (const existing of Array.from(cohortsMap.values())) {
+    const rawB = existing.batch.replace(/^batch\s*/i, "");
+    const validSecsForBatch = branchValidSecs.get(`${existing.branchId}|${rawB}`);
+    if (!validSecsForBatch || validSecsForBatch.size === 0) continue;
+    for (const sec of validSecsForBatch) {
+      const key = `${existing.collegeId}_${existing.branchId}_${existing.batch}_${existing.year}_${existing.semester}_${sec}`;
+      if (!cohortsMap.has(key)) {
+        cohortsMap.set(key, {
+          collegeId: existing.collegeId,
+          courseId: existing.courseId,
+          branchId: existing.branchId,
+          batch: existing.batch,
+          year: existing.year,
+          semester: existing.semester,
+          section: sec,
+        });
+      }
     }
   }
 

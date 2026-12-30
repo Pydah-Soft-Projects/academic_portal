@@ -5073,21 +5073,27 @@ export function TodayTimetableView() {
                       <span
                         className={cn(
                           "rounded-md px-2 py-0.5 text-[11px] font-bold border",
-                          cohort.planner.context.status === "superseded"
-                            ? "bg-amber-50 text-amber-800 border-amber-200"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200",
+                          !cohort.planner.context.planId
+                            ? "bg-slate-100 text-slate-600 border-slate-300"
+                            : cohort.planner.context.status === "superseded"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200",
                         )}
                         title={
-                          cohort.planner.context.publishedAt
-                            ? `Published on ${formatDate(new Date(cohort.planner.context.publishedAt))}`
-                            : undefined
+                          !cohort.planner.context.planId
+                            ? "No published master timetable for this section yet — showing empty slots"
+                            : cohort.planner.context.publishedAt
+                              ? `Published on ${formatDate(new Date(cohort.planner.context.publishedAt))}`
+                              : undefined
                         }
                       >
-                        {cohort.planner.context.status === "superseded"
-                          ? `Master v${cohort.planner.context.versionNo ?? 1} (Previous)`
-                          : cohort.planner.context.status === "published"
-                            ? `Published Master${cohort.planner.context.versionNo != null ? ` v${cohort.planner.context.versionNo}` : ""}`
-                            : "Master Plan"}
+                        {!cohort.planner.context.planId
+                          ? "No Master Published (Empty)"
+                          : cohort.planner.context.status === "superseded"
+                            ? `Master v${cohort.planner.context.versionNo ?? 1} (Previous)`
+                            : cohort.planner.context.status === "published"
+                              ? `Published Master${cohort.planner.context.versionNo != null ? ` v${cohort.planner.context.versionNo}` : ""}`
+                              : "Master Plan"}
                       </span>
                     </div>
                   </div>

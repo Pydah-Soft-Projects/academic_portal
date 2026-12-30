@@ -374,7 +374,31 @@ export function TimetableSandboxView() {
   const [saving, setSaving] = useState(false);
   const [publications, setPublications] = useState<SandboxPublicationItem[]>([]);
   const [loadingPublications, setLoadingPublications] = useState(false);
-  const [showPublicationsPanel, setShowPublicationsPanel] = useState(true);
+  const [sandboxPageTab, setSandboxPageTab] = useState<
+    "configuration" | "in_progress" | "published_master"
+  >("configuration");
+
+  const inProgressPublications = useMemo(
+    () =>
+      publications.filter(
+        (pub) =>
+          !pub.masterPlanId ||
+          pub.masterSyncStatus === "differs_from_master" ||
+          pub.masterSyncStatus === "no_master",
+      ),
+    [publications],
+  );
+
+  const publishedMasterPublications = useMemo(
+    () =>
+      publications.filter(
+        (pub) =>
+          Boolean(pub.masterPlanId) &&
+          pub.masterSyncStatus !== "differs_from_master" &&
+          pub.masterSyncStatus !== "no_master",
+      ),
+    [publications],
+  );
   const [previewingMaster, setPreviewingMaster] = useState(false);
   const [publishingMaster, setPublishingMaster] = useState(false);
   const [masterPreviewModal, setMasterPreviewModal] = useState<MasterPublishPreview | null>(null);
@@ -1611,173 +1635,266 @@ export function TimetableSandboxView() {
         </div>
       )}
 
-      {/* Existing Sandbox Publications */}
-      <Card className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <FlaskConical className="h-4 w-4 text-primary" />
-            <h2 className="text-sm font-semibold text-text-primary">
-              Existing Sandbox Publications &amp; Drafts
-            </h2>
-            <span className="rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-text-secondary">
-              {publications.length}
+      {/* Sandbox 3-Tab Switcher: Configuration | In Progress | Published to Master */}
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-white p-2 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setSandboxPageTab("configuration")}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer",
+            sandboxPageTab === "configuration"
+              ? "bg-primary text-white shadow-xs"
+              : "text-text-secondary hover:bg-surface-muted hover:text-text-primary",
+          )}
+        >
+          <FlaskConical className="h-3.5 w-3.5" />
+          <span>Configuration</span>
+          {targets.length > 0 && (
+            <span
+              className={cn(
+                "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+                sandboxPageTab === "configuration"
+                  ? "bg-white/20 text-white"
+                  : "bg-surface-muted text-text-secondary",
+              )}
+            >
+              {targets.length}
             </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {publications.length > 0 && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void handleLoadPublicationsIntoSandbox(publications)}
-              >
-                <Download className="mr-1.5 h-3.5 w-3.5" />
-                Load All ({publications.length})
-              </Button>
-            )}
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={loadingPublications}
-              onClick={() => void loadSandboxPublications()}
-            >
-              <RefreshCw className={cn("h-3.5 w-3.5", loadingPublications && "animate-spin")} />
-            </Button>
-            <button
-              type="button"
-              onClick={() => setShowPublicationsPanel((v) => !v)}
-              className="text-xs font-medium text-primary hover:underline"
-            >
-              {showPublicationsPanel ? "Hide" : "Show"}
-            </button>
-          </div>
-        </div>
+          )}
+        </button>
 
-        {showPublicationsPanel && (
-          <div className="mt-3">
-            {loadingPublications && publications.length === 0 ? (
-              <div className="flex items-center gap-2 py-4 text-xs text-text-secondary">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Loading existing sandbox publications...
+        <button
+          type="button"
+          onClick={() => setSandboxPageTab("in_progress")}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer",
+            sandboxPageTab === "in_progress"
+              ? "bg-amber-600 text-white shadow-xs"
+              : "text-text-secondary hover:bg-surface-muted hover:text-text-primary",
+          )}
+        >
+          <AlertTriangle className="h-3.5 w-3.5" />
+          <span>In Progress</span>
+          <span
+            className={cn(
+              "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+              sandboxPageTab === "in_progress"
+                ? "bg-white/20 text-white"
+                : "bg-amber-50 text-amber-800 border border-amber-200",
+            )}
+          >
+            {inProgressPublications.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSandboxPageTab("published_master")}
+          className={cn(
+            "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all cursor-pointer",
+            sandboxPageTab === "published_master"
+              ? "bg-emerald-600 text-white shadow-xs"
+              : "text-text-secondary hover:bg-surface-muted hover:text-text-primary",
+          )}
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          <span>Published to Master</span>
+          <span
+            className={cn(
+              "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+              sandboxPageTab === "published_master"
+                ? "bg-white/20 text-white"
+                : "bg-emerald-50 text-emerald-700 border border-emerald-200",
+            )}
+          >
+            {publishedMasterPublications.length}
+          </span>
+        </button>
+      </div>
+
+      {/* In Progress / Published to Master Tab Content */}
+      {(sandboxPageTab === "in_progress" || sandboxPageTab === "published_master") && (() => {
+        const isInProgressTab = sandboxPageTab === "in_progress";
+        const tabPublications = isInProgressTab
+          ? inProgressPublications
+          : publishedMasterPublications;
+        return (
+          <Card className="p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                {isInProgressTab ? (
+                  <AlertTriangle className="h-4 w-4 text-amber-600" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                )}
+                <h2 className="text-sm font-semibold text-text-primary">
+                  {isInProgressTab
+                    ? "In Progress (Drafts & Unsynced Sandbox Changes)"
+                    : "Published to Master (Synced with Live Master)"}
+                </h2>
+                <span className="rounded-full bg-surface-muted px-2 py-0.5 text-[11px] font-medium text-text-secondary">
+                  {tabPublications.length}
+                </span>
               </div>
-            ) : publications.length === 0 ? (
-              <p className="py-2 text-xs text-text-secondary">
-                No saved or published sandbox timetables found for this college/academic year yet.
-              </p>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border border-border">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-surface-muted text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
-                    <tr>
-                      <th className="px-3 py-2">Class / Timetable</th>
-                      <th className="px-3 py-2">Sandbox Status</th>
-                      <th className="px-3 py-2">Master Status</th>
-                      <th className="px-3 py-2">Changed / Published By</th>
-                      <th className="px-3 py-2">Slots</th>
-                      <th className="px-3 py-2 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border bg-white">
-                    {publications.map((pub) => {
-                      const alreadyLoaded = targets.some((t) => t.key === pub.key);
-                      const actor = pub.publishedByName || pub.createdByName || "Unknown";
-                      const when = pub.publishedAt || pub.updatedAt;
-                      return (
-                        <tr key={pub.planId} className="hover:bg-surface-muted/40">
-                          <td className="px-3 py-2">
-                            <div className="font-semibold text-text-primary">
-                              {pub.courseName} · {pub.branchCode || pub.branchName}
-                            </div>
-                            <div className="text-[11px] text-text-secondary">
-                              {pub.academicYear}
-                              {pub.year ? ` · Yr ${pub.year}` : ""} · Sem {pub.semester}
-                              {pub.section ? ` · Sec ${pub.section}` : ""}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2">
-                            <StatusBadge status={pub.status === "published" ? "published" : "draft"} />
-                            <span className="ml-1.5 text-[11px] text-text-secondary">
-                              v{pub.versionNo}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2">
-                            {pub.masterSyncStatus === "matches_master" && pub.masterPlanId ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                                Matches Live Master v{pub.masterVersionNo}
+              <div className="flex items-center gap-2">
+                {tabPublications.length > 0 && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setSandboxPageTab("configuration");
+                      void handleLoadPublicationsIntoSandbox(tabPublications);
+                    }}
+                  >
+                    <Download className="mr-1.5 h-3.5 w-3.5" />
+                    Load All ({tabPublications.length})
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={loadingPublications}
+                  onClick={() => void loadSandboxPublications()}
+                >
+                  <RefreshCw className={cn("h-3.5 w-3.5", loadingPublications && "animate-spin")} />
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-3">
+              {loadingPublications && publications.length === 0 ? (
+                <div className="flex items-center gap-2 py-4 text-xs text-text-secondary">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Loading sandbox timetables...
+                </div>
+              ) : tabPublications.length === 0 ? (
+                <p className="py-4 text-xs text-text-secondary">
+                  {isInProgressTab
+                    ? "No in-progress sandbox drafts or pending changes found."
+                    : "No sandbox timetables currently matching live Master."}
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-surface-muted text-[11px] font-semibold uppercase tracking-wide text-text-secondary">
+                      <tr>
+                        <th className="px-3 py-2">Class / Timetable</th>
+                        <th className="px-3 py-2">Sandbox Status</th>
+                        <th className="px-3 py-2">Master Status</th>
+                        <th className="px-3 py-2">Changed / Published By</th>
+                        <th className="px-3 py-2">Slots</th>
+                        <th className="px-3 py-2 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border bg-white">
+                      {tabPublications.map((pub) => {
+                        const alreadyLoaded = targets.some((t) => t.key === pub.key);
+                        const actor = pub.publishedByName || pub.createdByName || "Unknown";
+                        const when = pub.publishedAt || pub.updatedAt;
+                        return (
+                          <tr key={pub.planId} className="hover:bg-surface-muted/40">
+                            <td className="px-3 py-2">
+                              <div className="font-semibold text-text-primary">
+                                {pub.courseName} · {pub.branchCode || pub.branchName}
+                              </div>
+                              <div className="text-[11px] text-text-secondary">
+                                {pub.academicYear}
+                                {pub.year ? ` · Yr ${pub.year}` : ""} · Sem {pub.semester}
+                                {pub.section ? ` · Sec ${pub.section}` : ""}
+                              </div>
+                            </td>
+                            <td className="px-3 py-2">
+                              <StatusBadge status={pub.status === "published" ? "published" : "draft"} />
+                              <span className="ml-1.5 text-[11px] text-text-secondary">
+                                v{pub.versionNo}
                               </span>
-                            ) : pub.masterSyncStatus === "differs_from_master" && pub.masterPlanId ? (
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
-                                  Modified vs Master v{pub.masterVersionNo}
+                            </td>
+                            <td className="px-3 py-2">
+                              {pub.masterSyncStatus === "matches_master" && pub.masterPlanId ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                                  Matches Live Master v{pub.masterVersionNo}
                                 </span>
-                                {pub.masterDiffSummary && pub.masterDiffSummary.totalChanges > 0 && (
-                                  <span
-                                    title={`${pub.masterDiffSummary.changedCount} changed, ${pub.masterDiffSummary.addedCount} added, ${pub.masterDiffSummary.removedCount} removed`}
-                                    className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
-                                  >
-                                    {pub.masterDiffSummary.totalChanges} change
-                                    {pub.masterDiffSummary.totalChanges === 1 ? "" : "s"}
+                              ) : pub.masterSyncStatus === "differs_from_master" && pub.masterPlanId ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
+                                    Modified vs Master v{pub.masterVersionNo}
                                   </span>
-                                )}
+                                  {pub.masterDiffSummary && pub.masterDiffSummary.totalChanges > 0 && (
+                                    <span
+                                      title={`${pub.masterDiffSummary.changedCount} changed, ${pub.masterDiffSummary.addedCount} added, ${pub.masterDiffSummary.removedCount} removed`}
+                                      className="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                                    >
+                                      {pub.masterDiffSummary.totalChanges} change
+                                      {pub.masterDiffSummary.totalChanges === 1 ? "" : "s"}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : pub.masterPlanId ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                                  Live Master v{pub.masterVersionNo}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                                  Not on Master
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2">
+                              <div className="flex items-center gap-1 text-text-primary">
+                                <User className="h-3 w-3 text-text-secondary" />
+                                <span>{actor}</span>
                               </div>
-                            ) : pub.masterPlanId ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                                Live Master v{pub.masterVersionNo}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                                Not on Master
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-2">
-                            <div className="flex items-center gap-1 text-text-primary">
-                              <User className="h-3 w-3 text-text-secondary" />
-                              <span>{actor}</span>
-                            </div>
-                            {when && (
-                              <div className="text-[10px] text-text-secondary">
-                                {formatIstDateTime(when)}
+                              {when && (
+                                <div className="text-[10px] text-text-secondary">
+                                  {formatIstDateTime(when)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-3 py-2 text-text-secondary">{pub.entriesCount}</td>
+                            <td className="px-3 py-2 text-right">
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={loadingComparePlanId === pub.planId}
+                                  onClick={() => void handleCompareWithMaster(pub)}
+                                >
+                                  {loadingComparePlanId === pub.planId ? (
+                                    <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <GitCompare className="mr-1 h-3.5 w-3.5" />
+                                  )}
+                                  Compare
+                                </Button>
+                                <Button
+                                  variant={alreadyLoaded ? "secondary" : "primary"}
+                                  size="sm"
+                                  onClick={() => {
+                                    setSandboxPageTab("configuration");
+                                    void handleLoadPublicationsIntoSandbox([pub]);
+                                  }}
+                                >
+                                  {alreadyLoaded ? "Reload" : "Load into Sandbox"}
+                                </Button>
                               </div>
-                            )}
-                          </td>
-                          <td className="px-3 py-2 text-text-secondary">{pub.entriesCount}</td>
-                          <td className="px-3 py-2 text-right">
-                            <div className="inline-flex items-center justify-end gap-1.5">
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                disabled={loadingComparePlanId === pub.planId}
-                                onClick={() => void handleCompareWithMaster(pub)}
-                              >
-                                {loadingComparePlanId === pub.planId ? (
-                                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <GitCompare className="mr-1 h-3.5 w-3.5" />
-                                )}
-                                Compare
-                              </Button>
-                              <Button
-                                variant={alreadyLoaded ? "secondary" : "primary"}
-                                size="sm"
-                                onClick={() => void handleLoadPublicationsIntoSandbox([pub])}
-                              >
-                                {alreadyLoaded ? "Reload" : "Load into Sandbox"}
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-      </Card>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </Card>
+        );
+      })()}
 
-      {/* Target Selector Card */}
-      <Card className="p-4 space-y-4">
+      {/* Configuration Tab Content */}
+      {sandboxPageTab === "configuration" && (
+        <>
+          {/* Target Selector Card */}
+          <Card className="p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-bold text-text-primary">
@@ -2542,6 +2659,8 @@ export function TimetableSandboxView() {
             </Card>
           ) : null}
         </div>
+      )}
+        </>
       )}
 
       {/* Slot Editor Modal */}
