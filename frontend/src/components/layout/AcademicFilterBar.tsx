@@ -25,6 +25,9 @@ type Props = {
   title?: string;
   hideBatch?: boolean;
   hideSection?: boolean;
+  alwaysOpenMobileThreeCol?: boolean;
+  collapsibleMobile?: boolean;
+  mobileRightSlot?: React.ReactNode;
   pageKey?: string;
   filters?: AcademicFilters;
   setFilters?: (next: Partial<AcademicFilters>) => void;
@@ -36,6 +39,9 @@ export function AcademicFilterBar({
   title = "Filters",
   hideBatch,
   hideSection,
+  alwaysOpenMobileThreeCol = false,
+  collapsibleMobile = false,
+  mobileRightSlot,
   pageKey,
   filters: propFilters,
   setFilters: propSetFilters,
@@ -340,13 +346,62 @@ export function AcademicFilterBar({
       ) : null}
 
       {!showSearch ? (
-        <div className="mb-1.5 flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {title}
-          </p>
-          <Button type="button" size="sm" variant="ghost" onClick={resetFilters}>
-            Reset
-          </Button>
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          {collapsibleMobile && mobileRightSlot ? (
+            <>
+              <div className="flex items-center gap-1.5 sm:hidden">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={mobileFiltersOpen ? "primary" : "secondary"}
+                  className="h-9 px-3 text-xs font-semibold"
+                  onClick={() => setMobileFiltersOpen((v) => !v)}
+                >
+                  {mobileFiltersOpen ? "Hide Filters" : "Filters"}
+                </Button>
+                {mobileFiltersOpen && (
+                  <Button type="button" size="sm" variant="ghost" className="h-9 px-2 text-xs" onClick={resetFilters}>
+                    Reset
+                  </Button>
+                )}
+              </div>
+              <div className="sm:hidden">{mobileRightSlot}</div>
+              <p className="hidden sm:block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {title}
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="hidden sm:inline-flex"
+                onClick={resetFilters}
+              >
+                Reset
+              </Button>
+            </>
+          ) : (
+            <>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                {title}
+              </p>
+              <div className="flex items-center gap-1.5">
+                {collapsibleMobile && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={mobileFiltersOpen ? "primary" : "secondary"}
+                    className="sm:hidden h-8 px-3 text-xs"
+                    onClick={() => setMobileFiltersOpen((v) => !v)}
+                  >
+                    {mobileFiltersOpen ? "Hide Filters" : "Filters"}
+                  </Button>
+                )}
+                <Button type="button" size="sm" variant="ghost" onClick={resetFilters}>
+                  Reset
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -357,30 +412,38 @@ export function AcademicFilterBar({
       {showSearch ? (
         <div className="mb-0 flex flex-col gap-2.5 rounded-lg border border-border bg-card p-3">
           {/* Mobile Search & Filter toggle button */}
-          <div className="flex items-end gap-2 w-full sm:hidden">
-            <div className="flex-1 min-w-0">
-              <FilterField label="Search">
-                <input
-                  type="search"
-                  value={searchDraft}
-                  onChange={(e) => setSearchDraft(e.target.value)}
-                  placeholder="Admission no, name, section"
-                  className={searchClassName}
-                  aria-label="Search students"
-                />
-              </FilterField>
+          {!alwaysOpenMobileThreeCol && (
+            <div className="flex items-end gap-2 w-full sm:hidden">
+              <div className="flex-1 min-w-0">
+                <FilterField label="Search">
+                  <input
+                    type="search"
+                    value={searchDraft}
+                    onChange={(e) => setSearchDraft(e.target.value)}
+                    placeholder="Admission no, name, section"
+                    className={searchClassName}
+                    aria-label="Search students"
+                  />
+                </FilterField>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-9 px-3 text-xs"
+                onClick={() => setMobileFiltersOpen(!mobileFiltersOpen)}
+              >
+                {mobileFiltersOpen ? "Hide Filters" : "Filters"}
+              </Button>
             </div>
-            <Button
-              type="button"
-              variant="secondary"
-              className="h-9 px-3 text-xs"
-              onClick={() => setMobileFiltersOpen(!mobileFiltersOpen)}
-            >
-              {mobileFiltersOpen ? "Hide Filters" : "Filters"}
-            </Button>
-          </div>
+          )}
 
-          <div className={`w-full flex-col sm:flex-row sm:flex-wrap xl:flex-nowrap sm:items-end gap-2 ${mobileFiltersOpen ? "flex" : "hidden sm:flex"}`}>
+          <div
+            className={
+              alwaysOpenMobileThreeCol
+                ? "grid w-full grid-cols-3 gap-2 sm:flex sm:flex-row sm:flex-wrap xl:flex-nowrap sm:items-end"
+                : `w-full flex-col sm:flex-row sm:flex-wrap xl:flex-nowrap sm:items-end gap-2 ${mobileFiltersOpen ? "flex" : "hidden sm:flex"}`
+            }
+          >
               <div className="hidden sm:block sm:flex-1 min-w-[160px] xl:min-w-[140px]">
                 <FilterField label="Search">
                   <input
@@ -655,7 +718,15 @@ export function AcademicFilterBar({
           </div>
         </div>
       ) : (
-      <FilterBar className="mb-0 items-end">
+      <FilterBar
+        className={
+          collapsibleMobile
+            ? `${mobileFiltersOpen ? "!grid grid-cols-3 gap-2 items-end" : "hidden"} sm:!flex sm:flex-row sm:flex-wrap sm:items-end mb-0`
+            : alwaysOpenMobileThreeCol
+              ? "mb-0 !grid grid-cols-3 gap-2 items-end sm:!flex sm:flex-row sm:flex-wrap sm:items-end"
+              : "mb-0 items-end"
+        }
+      >
         {isMentoringPage ? (
           <FilterField label="Search student">
             <input

@@ -14,6 +14,7 @@ import {
 } from "../authz/faculty-self-scope.js";
 import {
   getAttendanceAnalytics,
+  getAttendanceMonthStatus,
   getAttendanceSession,
   getDailyAttendanceAnalytics,
   getWeeklyAttendanceAnalytics,
@@ -101,6 +102,44 @@ attendanceRouter.get(
           currentStaffLinkId: userStaffLinkId,
         }),
       );
+    } catch (error) {
+      const status = statusFromAuthzError(error);
+      if (status === 401 || status === 403) {
+        res.status(status).json({ message: (error as Error).message || "Forbidden" });
+        return;
+      }
+      next(error);
+    }
+  },
+);
+
+attendanceRouter.get(
+  "/month-status",
+  requirePermission("attendance.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const scoped = scopedQuery(req);
+      const facultyStaffLinkId = await facultyFilter(req);
+      const mine = req.query.mine === "true";
+      const currentStaffLinkId = mine
+        ? facultyStaffLinkId ??
+          (req.authUser?.id != null ? await resolveStaffLinkIdForUser(req.authUser.id) : null)
+        : facultyStaffLinkId;
+
+      const payload = await getAttendanceMonthStatus({
+        month: str(req.query.month),
+        collegeId: scoped.collegeId,
+        collegeIds: scoped.collegeIds,
+        courseId: num(req.query.courseId),
+        branchId: scoped.branchId,
+        branchIds: scoped.branchIds,
+        batch: str(req.query.batch),
+        year: num(req.query.year),
+        semester: num(req.query.semester),
+        academicYear: str(req.query.academicYear),
+        ...(currentStaffLinkId != null ? { facultyStaffLinkId: currentStaffLinkId } : {}),
+      });
+      res.json(payload);
     } catch (error) {
       const status = statusFromAuthzError(error);
       if (status === 401 || status === 403) {

@@ -29,7 +29,10 @@ export function TopHeader({ onMenuClick }: Props) {
 
   const isDashboard = pathname === "/dashboard" || pathname.startsWith("/dashboard/");
   const isMaterialsPage = pathname === "/materials" || pathname.startsWith("/materials/");
-  const showDateAndScopeControls = !isMaterialsPage && (isDashboard || teachingStaffOnly);
+  const isAttendancePosting =
+    pathname === "/attendance-posting" || pathname.startsWith("/attendance-posting/");
+  const showDateAndScopeControls =
+    !isMaterialsPage && !isAttendancePosting && (isDashboard || teachingStaffOnly);
   const isPrincipal = isPrincipalOrVpUser(authorization);
   const isSuperAdmin = isSuperAdminUser(authorization);
   const accessibleColleges = useMemo(() => {
@@ -177,7 +180,7 @@ export function TopHeader({ onMenuClick }: Props) {
             <div
               role="status"
               aria-label="Synchronizing academic data"
-              className="flex items-center gap-1.5 rounded-full border border-info/30 bg-info-light px-2 sm:px-2.5 py-0.5 text-[11px] font-semibold text-info shadow-2xs"
+              className="hidden sm:flex items-center gap-1.5 rounded-full border border-info/30 bg-info-light px-2 sm:px-2.5 py-0.5 text-[11px] font-semibold text-info shadow-2xs"
             >
               <span className="h-2 w-2 rounded-full border-[1.5px] border-info border-t-transparent animate-spin shrink-0" />
               <span className="hidden sm:inline">Updating…</span>

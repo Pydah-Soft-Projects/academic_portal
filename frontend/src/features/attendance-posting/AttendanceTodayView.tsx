@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   ChevronLeft,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   BookOpen,
   AlertCircle,
   Search,
+  X,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Card } from "@/components/ui/Card";
@@ -37,6 +39,7 @@ export type AttendanceSessionCard = {
   subjectTypeSnapshot?: string | null;
   section: string | null;
   sections?: string[];
+  branches?: string[];
   sessionIds?: number[];
   collegeId?: number;
   collegeName?: string;
@@ -127,12 +130,21 @@ function formatDate(date: Date): string {
 }
 
 export function AttendanceTodayView() {
+  const searchParams = useSearchParams();
   const { filters, masters, setFilters } = useAcademicContext();
   const { authorization, hasPermission } = useAuth();
   const isSuperAdmin = isSuperAdminUser(authorization);
   const teachingStaffOnly = isTeachingStaffOnly(authorization);
 
-  const [date, setDate] = useState<string>(todayIso);
+  const [date, setDate] = useState<string>(() => {
+    const paramDate = searchParams.get("date");
+    const today = todayIso();
+    if (paramDate && /^\d{4}-\d{2}-\d{2}$/.test(paramDate) && paramDate <= today) {
+      return paramDate;
+    }
+    return today;
+  });
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [viewScope, setViewScope] = useState<"mine" | "all">(isSuperAdmin ? "all" : "mine");
   const [hasInitializedScope, setHasInitializedScope] = useState(false);
   const [selectedBranchId, setSelectedBranchId] = useState<string>("all");
@@ -197,6 +209,7 @@ export function AttendanceTodayView() {
     let cancelled = false;
     async function loadBatches() {
       if (!filters.academicYear) return;
+      setAllBatchesData([]);
       try {
         const params = new URLSearchParams();
         if (filters.collegeId !== "all") params.set("collegeId", String(filters.collegeId));
@@ -228,6 +241,7 @@ export function AttendanceTodayView() {
     let cancelled = false;
     async function load() {
       setLoading(true);
+      setPayload(null);
       setError(null);
       try {
         const queryParams = new URLSearchParams();
@@ -331,68 +345,61 @@ export function AttendanceTodayView() {
   const mySessions = useMemo(() => allSessions.filter((s) => s.isMySession), [allSessions]);
   const mySessionsCount = payload?.mySessionsCount ?? mySessions.length;
 
-  // Semester pills mapped to Course and selected Year
+  // Semester pills mapped to semesters actually active on the selected date (and accessible to the user)
   const semesterPills = useMemo(() => {
-    let pills: Array<{ label: string; year: number; semester: number }> = [];
+    const seen = new Set<string>();
+    const pills: Array<{ label: string; year: number; semester: number }> = [];
 
-    if (selectedCourse) {
-      const totalYears = selectedCourse?.totalYears ?? 4;
-      const semsPerYear = selectedCourse?.semestersPerYear ?? 2;
-      for (let y = 1; y <= totalYears; y++) {
-        for (let s = 1; s <= semsPerYear; s++) {
-          pills.push({
-            label: `${y}-${s}`,
-            year: y,
-            semester: s,
-          });
-        }
+    const addPill = (yRaw: number | null | undefined, sRaw: number | null | undefined) => {
+      if (yRaw == null || sRaw == null) return;
+      const y = Number(yRaw);
+      const s = Number(sRaw);
+      if (!Number.isFinite(y) || !Number.isFinite(s)) return;
+      const key = `${y}-${s}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        pills.push({ label: key, year: y, semester: s });
+      }
+    };
+
+    if (isMyOnlyScope) {
+      for (const s of mySessions) {
+        addPill(s.year, s.semester);
       }
     } else {
-      const seen = new Set<string>();
       for (const b of allBatchesData) {
-        if (b.year != null && b.semester != null) {
-          const key = `${b.year}-${b.semester}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            pills.push({ label: key, year: Number(b.year), semester: Number(b.semester) });
-          }
-        }
+        addPill(b.year, b.semester);
       }
       for (const s of allSessions) {
-        if (s.year != null && s.semester != null) {
-          const key = `${s.year}-${s.semester}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            pills.push({ label: key, year: Number(s.year), semester: Number(s.semester) });
-          }
-        }
+        addPill(s.year, s.semester);
       }
     }
 
-    // MAP TO SELECTED YEAR: If a specific year is selected in the above filter, show only the semesters of that year!
-    if (filters.year !== "all") {
-      const selectedYearNum = Number(filters.year);
-      pills = pills.filter((p) => p.year === selectedYearNum);
+    const filtered =
+      filters.year !== "all"
+        ? pills.filter((p) => p.year === Number(filters.year))
+        : pills;
 
-      // If no pills found for that year from batches, generate default semesters 1 and 2 for that year
-      if (pills.length === 0) {
-        pills = [
-          { label: `${selectedYearNum}-1`, year: selectedYearNum, semester: 1 },
-          { label: `${selectedYearNum}-2`, year: selectedYearNum, semester: 2 },
-        ];
-      }
-    }
-
-    return pills.sort((a, b) => (a.year !== b.year ? a.year - b.year : a.semester - b.semester));
-  }, [selectedCourse, allBatchesData, allSessions, filters.year]);
+    return filtered.sort((a, b) => (a.year !== b.year ? a.year - b.year : a.semester - b.semester));
+  }, [isMyOnlyScope, mySessions, allBatchesData, allSessions, filters.year]);
 
   const totalCohortsCount = useMemo(() => {
+    if (isMyOnlyScope) {
+      return mySessions.length;
+    }
     if (allBatchesData.length > 0) return allBatchesData.length;
     const unique = new Set(allSessions.map((s) => `${s.branchId}-${s.year}-${s.semester}-${s.section}`));
     return unique.size > 0 ? unique.size : allSessions.length;
-  }, [allBatchesData, allSessions]);
+  }, [isMyOnlyScope, mySessions, allBatchesData, allSessions]);
 
   const allSemestersCount = useMemo(() => {
+    if (isMyOnlyScope) {
+      if (filters.year !== "all") {
+        const yNum = Number(filters.year);
+        return mySessions.filter((s) => Number(s.year) === yNum).length;
+      }
+      return mySessions.length;
+    }
     if (filters.year !== "all") {
       const yNum = Number(filters.year);
       if (allBatchesData.length > 0) {
@@ -401,7 +408,7 @@ export function AttendanceTodayView() {
       return allSessions.filter((s) => Number(s.year) === yNum).length;
     }
     return totalCohortsCount;
-  }, [filters.year, allBatchesData, allSessions, totalCohortsCount]);
+  }, [isMyOnlyScope, mySessions, filters.year, allBatchesData, allSessions, totalCohortsCount]);
 
   // Available branch filter options if sessions span multiple branches
   const branchOptions = useMemo(() => {
@@ -544,10 +551,110 @@ export function AttendanceTodayView() {
         description="Mark and submit class period attendance, or monitor department sessions across active cohorts."
       />
 
-      {/* 1. Page Filters Bar */}
-      <div className="mb-4 print:hidden">
-        <AcademicFilterBar title="Page filters" />
+      {/* 1. Page Filters Bar (with Date side-by-side on mobile) */}
+      <div className="mb-3 sm:mb-4 print:hidden">
+        <AcademicFilterBar
+          title="Page filters"
+          collapsibleMobile
+          mobileRightSlot={
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={prevDay}
+                className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 transition-colors"
+                title="Previous Day"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalendarOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-50 transition-colors"
+                title="Open Attendance Calendar"
+              >
+                <Calendar className="h-3.5 w-3.5 text-primary shrink-0" />
+                <span>{formatDate(fromYMD(date))}</span>
+              </button>
+              <button
+                type="button"
+                onClick={nextDay}
+                disabled={date >= todayIso()}
+                className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                title="Next Day"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          }
+        />
       </div>
+
+      {/* 2. Unified Date & Context Navigation Banner (Desktop) */}
+      <Card className="hidden sm:flex mb-4 flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-bold text-navy-900">
+              {filters.collegeId === "all"
+                ? "All Colleges"
+                : selectedCollege?.name || "Selected College"}
+              {filters.branchId !== "all" && selectedBranch ? ` · ${selectedBranch.name}` : ""}
+              {filters.academicYear ? ` · ${filters.academicYear}` : ""}
+            </h3>
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 border border-indigo-200">
+              <BookOpen className="h-3 w-3" />
+              <span>
+                {filters.collegeId === "all"
+                  ? "All Colleges · All Classes"
+                  : filters.branchId === "all"
+                  ? "All Branches · All Classes"
+                  : "All Active Semesters"}
+              </span>
+            </span>
+          </div>
+          <p className="mt-0.5 text-sm font-semibold text-navy-900">
+            {filters.year !== "all" ? (
+              <span>
+                Showing active cohorts for Year {filters.year} ({allSemestersCount} running timetable{allSemestersCount === 1 ? "" : "s"}) for this academic year
+              </span>
+            ) : (
+              <span>
+                Showing all active cohorts ({totalCohortsCount} running timetable{totalCohortsCount === 1 ? "" : "s"}) for this academic year
+              </span>
+            )}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={prevDay}
+            className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100 transition-colors shrink-0"
+            title="Previous Day"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCalendarOpen(true)}
+            className="rounded-lg px-3 py-1.5 text-center hover:bg-slate-100 transition-colors min-w-[170px] cursor-pointer"
+            title="Click to open Attendance Calendar"
+          >
+            <p className="text-sm font-bold text-navy-900">{selectedDayName}</p>
+            <p className="text-xs text-slate-500">{formatDate(fromYMD(date))}</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={nextDay}
+            disabled={date >= todayIso()}
+            className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+            title="Next Day"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      </Card>
 
       {/* 3. Semester Switcher Tabs (All Semesters, 1-1, 1-2, 2-1, 3-1, 4-1, etc.) */}
       {semesterPills.length > 0 && (
@@ -575,8 +682,11 @@ export function AttendanceTodayView() {
             </button>
             {semesterPills.map((pill) => {
               const isSelected = selectedSemesterTab === pill.label;
-              const cohortCount =
-                allBatchesData.length > 0
+              const cohortCount = isMyOnlyScope
+                ? mySessions.filter(
+                    (s) => Number(s.year) === pill.year && Number(s.semester) === pill.semester,
+                  ).length
+                : allBatchesData.length > 0
                   ? allBatchesData.filter(
                       (b) => Number(b.year) === pill.year && Number(b.semester) === pill.semester,
                     ).length
@@ -616,87 +726,6 @@ export function AttendanceTodayView() {
           </div>
         </div>
       )}
-
-      {/* 4. Unified Date & Context Navigation Banner */}
-      <Card className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-base font-bold text-navy-900">
-              {filters.collegeId === "all"
-                ? "All Colleges"
-                : selectedCollege?.name || "Selected College"}
-              {filters.branchId !== "all" && selectedBranch ? ` · ${selectedBranch.name}` : ""}
-              {filters.academicYear ? ` · ${filters.academicYear}` : ""}
-            </h3>
-            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 border border-indigo-200">
-              <BookOpen className="h-3 w-3" />
-              <span>
-                {filters.collegeId === "all"
-                  ? "All Colleges · All Classes"
-                  : filters.branchId === "all"
-                  ? "All Branches · All Classes"
-                  : "All Active Semesters"}
-              </span>
-            </span>
-          </div>
-          <p className="mt-0.5 text-sm font-semibold text-navy-900">
-            {filters.year !== "all" ? (
-              <span>
-                Showing active cohorts for Year {filters.year} ({allSemestersCount} running timetable{allSemestersCount === 1 ? "" : "s"}) for this academic year
-              </span>
-            ) : (
-              <span>
-                Showing all active cohorts ({totalCohortsCount} running timetable{totalCohortsCount === 1 ? "" : "s"}) for this academic year
-              </span>
-            )}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={prevDay}
-            className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100 transition-colors"
-            title="Previous Day"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-
-          <div className="relative inline-flex items-center">
-            <button
-              type="button"
-              className="rounded-lg px-3 py-1.5 text-center hover:bg-slate-100 transition-colors min-w-[170px]"
-              title="Click to open calendar"
-            >
-              <p className="text-sm font-bold text-navy-900">{selectedDayName}</p>
-              <p className="text-xs text-slate-500">{formatDate(fromYMD(date))}</p>
-            </button>
-            <input
-              type="date"
-              value={date}
-              max={todayIso()}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (val && val <= todayIso()) {
-                  setDate(val);
-                }
-              }}
-              className="absolute inset-0 opacity-0 cursor-pointer"
-              aria-label="Pick date"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={nextDay}
-            disabled={date >= todayIso()}
-            className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-            title="Next Day"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </div>
-      </Card>
 
       {/* Row: Search on Left & Status Filters */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-0.5">
@@ -972,21 +1001,27 @@ export function AttendanceTodayView() {
                   {item.batchLabel ? ` • ${item.batchLabel}` : ""}
                   {item.branchName ? ` • ${item.branchName}` : ""}
                 </p>
-                <p className="mt-1 text-[10px] sm:text-xs text-slate-500 truncate">
-                  <span className="font-semibold text-slate-700">Faculty:</span>{" "}
-                  {item.facultyName ? (
-                    item.isMySession ? (
-                      <span className="font-semibold text-navy-900">
-                        {item.facultyName} <span className="text-indigo-600 font-bold">(You)</span>
-                      </span>
+                {!teachingStaffOnly ? (
+                  <p className="mt-1 text-[10px] sm:text-xs text-slate-500 truncate">
+                    <span className="font-semibold text-slate-700">Faculty:</span>{" "}
+                    {item.facultyName ? (
+                      item.isMySession ? (
+                        <span className="font-semibold text-navy-900">
+                          {item.facultyName} <span className="text-indigo-600 font-bold">(You)</span>
+                        </span>
+                      ) : (
+                        item.facultyName
+                      )
                     ) : (
-                      item.facultyName
-                    )
-                  ) : (
-                    "Faculty unassigned"
-                  )}
-                  {item.roomLabel ? ` • Room: ${item.roomLabel}` : ""}
-                </p>
+                      "Faculty unassigned"
+                    )}
+                    {item.roomLabel ? ` • Room: ${item.roomLabel}` : ""}
+                  </p>
+                ) : item.roomLabel ? (
+                  <p className="mt-1 text-[10px] sm:text-xs text-slate-500 truncate">
+                    Room: {item.roomLabel}
+                  </p>
+                ) : null}
 
                 {item.posted ? (
                   <div className="mt-2 rounded-lg bg-emerald-50/80 p-1.5 text-[10px] sm:text-xs text-emerald-900 font-medium flex items-center justify-between border border-emerald-100">
@@ -997,7 +1032,7 @@ export function AttendanceTodayView() {
               </div>
 
               <div className="mt-2.5 pt-0.5">
-                <Link href={`/attendance-posting/${item.id}`} className="block w-full">
+                <Link href={`/attendance-posting/${item.id}?date=${encodeURIComponent(date)}`} className="block w-full">
                   <Button
                     className="w-full h-7.5 sm:h-8 text-xs font-semibold active:scale-[0.99] transition-transform"
                     variant={item.posted ? "secondary" : "primary"}
@@ -1005,7 +1040,8 @@ export function AttendanceTodayView() {
                     {item.posted
                       ? "Review / Edit Attendance"
                       : item.isMySession
-                        ? item.sections && item.sections.length > 1
+                        ? (item.sections && item.sections.length > 1) ||
+                          (item.branches && item.branches.length > 1)
                           ? "Post Attendance (Combined)"
                           : "Post Attendance"
                         : "Post Attendance (Dept / Substitute)"}
@@ -1023,6 +1059,275 @@ export function AttendanceTodayView() {
           <TimetableDateRanges timetable={{ termDates: attendanceTermDates }} />
         </div>
       ) : null}
+
+      {calendarOpen && (
+        <AttendanceCalendarModal
+          selectedDate={date}
+          filters={filters}
+          mine={isMyOnlyScope}
+          onSelectDate={(ymd) => {
+            setDate(ymd);
+            setCalendarOpen(false);
+          }}
+          onClose={() => setCalendarOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+type MonthDayStatus = {
+  date: string;
+  total: number;
+  posted: number;
+  status: "completed" | "partial" | "not_started";
+};
+
+function AttendanceCalendarModal({
+  selectedDate,
+  filters,
+  mine,
+  onSelectDate,
+  onClose,
+}: {
+  selectedDate: string;
+  filters: {
+    academicYear?: string;
+    collegeId: number | "all";
+    courseId: number | "all";
+    branchId: number | "all";
+    year: number | "all";
+    semester: number | "all";
+    batch: string;
+  };
+  mine: boolean;
+  onSelectDate: (ymd: string) => void;
+  onClose: () => void;
+}) {
+  const today = useMemo(() => todayIso(), []);
+  const initDate = fromYMD(selectedDate);
+  const [viewYear, setViewYear] = useState(initDate.getFullYear());
+  const [viewMonth, setViewMonth] = useState(initDate.getMonth());
+  const [dayStatusMap, setDayStatusMap] = useState<Record<string, MonthDayStatus>>({});
+  const [loadingMonth, setLoadingMonth] = useState(false);
+
+  const monthKey = `${viewYear}-${String(viewMonth + 1).padStart(2, "0")}`;
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      setLoadingMonth(true);
+      try {
+        const params = new URLSearchParams();
+        params.set("month", monthKey);
+        if (filters.academicYear) params.set("academicYear", filters.academicYear);
+        if (filters.collegeId !== "all") params.set("collegeId", String(filters.collegeId));
+        if (filters.courseId !== "all") params.set("courseId", String(filters.courseId));
+        if (filters.branchId !== "all") params.set("branchId", String(filters.branchId));
+        if (filters.year !== "all") params.set("year", String(filters.year));
+        if (filters.semester !== "all") params.set("semester", String(filters.semester));
+        if (filters.batch !== "all") params.set("batch", filters.batch);
+        if (mine) params.set("mine", "true");
+
+        const res = await apiFetch(`/attendance/month-status?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (!active) return;
+        if (res.ok) {
+          const json = (await res.json()) as { days?: Record<string, MonthDayStatus> };
+          setDayStatusMap(json.days ?? {});
+        }
+      } catch {
+        // ignore network errors in calendar
+      } finally {
+        if (active) setLoadingMonth(false);
+      }
+    };
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [
+    monthKey,
+    filters.academicYear,
+    filters.collegeId,
+    filters.courseId,
+    filters.branchId,
+    filters.year,
+    filters.semester,
+    filters.batch,
+    mine,
+  ]);
+
+  const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+  const todayDateObj = fromYMD(today);
+  const canGoNext =
+    viewYear < todayDateObj.getFullYear() ||
+    (viewYear === todayDateObj.getFullYear() && viewMonth < todayDateObj.getMonth());
+
+  function prevMonth() {
+    if (viewMonth === 0) {
+      setViewYear((y) => y - 1);
+      setViewMonth(11);
+    } else {
+      setViewMonth((m) => m - 1);
+    }
+  }
+
+  function nextMonth() {
+    if (!canGoNext) return;
+    if (viewMonth === 11) {
+      setViewYear((y) => y + 1);
+      setViewMonth(0);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  }
+
+  const cells: (number | null)[] = [];
+  for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <Calendar className="h-4 w-4 text-primary" />
+            <h3 className="text-sm font-bold text-navy-900">Attendance Calendar</h3>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+            aria-label="Close calendar"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3">
+          {/* Month switcher */}
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={prevMonth}
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100"
+              title="Previous Month"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="text-sm font-bold text-navy-900">
+              {new Date(viewYear, viewMonth, 1).toLocaleString("en-IN", {
+                month: "long",
+                year: "numeric",
+              })}
+            </span>
+            <button
+              type="button"
+              disabled={!canGoNext}
+              onClick={nextMonth}
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Next Month"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Weekday headers */}
+          <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-bold uppercase text-slate-400">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
+              <div key={d} className="py-1">
+                {d}
+              </div>
+            ))}
+          </div>
+
+          {/* Days grid */}
+          <div className="grid grid-cols-7 gap-1.5">
+            {cells.map((day, idx) => {
+              if (day === null) {
+                return <div key={`empty-${idx}`} className="h-9" />;
+              }
+              const ymd = `${viewYear}-${String(viewMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+              const isFuture = ymd > today;
+              const isSelected = ymd === selectedDate;
+              const info = dayStatusMap[ymd];
+              const status = info?.status;
+
+              return (
+                <button
+                  key={ymd}
+                  type="button"
+                  disabled={isFuture}
+                  onClick={() => onSelectDate(ymd)}
+                  title={
+                    isFuture
+                      ? "Future date"
+                      : info
+                        ? `${ymd}: ${info.posted}/${info.total} sessions posted`
+                        : `${ymd}: No sessions`
+                  }
+                  className={cn(
+                    "relative flex h-9 items-center justify-center rounded-lg text-xs font-bold transition-all",
+                    isFuture
+                      ? "text-slate-300 cursor-not-allowed"
+                      : status === "completed"
+                        ? "bg-emerald-500 text-white hover:bg-emerald-600"
+                        : status === "partial"
+                          ? "bg-amber-400 text-amber-950 hover:bg-amber-500"
+                          : status === "not_started"
+                            ? "bg-rose-500 text-white hover:bg-rose-600"
+                            : "bg-slate-50 text-slate-700 hover:bg-slate-100 border border-slate-200",
+                    isSelected && "ring-2 ring-navy-900 ring-offset-1",
+                  )}
+                >
+                  {day}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Legend */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-[11px] font-semibold">
+            <div className="flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-full bg-emerald-500" />
+              <span className="text-slate-700">Completed</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-full bg-amber-400" />
+              <span className="text-slate-700">Partial</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-3 w-3 rounded-full bg-rose-500" />
+              <span className="text-slate-700">Not Started</span>
+            </div>
+          </div>
+
+          {/* Footer */}
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[11px] text-slate-400">
+              {loadingMonth ? "Loading status…" : "Tap a date to view"}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectDate(today)}
+              className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-primary hover:bg-primary-light transition-colors"
+            >
+              Jump to Today
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

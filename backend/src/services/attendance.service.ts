@@ -304,12 +304,8 @@ function mergeSessionCards(
       : card.subjectId != null
         ? `id_${card.subjectId}`
         : `name_${(card.subjectName || "").toLowerCase().trim()}`;
-    const branchKey = card.branchId != null ? String(card.branchId) : "";
     const batchKey = (card.batchLabel || "").trim().toLowerCase();
-    const hasSection = Boolean(card.section && card.section.trim());
-    // An unsectioned card must not merge with a sectioned card
-    const secTag = hasSection ? "" : `_nosec_${card.id}`;
-    const key = `${card.date}|${card.startTime}|${card.endTime || ""}|${card.facultyStaffLinkId}|${subKey}|${branchKey}|${batchKey}${secTag}`;
+    const key = `${card.date}|${card.startTime}|${card.endTime || ""}|${card.facultyStaffLinkId}|${subKey}|${batchKey}`;
 
     const existing = map.get(key);
     if (existing) {
@@ -323,6 +319,7 @@ function mergeSessionCards(
     (typeof sessionCards)[0] & {
       sessionIds: number[];
       sections: string[];
+      branches: string[];
     }
   > = [];
 
@@ -333,41 +330,55 @@ function mergeSessionCards(
         ...single,
         sessionIds: [single.id],
         sections: single.section ? [single.section] : [],
+        branches: single.branchName ? [single.branchName] : [],
       });
       continue;
     }
 
-    // Deduplicate cards with the exact same section
-    const seenSecs = new Set<string>();
+    // Deduplicate cards with the exact same (branchId, section)
+    const seenKeys = new Set<string>();
     const effectiveGroup: typeof group = [];
     for (const s of group) {
-      const norm = (s.section || "").trim().toLowerCase();
-      if (norm && seenSecs.has(norm)) continue;
-      if (norm) seenSecs.add(norm);
+      const normKey = `${s.branchId ?? ""}|${(s.section || "").trim().toLowerCase()}`;
+      if (seenKeys.has(normKey)) continue;
+      seenKeys.add(normKey);
       effectiveGroup.push(s);
     }
 
     const primary = effectiveGroup.find((s) => Boolean(s.section && s.section.trim())) || effectiveGroup[0];
-    const sessionIds = group.map((s) => s.id);
-    const rawSections = group.map((s) => s.section).filter(Boolean) as string[];
+    const sessionIds = effectiveGroup.map((s) => s.id);
+    const rawSections = effectiveGroup.map((s) => s.section).filter(Boolean) as string[];
     const uniqueSections = Array.from(new Set(rawSections));
     const combinedSection = uniqueSections.join(", ") || primary.section;
 
-    const allPosted = group.every((s) => s.posted);
-    const anyHoliday = group.some((s) => s.holiday);
-    const anyIsMySession = group.some((s) => s.isMySession);
+    const uniqueBranches = Array.from(
+      new Set(effectiveGroup.map((s) => s.branchName).filter(Boolean)),
+    ) as string[];
+    const branchDisplayParts = effectiveGroup.map((s) =>
+      s.section ? `${s.branchName} (${s.section})` : s.branchName,
+    );
+    const combinedBranchName =
+      uniqueBranches.length > 1
+        ? Array.from(new Set(branchDisplayParts)).join(" + ")
+        : primary.branchName;
 
-    const rooms = Array.from(new Set(group.map((s) => s.roomLabel).filter(Boolean))) as string[];
+    const allPosted = effectiveGroup.every((s) => s.posted);
+    const anyHoliday = effectiveGroup.some((s) => s.holiday);
+    const anyIsMySession = effectiveGroup.some((s) => s.isMySession);
+
+    const rooms = Array.from(new Set(effectiveGroup.map((s) => s.roomLabel).filter(Boolean))) as string[];
     const roomLabel = rooms.join(", ") || primary.roomLabel;
 
-    const presentCount = group.reduce((sum, s) => sum + (s.presentCount || 0), 0);
-    const absentCount = group.reduce((sum, s) => sum + (s.absentCount || 0), 0);
-    const odCount = group.reduce((sum, s) => sum + (s.odCount || 0), 0);
-    const leaveCount = group.reduce((sum, s) => sum + (s.leaveCount || 0), 0);
+    const presentCount = effectiveGroup.reduce((sum, s) => sum + (s.presentCount || 0), 0);
+    const absentCount = effectiveGroup.reduce((sum, s) => sum + (s.absentCount || 0), 0);
+    const odCount = effectiveGroup.reduce((sum, s) => sum + (s.odCount || 0), 0);
+    const leaveCount = effectiveGroup.reduce((sum, s) => sum + (s.leaveCount || 0), 0);
 
     result.push({
       ...primary,
-      section: combinedSection,
+      branchName: combinedBranchName,
+      branches: uniqueBranches,
+      section: uniqueBranches.length > 1 ? null : combinedSection,
       sections: uniqueSections,
       sessionIds,
       roomLabel,
@@ -969,31 +980,16 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
     "TIME_FORMAT(cs.start_time, '%H:%i') = TIME_FORMAT(?, '%H:%i')",
     "TIME_FORMAT(cs.end_time, '%H:%i') = TIME_FORMAT(?, '%H:%i')",
     "cs.faculty_staff_link_id = ?",
-    "cs.status <> 'cancelled'",
-    "cs.branch_id = ?",
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
     "p.status = 'published'",
+    "COALESCE(p.is_sandbox, 0) = 0",
   ];
   const params: unknown[] = [
     asDate(row.session_date),
     row.start_time,
     row.end_time,
     row.faculty_staff_link_id,
-    row.branch_id,
   ];
-
-  if (row.section_name && row.section_name.trim()) {
-    // Only sibling sessions from published plans with a valid section
-    // (and not duplicate sessions with the same section_name)
-    where.push(
-      "(cs.id = ? OR (COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), '')) IS NOT NULL AND TRIM(COALESCE(cs.section_name, p.section_name)) <> TRIM(?)))",
-    );
-    params.push(row.id, row.section_name);
-  } else {
-    // If this session has no section, only match other unsectioned sessions
-    where.push(
-      "(COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), '')) IS NULL)",
-    );
-  }
 
   if (row.batch_label) {
     where.push("COALESCE(cs.batch_label, te.batch_label, '') = ?");
@@ -1060,10 +1056,11 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
     params,
   );
 
-  if (!siblings.length || !siblings.some((s) => Number(s.id) === Number(row.id))) {
+  const deduped = deduplicateDaySessionsBySlot(siblings);
+  if (!deduped.length || !deduped.some((s) => Number(s.id) === Number(row.id))) {
     return [row];
   }
-  return siblings;
+  return deduped;
 }
 
 export async function getAttendanceSession(sessionId: number) {
@@ -1199,6 +1196,33 @@ export async function getAttendanceSession(sessionId: number) {
     return aKey.localeCompare(bKey, undefined, { numeric: true, sensitivity: "base" });
   });
 
+  const branchIds = Array.from(
+    new Set(siblingRows.map((s) => Number(s.branch_id)).filter((id) => id > 0)),
+  );
+  const branchRows =
+    branchIds.length > 0
+      ? await queryStudent<(RowDataPacket & { id: number; name: string; code: string | null })[]>(
+          `SELECT id, name, code FROM course_branches WHERE id IN (${branchIds.map(() => "?").join(",")})`,
+          branchIds,
+        )
+      : [];
+  const branchMap = new Map(
+    branchRows.map((b) => [Number(b.id), (b.code && b.code.trim()) || b.name]),
+  );
+
+  const cohorts = siblingRows.map((s) => {
+    const bName = branchMap.get(Number(s.branch_id)) ?? `Branch #${s.branch_id}`;
+    const sec = s.section_name ? String(s.section_name).trim() : null;
+    const cleanSec = sec ? sec.replace(/^section\s+/i, "").trim() : null;
+    return {
+      sessionId: Number(s.id),
+      branchId: Number(s.branch_id),
+      branchName: bName,
+      section: sec,
+      label: cleanSec ? `${bName} · Sec ${cleanSec}` : bName,
+    };
+  });
+
   const primaryMapped = mapSessionCard(row, false);
   const rawSections = siblingRows.map((s) => s.section_name).filter(Boolean) as string[];
   const uniqueSections = Array.from(new Set(rawSections));
@@ -1213,7 +1237,9 @@ export async function getAttendanceSession(sessionId: number) {
       ...primaryMapped,
       id: Number(row.id),
       sessionIds: siblingRows.map((s) => Number(s.id)),
-      section: combinedSection,
+      branchName: Array.from(new Set(cohorts.map((c) => c.label))).join(" + "),
+      cohorts,
+      section: cohorts.length > 1 && new Set(cohorts.map((c) => c.branchId)).size > 1 ? null : combinedSection,
       sections: uniqueSections,
       roomLabel,
       batchLabel: row.batch_label ?? null,
@@ -1754,6 +1780,124 @@ export type DailyAttendanceAnalyticsResult = {
     avgAttendancePct: number;
   };
 };
+
+export type MonthDayStatus = {
+  date: string;
+  total: number;
+  posted: number;
+  status: "completed" | "partial" | "not_started";
+};
+
+export async function getAttendanceMonthStatus(filters: {
+  month?: string;
+  collegeId?: number;
+  collegeIds?: number[];
+  courseId?: number;
+  branchId?: number;
+  branchIds?: number[];
+  batch?: string;
+  year?: number;
+  semester?: number;
+  academicYear?: string;
+  facultyStaffLinkId?: number;
+}): Promise<{ month: string; days: Record<string, MonthDayStatus> }> {
+  const today = todayIso();
+  const monthStr =
+    filters.month && /^\d{4}-\d{2}$/.test(filters.month)
+      ? filters.month
+      : today.slice(0, 7);
+
+  const [yNum, mNum] = monthStr.split("-").map(Number);
+  const startDate = `${monthStr}-01`;
+  const lastDay = new Date(yNum, mNum, 0).getDate();
+  const endOfMonth = `${monthStr}-${String(lastDay).padStart(2, "0")}`;
+  const endDate = endOfMonth < today ? endOfMonth : today;
+
+  if (startDate > endDate) {
+    return { month: monthStr, days: {} };
+  }
+
+  const where = [
+    "cs.session_date >= ?",
+    "cs.session_date <= ?",
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived', 'holiday')",
+    "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
+  ];
+  const params: unknown[] = [startDate, endDate];
+
+  if (filters.facultyStaffLinkId != null) {
+    where.push("cs.faculty_staff_link_id = ?");
+    params.push(filters.facultyStaffLinkId);
+  }
+  if (filters.collegeId) {
+    where.push("cs.college_id = ?");
+    params.push(filters.collegeId);
+  } else if (filters.collegeIds?.length) {
+    where.push(`cs.college_id IN (${filters.collegeIds.map(() => "?").join(",")})`);
+    params.push(...filters.collegeIds);
+  }
+  if (filters.courseId) {
+    where.push("p.course_id = ?");
+    params.push(filters.courseId);
+  }
+  if (filters.branchId) {
+    where.push("cs.branch_id = ?");
+    params.push(filters.branchId);
+  } else if (filters.branchIds?.length) {
+    where.push(`cs.branch_id IN (${filters.branchIds.map(() => "?").join(",")})`);
+    params.push(...filters.branchIds);
+  }
+  if (filters.batch && filters.batch !== "all") {
+    where.push("p.batch = ?");
+    params.push(filters.batch);
+  }
+  if (filters.year != null) {
+    where.push("p.year_of_study = ?");
+    params.push(filters.year);
+  }
+  if (filters.semester != null) {
+    where.push("(p.semester_number = ? OR cs.semester_number = ?)");
+    params.push(filters.semester, filters.semester);
+  }
+  if (filters.academicYear) {
+    where.push("(p.academic_year_label = ? OR cs.academic_year_label = ?)");
+    params.push(filters.academicYear, filters.academicYear);
+  }
+
+  type Row = RowDataPacket & {
+    session_date: string;
+    total: number;
+    posted: number;
+  };
+
+  const rows = await queryAcademic<Row[]>(
+    `
+    SELECT
+      DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
+      COUNT(DISTINCT cs.id) AS total,
+      COUNT(DISTINCT CASE WHEN ap.id IS NOT NULL OR cs.status = 'posted' THEN cs.id END) AS posted
+    FROM ap_class_sessions cs
+    LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
+    LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
+    WHERE ${where.join(" AND ")}
+    GROUP BY DATE_FORMAT(cs.session_date, '%Y-%m-%d')
+    `,
+    params,
+  );
+
+  const days: Record<string, MonthDayStatus> = {};
+  for (const r of rows) {
+    const d = String(r.session_date).slice(0, 10);
+    const total = Number(r.total || 0);
+    const posted = Number(r.posted || 0);
+    if (total <= 0) continue;
+    const status: MonthDayStatus["status"] =
+      posted >= total ? "completed" : posted > 0 ? "partial" : "not_started";
+    days[d] = { date: d, total, posted, status };
+  }
+
+  return { month: monthStr, days };
+}
 
 export async function getDailyAttendanceAnalytics(filters: {
   date?: string;

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -11,6 +11,8 @@ import { Modal } from "@/components/ui/Modal";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
+import { useAuth } from "@/components/auth/AuthProvider";
+import { isTeachingStaffOnly } from "@/lib/teaching-scope";
 import { StudentAvatar } from "@/features/students/StudentAvatar";
 
 type AttendanceMark = "present" | "absent";
@@ -38,6 +40,14 @@ type Payload = {
   session: {
     id: number;
     sessionIds?: number[];
+    branchName?: string | null;
+    cohorts?: Array<{
+      sessionId: number;
+      branchId: number;
+      branchName: string;
+      section: string | null;
+      label: string;
+    }>;
     subjectName: string | null;
     subjectCode: string | null;
     section: string | null;
@@ -90,12 +100,16 @@ function normalizeSectionKey(sec: string | null | undefined) {
 
 export function AttendancePostSessionView() {
   const params = useParams<{ sessionId: string }>();
+  const searchParams = useSearchParams();
+  const { authorization } = useAuth();
+  const teachingStaffOnly = isTeachingStaffOnly(authorization);
   const sessionId = params.sessionId;
   const [payload, setPayload] = useState<Payload | null>(null);
   const [students, setStudents] = useState<StudentMark[]>([]);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<FilterMark>("all");
   const [selectedSectionFilter, setSelectedSectionFilter] = useState<string>("all");
+  const [selectedCohortSessionId, setSelectedCohortSessionId] = useState<string>("all");
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [modalFilter, setModalFilter] = useState<FilterMark>("all");
   const [loading, setLoading] = useState(true);
@@ -166,7 +180,10 @@ export function AttendancePostSessionView() {
 
   const filtered = useMemo(() => {
     let list = students;
-    if (selectedSectionFilter !== "all") {
+    if (selectedCohortSessionId !== "all") {
+      const targetSid = Number(selectedCohortSessionId);
+      list = list.filter((s) => Number(s.sessionId) === targetSid);
+    } else if (selectedSectionFilter !== "all") {
       const targetSec = normalizeSectionKey(selectedSectionFilter);
       list = list.filter((s) => normalizeSectionKey(s.section) === targetSec);
     }
@@ -183,11 +200,14 @@ export function AttendancePostSessionView() {
         s.admissionNo.toLowerCase().includes(q) ||
         (s.pinNo && s.pinNo.toLowerCase().includes(q)),
     );
-  }, [students, query, statusFilter, selectedSectionFilter]);
+  }, [students, query, statusFilter, selectedSectionFilter, selectedCohortSessionId]);
 
   const modalFilteredStudents = useMemo(() => {
     let list = students;
-    if (selectedSectionFilter !== "all") {
+    if (selectedCohortSessionId !== "all") {
+      const targetSid = Number(selectedCohortSessionId);
+      list = list.filter((s) => Number(s.sessionId) === targetSid);
+    } else if (selectedSectionFilter !== "all") {
       const targetSec = normalizeSectionKey(selectedSectionFilter);
       list = list.filter((s) => normalizeSectionKey(s.section) === targetSec);
     }
@@ -198,7 +218,7 @@ export function AttendancePostSessionView() {
       return list.filter((s) => s.status === "absent");
     }
     return list;
-  }, [students, modalFilter, selectedSectionFilter]);
+  }, [students, modalFilter, selectedSectionFilter, selectedCohortSessionId]);
 
   const counts = useMemo(() => {
     return {
@@ -207,6 +227,31 @@ export function AttendancePostSessionView() {
       absent: students.filter((s) => s.status === "absent").length,
     };
   }, [students]);
+
+  const cohortCounts = useMemo(() => {
+    const map = new Map<number, { total: number; present: number; absent: number }>();
+    if (!payload?.session.cohorts || payload.session.cohorts.length <= 1) return map;
+    for (const c of payload.session.cohorts) {
+      const matching = students.filter((s) => Number(s.sessionId) === Number(c.sessionId));
+      map.set(Number(c.sessionId), {
+        total: matching.length,
+        present: matching.filter((s) => s.status === "present").length,
+        absent: matching.filter((s) => s.status === "absent").length,
+      });
+    }
+    return map;
+  }, [students, payload?.session.cohorts]);
+
+  const urlDate = searchParams.get("date");
+  const backDate =
+    urlDate && /^\d{4}-\d{2}-\d{2}$/.test(urlDate)
+      ? urlDate
+      : payload?.session.date && /^\d{4}-\d{2}-\d{2}$/.test(payload.session.date)
+        ? payload.session.date
+        : null;
+  const backHref = backDate
+    ? `/attendance-posting?date=${encodeURIComponent(backDate)}`
+    : "/attendance-posting";
 
   const sectionCounts = useMemo(() => {
     const map = new Map<string, { total: number; present: number; absent: number }>();
@@ -295,7 +340,7 @@ export function AttendancePostSessionView() {
         <PageHeader title="Attendance session" />
         <Card>
           <p className="text-sm text-critical">{error}</p>
-          <Link href="/attendance-posting" className="mt-3 inline-block text-sm text-navy-800">
+          <Link href={backHref} className="mt-3 inline-block text-sm text-navy-800">
             Back to sessions
           </Link>
         </Card>
@@ -307,64 +352,75 @@ export function AttendancePostSessionView() {
 
   return (
     <div className="flex h-[calc(100dvh-7rem)] flex-col">
-      <div className="flex-none pb-2">
-        <PageHeader
-          title={
-            <div className="flex items-center gap-2 flex-wrap text-base sm:text-2xl font-bold leading-tight text-navy-900">
-              <span>{payload.session.subjectName ?? "Class session"}</span>
-              <span className="text-slate-400 font-normal">|</span>
-              <span className="whitespace-nowrap">{payload.session.time}</span>
-            </div>
-          }
-          description={`${formatSectionDisplay(payload.session.section, payload.session.sections)}${payload.session.batchLabel ? ` • ${payload.session.batchLabel}` : ""} • ${payload.session.date}${payload.session.slotLabel ? ` • ${payload.session.slotLabel}` : ""}${payload.session.sections && payload.session.sections.length > 1 ? ` • Combined (${payload.session.sections.length} Sections)` : ""}`}
-          actions={
-            <>
-              <Link href="/attendance-posting">
-                <Button variant="secondary" className="px-2.5 py-1.5 text-xs">Back</Button>
-              </Link>
-              <Button className="px-3 py-1.5 text-xs font-semibold" disabled={busy || students.length === 0} onClick={handleOpenSubmitModal}>
-                {busy ? "Saving…" : payload.posted ? "Update" : "Submit"}
-              </Button>
-            </>
-          }
-        />
+      <div className="flex-none pb-1 sm:pb-2">
+        {/* Desktop PageHeader */}
+        <div className="hidden sm:block">
+          <PageHeader
+            title={
+              <div className="flex items-center gap-2 flex-wrap text-base sm:text-2xl font-bold leading-tight text-navy-900">
+                <span>{payload.session.subjectName ?? "Class session"}</span>
+                <span className="text-slate-400 font-normal">|</span>
+                <span className="whitespace-nowrap">{payload.session.time}</span>
+              </div>
+            }
+            description={`${payload.session.cohorts && payload.session.cohorts.length > 1 ? payload.session.branchName : formatSectionDisplay(payload.session.section, payload.session.sections)}${payload.session.batchLabel ? ` • ${payload.session.batchLabel}` : ""} • ${payload.session.date}${payload.session.slotLabel ? ` • ${payload.session.slotLabel}` : ""}${payload.session.cohorts && payload.session.cohorts.length > 1 ? ` • Combined (${payload.session.cohorts.length})` : payload.session.sections && payload.session.sections.length > 1 ? ` • Combined (${payload.session.sections.length} Sections)` : ""}`}
+            actions={
+              <>
+                <Link href={backHref}>
+                  <Button variant="secondary" className="px-2.5 py-1.5 text-xs">Back</Button>
+                </Link>
+                <Button className="px-3 py-1.5 text-xs font-semibold" disabled={busy || students.length === 0} onClick={handleOpenSubmitModal}>
+                  {busy ? "Saving…" : payload.posted ? "Update" : "Submit"}
+                </Button>
+              </>
+            }
+          />
+        </div>
 
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 min-w-0">
-            {/* Mobile-only concise subject and time info */}
-            <div className="sm:hidden font-bold text-navy-900 text-xs flex items-center gap-1.5 truncate">
-              <span className="truncate">{payload.session.subjectName ?? "Class session"}</span>
-              <span className="text-slate-400 font-normal">|</span>
-              <span className="whitespace-nowrap text-slate-600 font-medium">{payload.session.time}</span>
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <StatusBadge status={payload.posted ? "Posted" : "Pending"} />
-              {payload.session.batchLabel ? (
-                <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-300">
-                  {payload.session.batchLabel}
-                </span>
-              ) : null}
-              <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {payload.session.batchLabel ? `${payload.session.batchLabel} Students` : "Regular Students"} ({students.length})
+        {/* Mobile Ultra-Compact Top Bar: Back + Subject/Time + Submit in 1 row */}
+        <div className="sm:hidden flex items-center justify-between gap-1.5 pb-1">
+          <Link href={backHref} className="shrink-0">
+            <Button variant="secondary" className="h-7 px-2 text-[11px] font-semibold">Back</Button>
+          </Link>
+          <div className="min-w-0 flex-1 text-center leading-tight">
+            <p className="truncate text-xs font-bold text-navy-900">
+              {payload.session.subjectName ?? "Class session"}
+            </p>
+            <p className="truncate text-[10px] text-slate-500">
+              {payload.session.time} • {payload.posted ? "Posted" : "Pending"}
+            </p>
+          </div>
+          <Button
+            className="h-7 px-2.5 text-[11px] font-semibold shrink-0"
+            disabled={busy || students.length === 0}
+            onClick={handleOpenSubmitModal}
+          >
+            {busy ? "Saving…" : payload.posted ? "Update" : "Submit"}
+          </Button>
+        </div>
+
+        <div className="mb-1 sm:mb-2 flex items-center justify-between gap-1.5">
+          <div className="hidden sm:flex items-center gap-2 min-w-0">
+            <StatusBadge status={payload.posted ? "Posted" : "Pending"} />
+            {!teachingStaffOnly && payload.session.facultyName && (
+              <span className="text-xs text-slate-500 truncate">
+                {payload.session.facultyName}
+                {payload.session.roomLabel ? ` • Room: ${payload.session.roomLabel}` : ""}
               </span>
-              {payload.session.sections && payload.session.sections.length > 1 ? (
-                <span className="inline-flex items-center text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                  Combined ({payload.session.sections.length} Sections)
-                </span>
-              ) : null}
-              <span className="text-xs text-slate-500 truncate max-w-[140px] sm:max-w-none">
-                {payload.session.facultyName ?? "Faculty unassigned"}
-                {payload.session.roomLabel ? ` • ${payload.session.roomLabel}` : ""}
+            )}
+            {teachingStaffOnly && payload.session.roomLabel && (
+              <span className="text-xs text-slate-500 truncate">
+                Room: {payload.session.roomLabel}
               </span>
-            </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-1 text-xs font-medium bg-slate-100/80 p-1 rounded-lg">
+          <div className="flex items-center gap-0.5 text-[10.5px] sm:text-xs font-medium bg-slate-100/80 p-0.5 sm:p-1 rounded-lg">
             <button
               type="button"
               onClick={() => setStatusFilter("all")}
               className={cn(
-                "px-2 py-0.5 rounded-md transition-colors text-xs",
+                "px-1.5 sm:px-2 py-0.5 rounded-md transition-colors",
                 statusFilter === "all" ? "bg-white text-navy-900 font-semibold shadow-sm" : "text-slate-600 hover:text-navy-900"
               )}
             >
@@ -374,7 +430,7 @@ export function AttendancePostSessionView() {
               type="button"
               onClick={() => setStatusFilter("present")}
               className={cn(
-                "px-2 py-0.5 rounded-md transition-colors text-xs",
+                "px-1.5 sm:px-2 py-0.5 rounded-md transition-colors",
                 statusFilter === "present" ? "bg-green-600 text-white font-semibold shadow-sm" : "text-success hover:bg-green-100/50"
               )}
             >
@@ -384,18 +440,100 @@ export function AttendancePostSessionView() {
               type="button"
               onClick={() => setStatusFilter("absent")}
               className={cn(
-                "px-2 py-0.5 rounded-md transition-colors text-xs",
+                "px-1.5 sm:px-2 py-0.5 rounded-md transition-colors",
                 statusFilter === "absent" ? "bg-red-600 text-white font-semibold shadow-sm" : "text-critical hover:bg-red-100/50"
               )}
             >
               A: {counts.absent}
             </button>
           </div>
+
+          {/* Mobile quick mark buttons inline with counts */}
+          <div className="sm:hidden flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleMarkAllVisible("present")}
+              className="px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded"
+            >
+              All P
+            </button>
+            <button
+              type="button"
+              onClick={() => handleMarkAllVisible("absent")}
+              className="px-2 py-0.5 text-[10.5px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded"
+            >
+              All A
+            </button>
+          </div>
         </div>
 
-        {/* Section Filter Tabs & Quick Marking for Combined Sessions */}
-        {payload.session.sections && payload.session.sections.length > 1 && (
-          <div className="mb-2 bg-slate-50 border border-border/80 p-2 rounded-lg space-y-2 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-2">
+        {/* Combined Branch / Section Filter Tabs & Quick Marking for Combined Sessions */}
+        {payload.session.cohorts && payload.session.cohorts.length > 1 ? (
+          <div className="mb-1 sm:mb-2 bg-slate-50 border border-border/80 p-1 sm:p-2 rounded-lg sm:flex sm:items-center sm:justify-between sm:gap-2">
+            <div className="flex items-center gap-1 w-full sm:w-auto min-w-0">
+              <span className="text-xs font-semibold text-slate-500 hidden sm:inline shrink-0 mr-0.5">Combined:</span>
+              <div className="flex flex-wrap gap-1 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCohortSessionId("all")}
+                  className={cn(
+                    "px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md text-[10.5px] sm:text-xs font-semibold transition-all text-center",
+                    selectedCohortSessionId === "all"
+                      ? "bg-navy-900 text-white shadow-xs"
+                      : "bg-white text-slate-700 hover:text-navy-900 border border-border"
+                  )}
+                >
+                  All ({students.length})
+                </button>
+                {payload.session.cohorts.map((cohort) => {
+                  const stat = cohortCounts.get(Number(cohort.sessionId));
+                  const isSelected = selectedCohortSessionId === String(cohort.sessionId);
+                  return (
+                    <button
+                      key={cohort.sessionId}
+                      type="button"
+                      onClick={() => setSelectedCohortSessionId(String(cohort.sessionId))}
+                      className={cn(
+                        "px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md text-[10.5px] sm:text-xs font-semibold transition-all text-center",
+                        isSelected
+                          ? "bg-navy-900 text-white shadow-xs"
+                          : "bg-white text-slate-700 hover:text-navy-900 border border-border"
+                      )}
+                    >
+                      <span>{cohort.label}</span>
+                      <span className={cn(
+                        "ml-1 text-[9.5px] sm:text-[10px] px-1 rounded-full inline-block",
+                        isSelected ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700 font-bold"
+                      )}>
+                        {stat?.total ?? 0}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="hidden sm:flex items-center gap-1.5 shrink-0 justify-end">
+              <button
+                type="button"
+                onClick={() => handleMarkAllVisible("present")}
+                className="px-2.5 py-1 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors text-center truncate"
+                title="Mark all currently visible students as Present"
+              >
+                Mark All Present
+              </button>
+              <button
+                type="button"
+                onClick={() => handleMarkAllVisible("absent")}
+                className="px-2.5 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded transition-colors text-center truncate"
+                title="Mark all currently visible students as Absent"
+              >
+                Mark All Absent
+              </button>
+            </div>
+          </div>
+        ) : payload.session.sections && payload.session.sections.length > 1 && (
+          <div className="mb-1 sm:mb-2 bg-slate-50 border border-border/80 p-1 sm:p-2 rounded-lg sm:flex sm:items-center sm:justify-between sm:gap-2">
             {/* Inline Section Filter Segmented Grid (Fits to screen on mobile) */}
             <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0">
               <span className="text-xs font-semibold text-slate-500 hidden sm:inline shrink-0 mr-0.5">Section:</span>
@@ -481,12 +619,12 @@ export function AttendancePostSessionView() {
           </div>
         ) : null}
 
-        <div className="mb-2">
+        <div className="mb-1 sm:mb-2">
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by PIN number or student name..."
-            className="h-8 w-full rounded-md border border-border px-3 text-xs outline-none focus:border-navy-800 bg-slate-50"
+            className="h-7 sm:h-8 w-full rounded-md border border-border px-2.5 sm:px-3 text-[11px] sm:text-xs outline-none focus:border-navy-800 bg-slate-50"
           />
         </div>
       </div>
@@ -502,48 +640,49 @@ export function AttendancePostSessionView() {
           </p>
         ) : (
           <>
-            {/* Mobile View: Clean list with Photo, Student Name, PIN number below, and P/A buttons */}
+            {/* Mobile View: Compact list (~10 students visible at a time) */}
             <ul className="divide-y divide-border sm:hidden">
               {filtered.map((student) => {
                 const displayPin = (student.pinNo && student.pinNo.trim()) ? student.pinNo.trim() : student.admissionNo;
                 return (
                   <li
                     key={student.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-slate-50/50"
+                    className="flex items-center justify-between gap-1.5 px-2.5 py-1 hover:bg-slate-50/50"
                   >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
                       <StudentAvatar
                         name={student.name}
                         photo={null}
                         studentId={student.id}
                         hasPhoto={student.hasPhoto}
                         size="sm"
+                        className="!h-7 !w-7 !text-[9px] shrink-0"
                       />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <p className="truncate text-sm font-bold text-navy-900 tracking-wide">
+                      <div className="min-w-0 flex-1 leading-tight">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <p className="truncate text-[11px] font-bold text-navy-900 tracking-wide leading-tight">
                             {displayPin}
                           </p>
                           {payload.session.sections && payload.session.sections.length > 1 && student.section ? (
-                            <span className="inline-flex items-center text-[10px] font-bold px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            <span className="inline-flex items-center text-[9px] font-bold px-1 py-0 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 leading-tight">
                               Sec {student.section.replace(/^section\s+/i, "")}
                             </span>
                           ) : null}
                         </div>
-                        <p className="truncate text-xs font-medium text-slate-600 mt-0.5" title={student.name}>
+                        <p className="truncate text-[10px] font-medium text-slate-600 leading-tight" title={student.name}>
                           {student.name}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center rounded-lg border border-border p-0.5 bg-slate-50">
+                    <div className="flex shrink-0 items-center rounded-md border border-border p-0.5 bg-slate-50">
                       {MARKS.map((mark) => (
                         <button
                           key={mark}
                           type="button"
                           onClick={() => setStatus(student.id, mark)}
                           className={cn(
-                            "rounded-md px-3 py-1.5 text-xs font-bold uppercase transition-colors",
+                            "rounded px-2.5 py-0.5 text-[11px] font-bold uppercase transition-colors",
                             student.status === mark
                               ? markClass[mark] + " shadow-sm ring-1 ring-black/5"
                               : "text-slate-500 hover:text-slate-700 hover:bg-slate-100",

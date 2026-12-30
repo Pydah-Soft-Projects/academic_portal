@@ -25,7 +25,7 @@ type FieldProps = {
 
 export function FilterField({ label, children }: FieldProps) {
   return (
-    <label className="flex w-full flex-col gap-1 text-xs font-medium text-text-sub sm:w-auto sm:min-w-[140px] flex-1">
+    <label className="flex w-full min-w-0 flex-col gap-1 text-xs font-medium text-text-sub sm:w-auto sm:min-w-[140px] flex-1">
       {label}
       {children}
     </label>
