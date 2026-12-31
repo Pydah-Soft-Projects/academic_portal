@@ -345,7 +345,7 @@ export function AcademicFilterBar({
         </div>
       ) : null}
 
-      {!showSearch ? (
+      {!showSearch && !isAttendanceAnalytics ? (
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           {collapsibleMobile && mobileRightSlot ? (
             <>
@@ -403,7 +403,7 @@ export function AcademicFilterBar({
             </>
           )}
         </div>
-      ) : (
+      ) : isAttendanceAnalytics ? null : (
         <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
           {title}
         </p>
@@ -998,7 +998,7 @@ export function AcademicFilterBar({
           Selected branch has no sections — filters apply at branch level.
         </p>
       ) : null}
-      {selectedCourse?.totalYears && !showSearch ? (
+      {selectedCourse?.totalYears && !showSearch && !isAttendanceAnalytics ? (
         <p className="mt-1 text-xs text-slate-400">
           {selectedCourse.name}: {selectedCourse.totalYears} year
           {selectedCourse.totalYears === 1 ? "" : "s"}

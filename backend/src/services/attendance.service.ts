@@ -536,6 +536,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
       cs.id,
       cs.plan_id,
       cs.session_date,
+      DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date_str,
       cs.day_of_week,
       cs.start_time,
       cs.end_time,
@@ -574,7 +575,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
       ON ts.id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
     LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
     WHERE ${where.join(" AND ")}
-    ORDER BY cs.start_time, cs.id
+    ORDER BY cs.session_date ASC, cs.start_time ASC, cs.id ASC
     `,
     params,
   );
@@ -1028,6 +1029,7 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
       cs.id,
       cs.plan_id,
       cs.session_date,
+      DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date_str,
       cs.day_of_week,
       cs.start_time,
       cs.end_time,
@@ -2355,6 +2357,8 @@ export async function getAttendanceMonthStatus(filters: {
 
 export async function getDailyAttendanceAnalytics(filters: {
   date?: string;
+  startDate?: string;
+  endDate?: string;
   collegeId?: number;
   collegeIds?: number[];
   courseId?: number;
@@ -2369,10 +2373,16 @@ export async function getDailyAttendanceAnalytics(filters: {
   studentType?: string;
 }): Promise<DailyAttendanceAnalyticsResult> {
   const date = filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date) ? filters.date : todayIso();
+  const startDate =
+    filters.startDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate) ? filters.startDate : date;
+  const endDate =
+    filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate) && filters.endDate >= startDate
+      ? filters.endDate
+      : startDate;
 
   // Pre-generate sessions for today or past dates within the current semester if missing
-  if (date <= todayIso()) {
-    await ensureSessionsForDate(date, {
+  if (startDate === endDate && startDate <= todayIso()) {
+    await ensureSessionsForDate(startDate, {
       collegeId: filters.collegeId,
       courseId: filters.courseId,
       branchId: filters.branchId,
@@ -2385,11 +2395,11 @@ export async function getDailyAttendanceAnalytics(filters: {
   }
 
   const where = [
-    "cs.session_date = ?",
+    startDate === endDate ? "cs.session_date = ?" : "cs.session_date BETWEEN ? AND ?",
     "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
     "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
   ];
-  const params: unknown[] = [date];
+  const params: unknown[] = startDate === endDate ? [startDate] : [startDate, endDate];
 
   if (filters.collegeId) {
     where.push("cs.college_id = ?");
@@ -2432,6 +2442,7 @@ export async function getDailyAttendanceAnalytics(filters: {
       cs.id,
       cs.plan_id,
       cs.session_date,
+      DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date_str,
       cs.day_of_week,
       cs.start_time,
       cs.end_time,
@@ -2465,7 +2476,7 @@ export async function getDailyAttendanceAnalytics(filters: {
       ON ts.id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
     LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
     WHERE ${where.join(" AND ")}
-    ORDER BY cs.start_time, cs.id
+    ORDER BY cs.session_date ASC, cs.start_time ASC, cs.id ASC
     `,
     params,
   );
@@ -2508,6 +2519,7 @@ export async function getDailyAttendanceAnalytics(filters: {
 
   const slots = sectionSessions.map((row) => ({
     sessionId: Number(row.id),
+    sessionDate: String((row as { session_date_str?: string }).session_date_str || "").slice(0, 10) || undefined,
     slotLabel: row.slot_label || `Period ${row.period_slot_id || ""}`.trim(),
     startTime: row.start_time ? String(row.start_time).slice(0, 5) : "",
     endTime: row.end_time ? String(row.end_time).slice(0, 5) : "",
@@ -2859,6 +2871,7 @@ export async function getWeeklyAttendanceAnalytics(filters: {
       cs.id,
       cs.plan_id,
       cs.session_date,
+      DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date_str,
       cs.day_of_week,
       cs.start_time,
       cs.end_time,
@@ -3740,6 +3753,7 @@ export async function getSemesterAttendanceAnalytics(filters: {
 
 export type SlotItem = {
   sessionId: number;
+  sessionDate?: string;
   slotLabel: string;
   startTime: string;
   endTime: string;
@@ -3819,6 +3833,8 @@ export type SlotsAttendanceSummaryResult = {
 
 export async function getSlotsAttendanceSummary(filters: {
   date?: string;
+  startDate?: string;
+  endDate?: string;
   collegeId?: number;
   collegeIds?: number[];
   courseId?: number;
@@ -3832,6 +3848,12 @@ export async function getSlotsAttendanceSummary(filters: {
   studentType?: string;
 }): Promise<SlotsAttendanceSummaryResult> {
   const date = filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date) ? filters.date : todayIso();
+  const startDate =
+    filters.startDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate) ? filters.startDate : date;
+  const endDate =
+    filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate) && filters.endDate >= startDate
+      ? filters.endDate
+      : startDate;
   const statusToFilter = (filters.studentStatus || filters.studentType || "Regular").trim();
   const studentWhere: string[] = [];
   const studentParams: unknown[] = [];
@@ -3883,13 +3905,13 @@ export async function getSlotsAttendanceSummary(filters: {
     sectionStudentCountMap.set(secKey, (sectionStudentCountMap.get(secKey) || 0) + count);
   }
 
-  // 3. Query class sessions on the date
+  // 3. Query class sessions on the date / date range
   const where = [
-    "cs.session_date = ?",
+    startDate === endDate ? "cs.session_date = ?" : "cs.session_date BETWEEN ? AND ?",
     "COALESCE(cs.status, '') NOT IN ('cancelled', 'archived')",
     "((p.status = 'published' AND COALESCE(p.is_sandbox, 0) = 0) OR ap.id IS NOT NULL)",
   ];
-  const params: unknown[] = [date];
+  const params: unknown[] = startDate === endDate ? [startDate] : [startDate, endDate];
 
   if (filters.collegeId) {
     where.push("cs.college_id = ?");
@@ -3928,6 +3950,7 @@ export async function getSlotsAttendanceSummary(filters: {
 
   type SessionRow = RowDataPacket & {
     session_id: number;
+    session_date: string;
     college_id: number;
     course_id: number;
     branch_id: number;
@@ -3953,6 +3976,7 @@ export async function getSlotsAttendanceSummary(filters: {
   const rawSessions = await queryAcademic<SessionRow[]>(`
     SELECT 
       cs.id as session_id,
+      DATE_FORMAT(cs.session_date, '%Y-%m-%d') as session_date,
       cs.college_id,
       p.course_id,
       cs.branch_id,
@@ -4103,6 +4127,7 @@ export async function getSlotsAttendanceSummary(filters: {
 
     item.slots.push({
       sessionId: sess.session_id,
+      sessionDate: sess.session_date,
       slotLabel: sess.slot_label,
       startTime: sess.start_time ? String(sess.start_time).slice(0, 5) : "",
       endTime: sess.end_time ? String(sess.end_time).slice(0, 5) : "",
@@ -4122,8 +4147,9 @@ export async function getSlotsAttendanceSummary(filters: {
 
   // Calculate headcount numbers and percentages per section and group
   const groups = Array.from(groupMap.values()).map((g) => {
-    // Group slots by section
+    // Group slots by section and count unique period hours (deduplicating split lab batches on the same slot)
     const sectionMap = new Map<string, SectionSlotStats>();
+    const sectionHourMap = new Map<string, Map<string, boolean[]>>();
     for (const slot of g.slots) {
       const secName = (slot.section || "A").trim().toUpperCase();
       let sStats = sectionMap.get(secName);
@@ -4146,18 +4172,35 @@ export async function getSlotsAttendanceSummary(filters: {
           slots: [],
         };
         sectionMap.set(secName, sStats);
+        sectionHourMap.set(secName, new Map());
       }
-      sStats.totalSessions++;
+      const hourKey = `${(slot as { sessionDate?: string }).sessionDate || ""}::${slot.startTime}::${slot.slotLabel}`;
+      const hourMap = sectionHourMap.get(secName)!;
+      const arr = hourMap.get(hourKey) ?? [];
+      arr.push(slot.posted);
+      hourMap.set(hourKey, arr);
+
       if (slot.posted) {
-        sStats.postedSessions++;
         sStats.slotPresentMarks = (sStats.slotPresentMarks || 0) + slot.presentCount;
         sStats.slotAbsentMarks = (sStats.slotAbsentMarks || 0) + slot.absentCount;
         sStats.totalOd += slot.odCount;
         sStats.totalLeave += slot.leaveCount;
-      } else {
-        sStats.pendingSessions++;
       }
       sStats.slots.push(slot);
+    }
+
+    for (const [secName, sStats] of sectionMap.entries()) {
+      const hourMap = sectionHourMap.get(secName);
+      if (hourMap) {
+        for (const statuses of hourMap.values()) {
+          sStats.totalSessions += 1;
+          if (statuses.every(Boolean)) {
+            sStats.postedSessions += 1;
+          } else {
+            sStats.pendingSessions += 1;
+          }
+        }
+      }
     }
 
     if (sectionMap.size === 0) {

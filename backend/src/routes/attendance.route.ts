@@ -223,6 +223,8 @@ attendanceRouter.get(
       res.json(
         await getDailyAttendanceAnalytics({
           date: str(req.query.date),
+          startDate: str(req.query.startDate),
+          endDate: str(req.query.endDate),
           collegeId: scoped.collegeId,
           collegeIds: scoped.collegeIds,
           courseId: num(req.query.courseId),
@@ -257,6 +259,8 @@ attendanceRouter.get(
       res.json(
         await getSlotsAttendanceSummary({
           date: str(req.query.date),
+          startDate: str(req.query.startDate),
+          endDate: str(req.query.endDate),
           collegeId: scoped.collegeId,
           collegeIds: scoped.collegeIds,
           courseId: num(req.query.courseId),

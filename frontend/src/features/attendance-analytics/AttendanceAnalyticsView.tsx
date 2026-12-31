@@ -119,6 +119,7 @@ export type SlotsAttendanceSummaryResult = {
 
 export type DailySlot = {
   sessionId: number;
+  sessionDate?: string;
   slotLabel: string;
   startTime: string;
   endTime: string;
@@ -401,7 +402,14 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
   const [activeTab, setActiveTab] = useState<TabType>("today");
 
   // Date & Section Controls
-  const [selectedDate, setSelectedDate] = useState<string>(getTodayString());
+  const [fromDate, setFromDate] = useState<string>(getTodayString());
+  const [toDate, setToDate] = useState<string>(getTodayString());
+  const [selectedSheetDate, setSelectedSheetDate] = useState<string | null>(null);
+  const dateRangeLabel = fromDate === toDate || !toDate ? fromDate : `${fromDate} to ${toDate}`;
+
+  useEffect(() => {
+    setSelectedSheetDate(null);
+  }, [fromDate, toDate]);
   const [selectedWeekStart, setSelectedWeekStart] = useState<string>(() => getMonday(new Date()));
   const [selectedSection, setSelectedSection] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -591,7 +599,9 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
       try {
         if (activeTab === "today") {
           const params = new URLSearchParams(baseQuery);
-          params.set("date", selectedDate);
+          params.set("date", fromDate);
+          params.set("startDate", fromDate);
+          params.set("endDate", toDate && toDate >= fromDate ? toDate : fromDate);
           if (selectedSemester !== "all") {
             params.set("semester", String(selectedSemester));
           }
@@ -698,7 +708,8 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
   }, [
     activeTab,
     baseQuery,
-    selectedDate,
+    fromDate,
+    toDate,
     selectedWeekStart,
     selectedMonth,
     selectedYear,
@@ -711,17 +722,23 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
 
   // Quick Date Jump Handlers
   const handleJumpDate = (offsetDays: number) => {
-    const d = new Date(selectedDate);
-    if (isNaN(d.getTime())) return;
-    d.setDate(d.getDate() + offsetDays);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    setSelectedDate(`${y}-${m}-${day}`);
+    const shiftIso = (iso: string) => {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return iso;
+      d.setDate(d.getDate() + offsetDays);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    };
+    setFromDate((prev) => shiftIso(prev));
+    setToDate((prev) => shiftIso(prev));
   };
 
   const handleSetToday = () => {
-    setSelectedDate(getTodayString());
+    const t = getTodayString();
+    setFromDate(t);
+    setToDate(t);
   };
 
   const handleSetYesterday = () => {
@@ -730,7 +747,18 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
     const y = d.getFullYear();
     const m = String(d.getMonth() + 1).padStart(2, "0");
     const day = String(d.getDate()).padStart(2, "0");
-    setSelectedDate(`${y}-${m}-${day}`);
+    const yIso = `${y}-${m}-${day}`;
+    setFromDate(yIso);
+    setToDate(yIso);
+  };
+
+  const handleSetLast7Days = () => {
+    const end = getTodayString();
+    const d = new Date();
+    d.setDate(d.getDate() - 6);
+    const start = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    setFromDate(start);
+    setToDate(end);
   };
 
   // Quick Week Jump Handlers
@@ -1042,7 +1070,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
     let fileName = `attendance_analytics_${activeTab}.csv`;
 
     if (activeTab === "today" && viewMode === "stats" && slotsSummaryData) {
-      fileName = `attendance_reports_sections_${selectedDate}.csv`;
+      fileName = `attendance_reports_sections_${fromDate === toDate ? fromDate : `${fromDate}_to_${toDate}`}.csv`;
       csvContent = `S.No,College,Course,Branch,Year,Semester,Section,Strength,Total Slots,Conducted Slots,Pending Slots,Present,Absent,OD,Leave,Attendance Pct\n`;
       let sNo = 1;
       filteredSlotsGroups.forEach((g) => {
@@ -1071,7 +1099,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
         });
       });
     } else if (activeTab === "today" && dailyData) {
-      fileName = `daily_attendance_${selectedDate}_${dailyData.section || "section"}.csv`;
+      fileName = `daily_attendance_${fromDate === toDate ? fromDate : `${fromDate}_to_${toDate}`}_${dailyData.section || "section"}.csv`;
       const slotHeaders = dailyData.slots
         .map((s) => `"${s.slotLabel} (${s.time}) - ${s.subjectCode || "Class"}"`)
         .join(",");
@@ -1198,20 +1226,34 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                 setStatusFilter("all");
               }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all",
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer",
                 activeTab === "today"
-                  ? "bg-white text-navy-900 shadow-2xs font-bold"
-                  : "text-slate-600 hover:text-slate-900",
+                  ? "bg-navy-900 text-white shadow-xs font-bold"
+                  : "text-slate-700 hover:text-navy-900 hover:bg-white/60",
               )}
             >
               <Clock className="h-3.5 w-3.5" />
-              <span>Today (Slots)</span>
+              <span>Today (Hours)</span>
               {viewMode === "stats" && slotsSummaryData?.summary?.totalSessions ? (
-                <span className="rounded bg-navy-100 px-1.5 py-0.2 text-[10px] text-navy-800 font-bold">
+                <span
+                  className={cn(
+                    "rounded px-1.5 py-0.2 text-[10px] font-bold",
+                    activeTab === "today"
+                      ? "bg-white/20 text-white"
+                      : "bg-navy-100 text-navy-800",
+                  )}
+                >
                   {slotsSummaryData.summary.totalSessions}
                 </span>
               ) : dailyData?.slots && dailyData.slots.length > 0 ? (
-                <span className="rounded bg-navy-100 px-1.5 py-0.2 text-[10px] text-navy-800 font-bold">
+                <span
+                  className={cn(
+                    "rounded px-1.5 py-0.2 text-[10px] font-bold",
+                    activeTab === "today"
+                      ? "bg-white/20 text-white"
+                      : "bg-navy-100 text-navy-800",
+                  )}
+                >
                   {dailyData.slots.length}
                 </span>
               ) : null}
@@ -1224,14 +1266,14 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                 setStatusFilter("all");
               }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all",
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer",
                 activeTab === "week"
-                  ? "bg-white text-navy-900 shadow-2xs font-bold"
-                  : "text-slate-600 hover:text-slate-900",
+                  ? "bg-navy-900 text-white shadow-xs font-bold"
+                  : "text-slate-700 hover:text-navy-900 hover:bg-white/60",
               )}
             >
               <Calendar className="h-3.5 w-3.5" />
-              <span>Week (Slots)</span>
+              <span>Week (Hours)</span>
               {weeklyData?.summary?.totalSlotsInWeek ? (
                 <span className="rounded bg-navy-100 px-1.5 py-0.2 text-[10px] text-navy-800 font-bold">
                   {weeklyData.summary.totalSlotsInWeek}
@@ -1246,10 +1288,10 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                 setStatusFilter("all");
               }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all",
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer",
                 activeTab === "month"
-                  ? "bg-white text-navy-900 shadow-2xs font-bold"
-                  : "text-slate-600 hover:text-slate-900",
+                  ? "bg-navy-900 text-white shadow-xs font-bold"
+                  : "text-slate-700 hover:text-navy-900 hover:bg-white/60",
               )}
             >
               <CalendarDays className="h-3.5 w-3.5" />
@@ -1263,10 +1305,10 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                 setStatusFilter("all");
               }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all",
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer",
                 activeTab === "semester"
-                  ? "bg-white text-navy-900 shadow-2xs font-bold"
-                  : "text-slate-600 hover:text-slate-900",
+                  ? "bg-navy-900 text-white shadow-xs font-bold"
+                  : "text-slate-700 hover:text-navy-900 hover:bg-white/60",
               )}
             >
               <GraduationCap className="h-3.5 w-3.5" />
@@ -1280,16 +1322,89 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                 setStatusFilter("all");
               }}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-all",
+                "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer",
                 activeTab === "overview"
-                  ? "bg-white text-navy-900 shadow-2xs font-bold"
-                  : "text-slate-600 hover:text-slate-900",
+                  ? "bg-navy-900 text-white shadow-xs font-bold"
+                  : "text-slate-700 hover:text-navy-900 hover:bg-white/60",
               )}
             >
               <PieChart className="h-3.5 w-3.5" />
               <span>Overview</span>
             </button>
           </nav>
+
+          {activeTab === "today" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleJumpDate(-1)}
+                  className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900"
+                  title="Previous Day"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="text-[11px] font-semibold text-slate-500">From:</span>
+                <input
+                  type="date"
+                  value={fromDate}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (!next) return;
+                    setFromDate(next);
+                    if (toDate && next > toDate) setToDate(next);
+                  }}
+                  className="bg-transparent px-1 py-0.5 text-xs font-semibold text-slate-800 outline-none cursor-pointer"
+                />
+                <span className="text-[11px] font-semibold text-slate-500">To:</span>
+                <input
+                  type="date"
+                  value={toDate}
+                  min={fromDate}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (!next) return;
+                    setToDate(next < fromDate ? fromDate : next);
+                  }}
+                  className="bg-transparent px-1 py-0.5 text-xs font-semibold text-slate-800 outline-none cursor-pointer"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleJumpDate(1)}
+                  className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900"
+                  title="Next Day"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleSetToday}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-xs font-bold transition-colors border cursor-pointer",
+                  fromDate === getTodayString() && toDate === getTodayString()
+                    ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                    : "border-slate-300 bg-white text-navy-900 hover:bg-indigo-50 hover:border-indigo-300",
+                )}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={handleSetYesterday}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-navy-900 hover:bg-indigo-50 hover:border-indigo-300 transition-colors cursor-pointer"
+              >
+                Yesterday
+              </button>
+              <button
+                type="button"
+                onClick={handleSetLast7Days}
+                className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-navy-900 hover:bg-indigo-50 hover:border-indigo-300 transition-colors cursor-pointer"
+              >
+                7 Days
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Action button */}
@@ -1303,139 +1418,11 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
         </button>
       </div>
 
-      {/* Unified Compact Action Toolbar (Zero wasted vertical space) */}
+      {/* Unified Compact Action Toolbar (shown for Week/Month/Semester tabs) */}
+      {activeTab !== "today" && (
       <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2.5 text-xs">
-        {/* Left Side: Date / Month / Semester Controls */}
+        {/* Left Side: Month / Semester Controls */}
         <div className="flex flex-wrap items-center gap-2">
-          {activeTab === "today" && (
-            <>
-              <div className="flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => handleJumpDate(-1)}
-                  className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900"
-                  title="Previous Day"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <input
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  className="bg-transparent px-1.5 py-0.5 text-xs font-semibold text-slate-800 outline-none cursor-pointer"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleJumpDate(1)}
-                  className="rounded p-1 text-slate-600 hover:bg-white hover:text-slate-900"
-                  title="Next Day"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSetToday}
-                className={cn(
-                  "rounded-md px-2 py-1 text-xs font-semibold transition-colors border",
-                  selectedDate === getTodayString()
-                    ? "border-navy-900 bg-navy-900 text-white"
-                    : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100",
-                )}
-              >
-                Today
-              </button>
-              <button
-                type="button"
-                onClick={handleSetYesterday}
-                className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-              >
-                Yesterday
-              </button>
-
-              {/* View Mode Toggle: All Colleges Stats Format vs Section Attendance Sheet */}
-              <div className="flex items-center rounded-md border border-slate-200 bg-slate-100 p-0.5 ml-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode("stats");
-                    setSelectedCohortDetail(null);
-                  }}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold transition-all",
-                    viewMode === "stats"
-                      ? "bg-white text-navy-900 shadow-2xs font-bold"
-                      : "text-slate-600 hover:text-slate-900",
-                  )}
-                  title="Aggregated College, Course, Branch, Year slots statistics"
-                >
-                  <BarChart3 className="h-3.5 w-3.5 text-navy-700" />
-                  <span>Stats Format</span>
-                  {slotsSummaryData?.groups && (
-                    <span className="rounded-full bg-navy-100 px-1.5 py-0.2 text-[10px] font-bold text-navy-800">
-                      {slotsSummaryData.groups.length}
-                    </span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("sheet")}
-                  className={cn(
-                    "flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold transition-all",
-                    viewMode === "sheet"
-                      ? "bg-white text-navy-900 shadow-2xs font-bold"
-                      : "text-slate-600 hover:text-slate-900",
-                  )}
-                  title="Section student-by-student daily attendance roster"
-                >
-                  <Layers className="h-3.5 w-3.5 text-slate-700" />
-                  <span>Section Sheet</span>
-                  {selectedCohortDetail && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  )}
-                </button>
-              </div>
-
-              {viewMode === "sheet" && sectionsList.length > 0 && (
-                <div className="flex items-center gap-1 ml-1 pl-2 border-l border-slate-200">
-                  <span className="text-slate-500 font-medium">Sec:</span>
-                  <select
-                    value={selectedSection}
-                    onChange={(e) => setSelectedSection(e.target.value)}
-                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-semibold text-slate-800 outline-none hover:bg-white focus:bg-white cursor-pointer"
-                  >
-                    {sectionsList.map((sec) => (
-                      <option key={sec} value={sec}>
-                        {sec}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* Quick Semester Shift on Today's attendance */}
-              <div className="flex items-center gap-1 ml-1 pl-2 border-l border-slate-200">
-                <span className="text-slate-500 font-medium">Sem:</span>
-                <select
-                  value={selectedSemester}
-                  onChange={(e) =>
-                    handleSemesterChange(
-                      e.target.value === "all" ? "all" : Number(e.target.value),
-                    )
-                  }
-                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-xs font-semibold text-slate-800 outline-none hover:bg-white focus:bg-white cursor-pointer"
-                >
-                  {semesterOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </>
-          )}
-
           {activeTab === "week" && (
             <>
               <div className="flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5">
@@ -1600,76 +1587,8 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
           </div>
         </div>
 
-        {/* Center: Sleek Inline Summary Chips (Replacing the huge stat boxes!) */}
+        {/* Center: Sleek Inline Summary Chips */}
         <div className="flex flex-wrap items-center gap-2">
-          {activeTab === "today" && viewMode === "stats" && slotsSummaryData && (
-            <>
-              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                <Building2 className="h-3 w-3 text-slate-500" />
-                <span>{slotsSummaryData.summary.totalColleges} Colleges</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                <Users className="h-3 w-3 text-slate-500" />
-                <span>
-                  {slotsSummaryData.summary.totalStudents.toLocaleString()}{" "}
-                  {selectedStudentType === "Regular" ? "Regular Students" : "Students"}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-navy-50 px-2 py-0.5 text-xs font-semibold text-navy-800">
-                <Clock className="h-3 w-3 text-navy-600" />
-                <span>{slotsSummaryData.summary.postedSessions}/{slotsSummaryData.summary.totalSessions} Slots</span>
-              </span>
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold",
-                  slotsSummaryData.summary.overallAttendancePct >= 75
-                    ? "bg-emerald-50 text-emerald-800"
-                    : "bg-amber-50 text-amber-800",
-                )}
-              >
-                <TrendingUp className="h-3 w-3" />
-                <span>{slotsSummaryData.summary.overallAttendancePct}% Avg</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-600 border border-slate-200">
-                <span className="text-emerald-700 font-bold">{slotsSummaryData.summary.overallPresent}P</span>
-                <span>/</span>
-                <span className="text-rose-700 font-bold">{slotsSummaryData.summary.overallAbsent}A</span>
-              </span>
-            </>
-          )}
-
-          {activeTab === "today" && viewMode === "sheet" && dailyData && (
-            <>
-              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                <Users className="h-3 w-3 text-slate-500" />
-                <span>
-                  {dailyData.summary.totalStudents}{" "}
-                  {selectedStudentType === "Regular" ? "Regular Students" : "Students"}
-                </span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-navy-50 px-2 py-0.5 text-xs font-semibold text-navy-800">
-                <Clock className="h-3 w-3 text-navy-600" />
-                <span>{dailyData.summary.postedSlots}/{dailyData.summary.totalSlots} Slots</span>
-              </span>
-              <span
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold",
-                  dailyData.summary.avgAttendancePct >= 75
-                    ? "bg-emerald-50 text-emerald-800"
-                    : "bg-amber-50 text-amber-800",
-                )}
-              >
-                <TrendingUp className="h-3 w-3" />
-                <span>{dailyData.summary.avgAttendancePct}% Avg</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-600 border border-slate-200">
-                <span className="text-emerald-700 font-bold">{dailyData.summary.totalPresentMarks}P</span>
-                <span>/</span>
-                <span className="text-rose-700 font-bold">{dailyData.summary.totalAbsentMarks}A</span>
-              </span>
-            </>
-          )}
-
           {activeTab === "week" && weeklyData && (
             <>
               <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
@@ -1745,84 +1664,6 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
         {/* Right Side: Search & Quick Status Filters */}
         {activeTab !== "overview" && (
           <div className="flex items-center gap-2 ml-auto">
-            {activeTab === "today" && viewMode === "stats" ? (
-              <>
-                <div className="relative w-44 sm:w-56">
-                  <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Search College, Branch..."
-                    value={slotsSearchQuery}
-                    onChange={(e) => setSlotsSearchQuery(e.target.value)}
-                    className="w-full rounded-md border border-slate-200 bg-slate-50 pl-7 pr-2 py-1 text-xs text-slate-800 placeholder-slate-400 outline-none focus:bg-white focus:border-navy-700"
-                  />
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setSlotsStatusFilter("all")}
-                    className={cn(
-                      "rounded px-2 py-0.5 text-[11px] font-semibold transition-colors",
-                      slotsStatusFilter === "all"
-                        ? "bg-slate-800 text-white"
-                        : "bg-slate-100 text-slate-600 hover:bg-slate-200",
-                    )}
-                  >
-                    All ({slotsSummaryData?.groups?.length || 0})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSlotsStatusFilter("posted")}
-                    className={cn(
-                      "rounded px-2 py-0.5 text-[11px] font-semibold transition-colors",
-                      slotsStatusFilter === "posted"
-                        ? "bg-emerald-700 text-white"
-                        : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
-                    )}
-                  >
-                    Posted
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSlotsStatusFilter("pending")}
-                    className={cn(
-                      "rounded px-2 py-0.5 text-[11px] font-semibold transition-colors",
-                      slotsStatusFilter === "pending"
-                        ? "bg-amber-700 text-white"
-                        : "bg-amber-50 text-amber-700 hover:bg-amber-100",
-                    )}
-                  >
-                    Pending
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSlotsStatusFilter("below65")}
-                    className={cn(
-                      "rounded px-2 py-0.5 text-[11px] font-semibold transition-colors",
-                      slotsStatusFilter === "below65"
-                        ? "bg-rose-700 text-white"
-                        : "bg-rose-50 text-rose-700 hover:bg-rose-100",
-                    )}
-                  >
-                    &lt;65%
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSlotsStatusFilter("above75")}
-                    className={cn(
-                      "rounded px-2 py-0.5 text-[11px] font-semibold transition-colors",
-                      slotsStatusFilter === "above75"
-                        ? "bg-emerald-700 text-white"
-                        : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
-                    )}
-                  >
-                    &ge;75%
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
                 <div className="relative w-40 sm:w-48">
                   <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-slate-400" />
                   <input
@@ -1848,7 +1689,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                     All
                   </button>
 
-                  {(activeTab === "today" || activeTab === "week") && (
+                  {activeTab === "week" && (
                     <>
                       <button
                         type="button"
@@ -1947,11 +1788,10 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                     </>
                   )}
                 </div>
-              </>
-            )}
           </div>
         )}
       </div>
+      )}
 
       {error ? (
         <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 flex items-center gap-2">
@@ -1977,89 +1817,6 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
           {activeTab === "today" && (
             viewMode === "stats" || (filters.collegeId === "all" && !selectedCohortDetail) ? (
               <div className="space-y-4 portal-fade-in">
-                {/* Executive KPI Cards (5 Cards) */}
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 sm:gap-3">
-                  {/* Card 1: Colleges Covered */}
-                  <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:shadow-xs transition-shadow">
-                    <div className="flex items-center justify-between text-slate-500 mb-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider">Colleges Covered</span>
-                      <div className="rounded-lg bg-indigo-50 p-1.5 text-indigo-600">
-                        <Building2 className="h-4 w-4" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-bold text-navy-950">
-                      {slotsSummaryData?.summary.totalColleges || 0}
-                    </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      Institutions reporting today
-                    </div>
-                  </div>
-
-                  {/* Card 2: Programs & Branches */}
-                  <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:shadow-xs transition-shadow">
-                    <div className="flex items-center justify-between text-slate-500 mb-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider">Academic Streams</span>
-                      <div className="rounded-lg bg-sky-50 p-1.5 text-sky-600">
-                        <Layers className="h-4 w-4" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-bold text-navy-950">
-                      {slotsSummaryData?.summary.totalCourses || 0} Courses &bull; {slotsSummaryData?.summary.totalBranches || 0} Branches
-                    </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      {slotsSummaryData?.groups.length || 0} active cohort streams
-                    </div>
-                  </div>
-
-                  {/* Card 3: Total Enrolled Students */}
-                  <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:shadow-xs transition-shadow">
-                    <div className="flex items-center justify-between text-slate-500 mb-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider">Enrolled Students</span>
-                      <div className="rounded-lg bg-emerald-50 p-1.5 text-emerald-600">
-                        <Users className="h-4 w-4" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-bold text-emerald-900">
-                      {(slotsSummaryData?.summary.totalStudents || 0).toLocaleString()}
-                    </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      Across all batches &amp; sections
-                    </div>
-                  </div>
-
-                  {/* Card 4: Slots Conducted Today */}
-                  <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:shadow-xs transition-shadow">
-                    <div className="flex items-center justify-between text-slate-500 mb-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider">Timetable Slots</span>
-                      <div className="rounded-lg bg-amber-50 p-1.5 text-amber-600">
-                        <Clock className="h-4 w-4" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-bold text-navy-950">
-                      {slotsSummaryData?.summary.postedSessions || 0} / {slotsSummaryData?.summary.totalSessions || 0}
-                    </div>
-                    <div className="text-[10px] text-amber-700 font-medium mt-0.5">
-                      {slotsSummaryData?.summary.pendingSessions || 0} sessions pending posting
-                    </div>
-                  </div>
-
-                  {/* Card 5: Overall Attendance Rate */}
-                  <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-2xs hover:shadow-xs transition-shadow col-span-2 sm:col-span-1">
-                    <div className="flex items-center justify-between text-slate-500 mb-1">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider">Campus Attendance</span>
-                      <div className="rounded-lg bg-purple-50 p-1.5 text-purple-600">
-                        <TrendingUp className="h-4 w-4" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-bold text-purple-900">
-                      {slotsSummaryData?.summary.overallAttendancePct || 0}%
-                    </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      {slotsSummaryData?.summary.overallPresent || 0} Present &bull; {slotsSummaryData?.summary.overallAbsent || 0} Absent
-                    </div>
-                  </div>
-                </div>
-
                 {/* Dynamic Tabular Attendance Reports Section */}
                 <div className="space-y-3">
                   {/* Modern Header / Toolbar Bar */}
@@ -2075,7 +1832,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                             : `${filteredSlotsGroups.length} Cohorts`}
                         </span>
                         <span className="text-xs text-slate-500 font-medium">
-                          ({selectedDate})
+                          ({dateRangeLabel})
                         </span>
                       </div>
 
@@ -2159,7 +1916,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                               <th className="px-3 py-2.5 text-center min-w-[85px]">Strength</th>
                               <th className="px-3 py-2.5 text-center min-w-[85px]">Present</th>
                               <th className="px-3 py-2.5 text-center min-w-[85px]">Absent</th>
-                              <th className="px-3 py-2.5 min-w-[180px]">Slots (Conducted / Total)</th>
+                              <th className="px-3 py-2.5 min-w-[180px]">Hours (Conducted / Total)</th>
                               <th className="px-3 py-2.5 text-center min-w-[110px]">Attendance %</th>
                               <th className="px-3 py-2.5 text-right min-w-[120px]">Action</th>
                             </tr>
@@ -2284,7 +2041,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                                       <div className="flex flex-col gap-1">
                                         <div className="flex items-center justify-between text-xs">
                                           <span className="font-bold text-slate-900 tabular-nums">
-                                            {section.postedSessions} / {section.totalSessions} Slots
+                                            {section.postedSessions} / {section.totalSessions} Hours
                                           </span>
                                           <span className="text-[10px] font-medium text-slate-500">
                                             {slotsPct}%
@@ -2719,7 +2476,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                               </h3>
                             </div>
                             <p className="text-xs text-slate-500 mt-0.5">
-                              {previewingSlotsSection.cohortLabel} ({selectedDate})
+                              {previewingSlotsSection.cohortLabel} ({dateRangeLabel})
                             </p>
                           </div>
                           <button
@@ -2795,49 +2552,6 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
             ) : (
               /* viewMode === 'sheet' */
               <div className="space-y-3">
-                {/* Cohort Context Banner (When loaded via View Details) */}
-                {selectedCohortDetail && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-navy-200 bg-linear-to-r from-navy-50 via-sky-50/40 to-white p-3.5 shadow-2xs">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={handleBackToStats}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 hover:text-navy-900 transition-colors cursor-pointer"
-                      >
-                        <ArrowLeft className="h-4 w-4 text-navy-700" />
-                        <span>Back to Attendance Reports</span>
-                      </button>
-                      <div className="h-6 w-px bg-slate-300 hidden sm:block" />
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded bg-navy-800 px-2 py-0.5 text-[10px] font-bold uppercase text-white tracking-wider">
-                            {selectedCohortDetail.collegeCode}
-                          </span>
-                          <h3 className="text-sm font-bold text-navy-950">
-                            {selectedCohortDetail.collegeName} &bull; {selectedCohortDetail.courseName} ({selectedCohortDetail.branchCode})
-                          </h3>
-                          {selectedSection && (
-                            <span className="rounded-md bg-navy-100 border border-navy-200 px-2 py-0.5 text-xs font-bold text-navy-900">
-                              Section {selectedSection}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-600 mt-0.5">
-                          {selectedCohortDetail.yearLabel} &bull; {selectedCohortDetail.totalStudents} enrolled students &bull; {selectedCohortDetail.postedSessions} of {selectedCohortDetail.totalSessions} periods marked ({selectedCohortDetail.attendancePct}% attendance today)
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="rounded-md bg-emerald-100 px-2.5 py-1 font-bold text-emerald-800">
-                        Present: {selectedCohortDetail.totalPresent}
-                      </span>
-                      <span className="rounded-md bg-rose-100 px-2.5 py-1 font-bold text-rose-800">
-                        Absent: {selectedCohortDetail.totalAbsent}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
                 {dailyData ? (
                   dailyData.slots.length === 0 ? (
                     <Card className="p-8 text-center text-slate-500">
@@ -2852,6 +2566,16 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                   {/* Table Header Strip with integrated Legend */}
                   <div className="border-b border-slate-200 bg-slate-50/90 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
+                      {selectedCohortDetail ? (
+                        <button
+                          type="button"
+                          onClick={handleBackToStats}
+                          className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <ArrowLeft className="h-3 w-3" />
+                          <span>Back</span>
+                        </button>
+                      ) : null}
                       <span className="font-bold text-navy-900 text-xs">
                         Day Timetable Slots & Student Attendance
                       </span>
@@ -2860,7 +2584,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                           Sec {dailyData.section}
                         </span>
                       )}
-                      <span className="text-[11px] text-slate-500">({selectedDate})</span>
+                      <span className="text-[11px] text-slate-500">({dateRangeLabel})</span>
                     </div>
 
                     {/* Integrated Legend */}
@@ -2892,64 +2616,158 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                     </div>
                   </div>
 
-                  {/* Day Timetable Slots Table */}
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 bg-slate-100/95 text-slate-700 font-semibold text-[11px] uppercase tracking-wider">
-                          <th className="sticky left-0 z-20 bg-slate-100 px-2.5 py-2.5 w-10 text-center">#</th>
-                          <th className="sticky left-10 z-20 bg-slate-100 px-2.5 py-2.5 w-48 min-w-[180px]">
-                            Student (Photo & PIN)
-                          </th>
-                          <th className="px-2.5 py-2.5 min-w-[170px]">Student Name</th>
+                  {/* Date-wise Hours Summary Strip & Drill-down Table */}
+                  {(() => {
+                    const groupsMap = new Map<
+                      string,
+                      {
+                        date: string;
+                        slots: DailySlot[];
+                        hourKeys: Map<string, boolean[]>;
+                        postedHours: number;
+                        totalHours: number;
+                      }
+                    >();
+                    for (const s of dailyData.slots) {
+                      const d = s.sessionDate || fromDate;
+                      const g = groupsMap.get(d) ?? {
+                        date: d,
+                        slots: [] as DailySlot[],
+                        hourKeys: new Map<string, boolean[]>(),
+                        postedHours: 0,
+                        totalHours: 0,
+                      };
+                      g.slots.push(s);
+                      const hk = `${s.startTime}::${s.slotLabel}`;
+                      const arr = g.hourKeys.get(hk) ?? [];
+                      arr.push(s.posted);
+                      g.hourKeys.set(hk, arr);
+                      groupsMap.set(d, g);
+                    }
+                    const dateGroups = Array.from(groupsMap.values()).map((g) => {
+                      let postedHours = 0;
+                      let totalHours = 0;
+                      for (const statuses of g.hourKeys.values()) {
+                        totalHours += 1;
+                        if (statuses.every(Boolean)) postedHours += 1;
+                      }
+                      return { ...g, postedHours, totalHours };
+                    });
+                    const formatDdMmYyyy = (iso: string) => {
+                      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+                      return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+                    };
+                    const isMultiDay = dateGroups.length > 1 || fromDate !== toDate;
+                    const showDateColumns = isMultiDay && !selectedSheetDate;
+                    const activeDayGroup = selectedSheetDate
+                      ? dateGroups.find((dg) => dg.date === selectedSheetDate) ?? null
+                      : null;
+                    const displayedSlots = activeDayGroup ? activeDayGroup.slots : dailyData.slots;
 
-                          {/* Dynamic Slot Columns of the Day */}
-                          {dailyData.slots.map((slot) => (
-                            <th
-                              key={slot.sessionId}
-                              className="px-2 py-2 text-center min-w-[100px] border-l border-slate-200"
+                    return (
+                      <>
+                        {isMultiDay && selectedSheetDate ? (
+                          <div className="border-b border-slate-200 bg-white px-3 py-2 flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedSheetDate(null)}
+                              className="inline-flex items-center gap-1 rounded-md border border-navy-200 bg-navy-50 px-2.5 py-1 text-[11px] font-bold text-navy-900 hover:bg-navy-100 cursor-pointer"
                             >
-                              <div className="flex flex-col items-center">
-                                <span className="font-bold text-navy-900 text-[11px]">{slot.slotLabel}</span>
-                                <span className="text-[10px] text-slate-500 font-normal">{slot.time}</span>
-                                <span
-                                  className="text-[10px] font-semibold text-slate-700 truncate max-w-[90px] mt-0.5"
-                                  title={`${slot.subjectCode || "Class"} - ${slot.subjectName || ""}`}
-                                >
-                                  {slot.subjectCode || "Class"}
-                                </span>
-                                {slot.posted ? (
-                                  <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-700 mt-0.5">
-                                    <CheckCircle2 className="h-2.5 w-2.5" />
-                                    <span>{slot.presentCount}P / {slot.absentCount}A</span>
-                                  </span>
-                                ) : (
-                                  <span className="text-[9px] text-slate-400 font-normal mt-0.5">
-                                    Pending
-                                  </span>
-                                )}
-                              </div>
-                            </th>
-                          ))}
+                              <ArrowLeft className="h-3 w-3" />
+                              <span>All Dates ({formatDdMmYyyy(fromDate)} – {formatDdMmYyyy(toDate)})</span>
+                            </button>
+                            <span className="text-xs font-bold text-indigo-900">
+                              Showing details for {formatDdMmYyyy(selectedSheetDate)}
+                            </span>
+                          </div>
+                        ) : null}
 
-                          {/* Summary Columns */}
-                          <th className="px-2.5 py-2 text-center min-w-[70px] bg-emerald-50/50 text-emerald-900 border-l border-slate-200">
-                            Present
-                          </th>
-                          <th className="px-2.5 py-2 text-center min-w-[70px] bg-rose-50/50 text-rose-900 border-l border-slate-200">
-                            Absent
-                          </th>
-                          <th className="px-2.5 py-2 text-center min-w-[75px] bg-slate-100 border-l border-slate-200">
-                            Day %
-                          </th>
-                        </tr>
-                      </thead>
+                        {/* Day Timetable Slots Table */}
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left text-xs border-collapse">
+                            <thead>
+                              <tr className="border-b border-slate-200 bg-slate-100/95 text-slate-700 font-semibold text-[11px] uppercase tracking-wider">
+                                <th className="sticky left-0 z-20 bg-slate-100 px-2.5 py-2.5 w-10 text-center">#</th>
+                                <th className="sticky left-10 z-20 bg-slate-100 px-2.5 py-2.5 w-48 min-w-[180px]">
+                                  Student (Photo & PIN)
+                                </th>
+                                <th className="px-2.5 py-2.5 min-w-[170px]">Student Name</th>
+
+                                {showDateColumns ? (
+                                  dateGroups.map((dg) => (
+                                    <th
+                                      key={dg.date}
+                                      onClick={() => setSelectedSheetDate(dg.date)}
+                                      title={`Click to view complete period details for ${formatDdMmYyyy(dg.date)}`}
+                                      className="px-2.5 py-2 text-center min-w-[110px] border-l border-slate-200 cursor-pointer hover:bg-indigo-50/70 transition-colors"
+                                    >
+                                      <div className="flex flex-col items-center gap-0.5">
+                                        <span className="font-bold text-navy-900 text-[11px]">
+                                          {formatDdMmYyyy(dg.date)}
+                                        </span>
+                                        <span
+                                          className={cn(
+                                            "inline-flex items-center rounded px-1.5 py-0.2 text-[10px] font-bold",
+                                            dg.postedHours === dg.totalHours && dg.totalHours > 0
+                                              ? "bg-emerald-100 text-emerald-800"
+                                              : dg.postedHours > 0
+                                                ? "bg-amber-100 text-amber-800"
+                                                : "bg-slate-200/70 text-slate-600",
+                                          )}
+                                        >
+                                          {dg.postedHours}/{dg.totalHours} Hours
+                                        </span>
+                                      </div>
+                                    </th>
+                                  ))
+                                ) : (
+                                  displayedSlots.map((slot) => (
+                                    <th
+                                      key={slot.sessionId}
+                                      className="px-2 py-2 text-center min-w-[100px] border-l border-slate-200"
+                                    >
+                                      <div className="flex flex-col items-center">
+                                        <span className="font-bold text-navy-900 text-[11px]">{slot.slotLabel}</span>
+                                        <span className="text-[10px] text-slate-500 font-normal">{slot.time}</span>
+                                        <span
+                                          className="text-[10px] font-semibold text-slate-700 truncate max-w-[90px] mt-0.5"
+                                          title={`${slot.subjectCode || "Class"} - ${slot.subjectName || ""}`}
+                                        >
+                                          {slot.subjectCode || "Class"}
+                                        </span>
+                                        {slot.posted ? (
+                                          <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-700 mt-0.5">
+                                            <CheckCircle2 className="h-2.5 w-2.5" />
+                                            <span>{slot.presentCount}P / {slot.absentCount}A</span>
+                                          </span>
+                                        ) : (
+                                          <span className="text-[9px] text-slate-400 font-normal mt-0.5">
+                                            Pending
+                                          </span>
+                                        )}
+                                      </div>
+                                    </th>
+                                  ))
+                                )}
+
+                                {/* Summary Columns (Sticky Right) */}
+                                <th className="sticky right-[145px] z-20 w-[70px] min-w-[70px] px-2.5 py-2 text-center bg-emerald-50 text-emerald-900 border-l border-slate-200 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
+                                  Present
+                                </th>
+                                <th className="sticky right-[75px] z-20 w-[70px] min-w-[70px] px-2.5 py-2 text-center bg-rose-50 text-rose-900 border-l border-slate-200">
+                                  Absent
+                                </th>
+                                <th className="sticky right-0 z-20 w-[75px] min-w-[75px] px-2.5 py-2 text-center bg-slate-100 border-l border-slate-200">
+                                  {showDateColumns ? "Range %" : "Day %"}
+                                </th>
+                              </tr>
+                            </thead>
 
                       <tbody className="divide-y divide-slate-200 bg-white">
                         {filteredDailyStudents.length === 0 ? (
                           <tr>
                             <td
-                              colSpan={6 + dailyData.slots.length}
+                              colSpan={6 + (showDateColumns ? dateGroups.length : displayedSlots.length)}
                               className="px-4 py-8 text-center text-slate-400 font-medium"
                             >
                               No students found matching current filters.
@@ -2961,6 +2779,28 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                               student.pinNo && student.pinNo.trim()
                                 ? student.pinNo.trim()
                                 : student.admissionNo;
+
+                            let rowPresent = student.totalPresent;
+                            let rowAbsent = student.totalAbsent;
+                            let rowPct = student.percentage;
+                            if (activeDayGroup) {
+                              let p = 0;
+                              let a = 0;
+                              let c = 0;
+                              for (const s of displayedSlots) {
+                                const st = student.slots[s.sessionId]?.status;
+                                if (st === "present" || st === "od") {
+                                  p += 1;
+                                  c += 1;
+                                } else if (st === "absent") {
+                                  a += 1;
+                                  c += 1;
+                                }
+                              }
+                              rowPresent = p;
+                              rowAbsent = a;
+                              rowPct = c > 0 ? Math.round((p / c) * 1000) / 10 : null;
+                            }
 
                             return (
                               <tr key={student.id} className="hover:bg-slate-50/80 transition-colors">
@@ -3003,65 +2843,109 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                                   </div>
                                 </td>
 
-                                {/* Day Timetable Slots */}
-                                {dailyData.slots.map((slot) => {
-                                  const slotStatus =
-                                    student.slots[slot.sessionId]?.status || "pending";
+                                {showDateColumns ? (
+                                  dateGroups.map((dg) => {
+                                    let p = 0;
+                                    let a = 0;
+                                    let conducted = 0;
+                                    for (const s of dg.slots) {
+                                      const st = student.slots[s.sessionId]?.status;
+                                      if (st === "present" || st === "od") {
+                                        p += 1;
+                                        conducted += 1;
+                                      } else if (st === "absent") {
+                                        a += 1;
+                                        conducted += 1;
+                                      }
+                                    }
+                                    return (
+                                      <td
+                                        key={dg.date}
+                                        onClick={() => setSelectedSheetDate(dg.date)}
+                                        className="px-2 py-1.5 text-center border-l border-slate-100 cursor-pointer hover:bg-indigo-50/40"
+                                        title={`Click to view period details for ${formatDdMmYyyy(dg.date)}`}
+                                      >
+                                        {conducted === 0 ? (
+                                          <span className="inline-flex items-center justify-center w-6 h-6 rounded text-xs text-slate-300 font-bold bg-slate-50 border border-slate-200">
+                                            –
+                                          </span>
+                                        ) : (
+                                          <span
+                                            className={cn(
+                                              "inline-flex items-center justify-center rounded px-1.5 py-0.5 text-[10.5px] font-bold border",
+                                              a === 0
+                                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                                : p === 0
+                                                  ? "bg-rose-50 text-rose-800 border-rose-200"
+                                                  : "bg-amber-50 text-amber-800 border-amber-200",
+                                            )}
+                                          >
+                                            {p}P / {a}A
+                                          </span>
+                                        )}
+                                      </td>
+                                    );
+                                  })
+                                ) : (
+                                  displayedSlots.map((slot) => {
+                                    const slotStatus =
+                                      student.slots[slot.sessionId]?.status || "pending";
 
-                                  return (
-                                    <td
-                                      key={slot.sessionId}
-                                      className="px-2 py-1.5 text-center border-l border-slate-100"
-                                    >
-                                      {slotStatus === "present" ? (
-                                        <span className="inline-flex items-center justify-center w-6 h-6 rounded font-bold text-xs bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                          P
-                                        </span>
-                                      ) : slotStatus === "absent" ? (
-                                        <span className="inline-flex items-center justify-center w-6 h-6 rounded font-bold text-xs bg-rose-100 text-rose-800 border border-rose-300">
-                                          A
-                                        </span>
-                                      ) : slotStatus === "od" ? (
-                                        <span className="inline-flex items-center justify-center w-6 h-6 rounded font-bold text-[10px] bg-purple-100 text-purple-800 border border-purple-300">
-                                          OD
-                                        </span>
-                                      ) : slotStatus === "leave" ? (
-                                        <span className="inline-flex items-center justify-center w-6 h-6 rounded font-bold text-xs bg-sky-100 text-sky-800 border border-sky-300">
-                                          L
-                                        </span>
-                                      ) : (
-                                        <span className="inline-flex items-center justify-center w-6 h-6 rounded text-xs text-slate-300 font-bold bg-slate-50 border border-slate-200">
-                                          –
-                                        </span>
-                                      )}
-                                    </td>
-                                  );
-                                })}
+                                    return (
+                                      <td
+                                        key={slot.sessionId}
+                                        className="px-2 py-1.5 text-center border-l border-slate-100"
+                                      >
+                                        {slotStatus === "present" ? (
+                                          <span className="inline-flex items-center justify-center w-6 h-6 rounded font-bold text-xs bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                            P
+                                          </span>
+                                        ) : slotStatus === "absent" ? (
+                                          <span className="inline-flex items-center justify-center w-6 h-6 rounded font-bold text-xs bg-rose-100 text-rose-800 border border-rose-300">
+                                            A
+                                          </span>
+                                        ) : slotStatus === "od" ? (
+                                          <span className="inline-flex items-center justify-center w-6 h-6 rounded font-bold text-[10px] bg-purple-100 text-purple-800 border border-purple-300">
+                                            OD
+                                          </span>
+                                        ) : slotStatus === "leave" ? (
+                                          <span className="inline-flex items-center justify-center w-6 h-6 rounded font-bold text-xs bg-sky-100 text-sky-800 border border-sky-300">
+                                            L
+                                          </span>
+                                        ) : (
+                                          <span className="inline-flex items-center justify-center w-6 h-6 rounded text-xs text-slate-300 font-bold bg-slate-50 border border-slate-200">
+                                            –
+                                          </span>
+                                        )}
+                                      </td>
+                                    );
+                                  })
+                                )}
 
-                                {/* Total Present */}
-                                <td className="px-2.5 py-1.5 text-center font-bold text-emerald-700 bg-emerald-50/20 border-l border-slate-100 text-xs">
-                                  {student.totalPresent}
+                                {/* Total Present (Sticky Right) */}
+                                <td className="sticky right-[145px] z-10 w-[70px] min-w-[70px] px-2.5 py-1.5 text-center font-bold text-emerald-700 bg-emerald-50 border-l border-slate-200 text-xs shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
+                                  {rowPresent}
                                 </td>
 
-                                {/* Total Absent */}
-                                <td className="px-2.5 py-1.5 text-center font-bold text-rose-700 bg-rose-50/20 border-l border-slate-100 text-xs">
-                                  {student.totalAbsent}
+                                {/* Total Absent (Sticky Right) */}
+                                <td className="sticky right-[75px] z-10 w-[70px] min-w-[70px] px-2.5 py-1.5 text-center font-bold text-rose-700 bg-rose-50 border-l border-slate-100 text-xs">
+                                  {rowAbsent}
                                 </td>
 
-                                {/* Day % */}
-                                <td className="px-2.5 py-1.5 text-center border-l border-slate-100">
-                                  {student.percentage !== null ? (
+                                {/* Day % / Range % (Sticky Right) */}
+                                <td className="sticky right-0 z-10 w-[75px] min-w-[75px] px-2.5 py-1.5 text-center bg-white border-l border-slate-100">
+                                  {rowPct !== null ? (
                                     <span
                                       className={cn(
                                         "inline-flex items-center px-1.5 py-0.2 rounded text-[10px] font-bold",
-                                        student.percentage >= 75
+                                        rowPct >= 75
                                           ? "bg-emerald-100 text-emerald-800"
-                                          : student.percentage >= 65
+                                          : rowPct >= 65
                                             ? "bg-amber-100 text-amber-800"
                                             : "bg-rose-100 text-rose-800",
                                       )}
                                     >
-                                      {student.percentage}%
+                                      {rowPct}%
                                     </span>
                                   ) : (
                                     <span className="text-slate-400 font-medium text-xs">—</span>
@@ -3074,6 +2958,9 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                       </tbody>
                     </table>
                   </div>
+                      </>
+                    );
+                  })()}
                 </div>
               )
             ) : (
