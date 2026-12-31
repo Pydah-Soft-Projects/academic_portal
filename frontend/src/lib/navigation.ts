@@ -204,9 +204,15 @@ export const NAV_GROUPS: NavGroup[] = [
         permissions: ["attendance.view", "attendance.post"],
       },
       {
-        label: "Attendance Analytics",
+        label: "Student Attendance",
         href: "/attendance-analytics",
         icon: LineChart,
+        permissions: ["attendance_analytics.view", "attendance.view"],
+      },
+      {
+        label: "Subject Wise Attendance",
+        href: "/attendance-analytics/subject-wise",
+        icon: BookOpen,
         permissions: ["attendance_analytics.view", "attendance.view"],
       },
       {

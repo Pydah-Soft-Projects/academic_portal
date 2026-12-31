@@ -22,6 +22,7 @@ import {
   getMonthlyAttendanceAnalytics,
   getSemesterAttendanceAnalytics,
   getSlotsAttendanceSummary,
+  getSubjectWiseStudentAttendance,
   listAttendanceSessions,
   postAttendance,
   type AttendanceMark,
@@ -373,6 +374,47 @@ attendanceRouter.get(
           batch: str(req.query.batch),
           yearOfStudy: num(req.query.year),
           section: str(req.query.section),
+          studentStatus,
+        }),
+      );
+    } catch (error) {
+      const status = statusFromAuthzError(error);
+      if (status === 401 || status === 403) {
+        res.status(status).json({ message: (error as Error).message || "Forbidden" });
+        return;
+      }
+      next(error);
+    }
+  },
+);
+
+attendanceRouter.get(
+  "/analytics/subject-wise",
+  requirePermission("attendance_analytics.view", "attendance.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const scoped = scopedQuery(req);
+      const studentStatus = str(req.query.studentStatus) || str(req.query.studentType) || "Regular";
+      const rawMode = str(req.query.mode);
+      const mode: "range" | "month" | "semester" =
+        rawMode === "month" || rawMode === "semester" ? rawMode : "range";
+      res.json(
+        await getSubjectWiseStudentAttendance({
+          mode,
+          startDate: str(req.query.startDate),
+          endDate: str(req.query.endDate),
+          month: num(req.query.month),
+          monthYear: num(req.query.monthYear),
+          collegeId: scoped.collegeId,
+          collegeIds: scoped.collegeIds,
+          courseId: num(req.query.courseId),
+          branchId: scoped.branchId,
+          branchIds: scoped.branchIds,
+          batch: str(req.query.batch),
+          yearOfStudy: num(req.query.year),
+          semester: num(req.query.semester),
+          section: str(req.query.section),
+          academicYear: str(req.query.academicYear),
           studentStatus,
         }),
       );

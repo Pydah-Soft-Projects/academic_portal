@@ -1205,7 +1205,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
     <div className="space-y-3 pb-8">
       {!embedded ? (
         <div className="print:hidden">
-          <AcademicFilterBar title="Attendance Analytics Filters" />
+          <AcademicFilterBar title="Student Attendance Filters" />
         </div>
       ) : null}
       {/* Compact Top Header Bar: Title + Tabs + Export */}
@@ -1213,7 +1213,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
         <div className="flex flex-wrap items-center gap-3">
           {!embedded ? (
             <h1 className="hidden print:flex text-base font-bold text-navy-900 tracking-tight items-center gap-2">
-              <span>Attendance Analytics</span>
+              <span>Student Attendance</span>
             </h1>
           ) : null}
 

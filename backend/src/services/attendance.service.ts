@@ -4337,6 +4337,275 @@ export async function getTodaySessionCounts(filters: {
   return analytics.today;
 }
 
+export async function getSubjectWiseStudentAttendance(filters: {
+  mode?: "range" | "month" | "semester";
+  startDate?: string;
+  endDate?: string;
+  month?: number;
+  monthYear?: number;
+  collegeId?: number;
+  collegeIds?: number[];
+  courseId?: number;
+  branchId?: number;
+  branchIds?: number[];
+  batch?: string;
+  yearOfStudy?: number;
+  semester?: number;
+  section?: string;
+  academicYear?: string;
+  studentStatus?: string;
+  studentType?: string;
+}) {
+  const mode = filters.mode === "month" || filters.mode === "semester" ? filters.mode : "range";
+  const now = new Date();
+  let startDate = filters.startDate;
+  let endDate = filters.endDate;
+  let periodLabel = "";
+
+  if (mode === "month") {
+    const y = filters.monthYear && Number.isFinite(filters.monthYear) ? filters.monthYear : now.getFullYear();
+    const m =
+      filters.month && Number.isFinite(filters.month) && filters.month >= 1 && filters.month <= 12
+        ? filters.month
+        : now.getMonth() + 1;
+    startDate = `${y}-${String(m).padStart(2, "0")}-01`;
+    const lastDay = new Date(y, m, 0).getDate();
+    endDate = `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+    const monthNames = [
+      "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December",
+    ];
+    periodLabel = `${monthNames[m - 1]} ${y}`;
+  } else if (mode === "range") {
+    const today = todayIso();
+    startDate = startDate || today;
+    endDate = endDate || startDate;
+    periodLabel = startDate === endDate ? startDate : `${startDate} to ${endDate}`;
+  } else {
+    periodLabel = filters.semester
+      ? `Semester ${filters.semester}${filters.academicYear ? ` (${filters.academicYear})` : ""}`
+      : `Semester Total${filters.academicYear ? ` (${filters.academicYear})` : ""}`;
+  }
+
+  const students = await loadScopeStudents({
+    collegeId: filters.collegeId,
+    collegeIds: filters.collegeIds,
+    courseId: filters.courseId,
+    branchId: filters.branchId,
+    branchIds: filters.branchIds,
+    batch: filters.batch,
+    year: filters.yearOfStudy,
+    semester: filters.semester,
+    section: filters.section,
+    studentStatus: filters.studentStatus,
+    studentType: filters.studentType,
+  });
+
+  const where = ["cs.status <> 'cancelled'", "COALESCE(p.is_sandbox, 0) = 0"];
+  const params: unknown[] = [];
+
+  if (mode !== "semester" && startDate && endDate) {
+    where.push("cs.session_date >= ?", "cs.session_date <= ?");
+    params.push(startDate, endDate);
+  }
+  if (filters.collegeId) {
+    where.push("cs.college_id = ?");
+    params.push(filters.collegeId);
+  } else if (filters.collegeIds?.length) {
+    where.push(`cs.college_id IN (${filters.collegeIds.map(() => "?").join(",")})`);
+    params.push(...filters.collegeIds);
+  }
+  if (filters.courseId) {
+    where.push("p.course_id = ?");
+    params.push(filters.courseId);
+  }
+  if (filters.branchId) {
+    where.push("cs.branch_id = ?");
+    params.push(filters.branchId);
+  } else if (filters.branchIds?.length) {
+    where.push(`cs.branch_id IN (${filters.branchIds.map(() => "?").join(",")})`);
+    params.push(...filters.branchIds);
+  }
+  if (filters.batch) {
+    where.push("p.batch = ?");
+    params.push(filters.batch);
+  }
+  if (filters.yearOfStudy != null) {
+    where.push("p.year_of_study = ?");
+    params.push(filters.yearOfStudy);
+  }
+  if (filters.semester != null) {
+    where.push("p.semester_number = ?");
+    params.push(filters.semester);
+  }
+  if (filters.section) {
+    where.push("cs.section_name = ?");
+    params.push(filters.section);
+  }
+  if (filters.academicYear) {
+    where.push("p.academic_year_label = ?");
+    params.push(filters.academicYear);
+  }
+
+  type StudentSubjectRow = RowDataPacket & {
+    student_db_id: number;
+    subject_name: string;
+    subject_code: string;
+    total_sessions: number;
+    present_count: number;
+    absent_count: number;
+    od_count: number;
+    leave_count: number;
+  };
+
+  type SubjectSummaryRow = RowDataPacket & {
+    subject_name: string;
+    subject_code: string;
+    total_sessions: number;
+  };
+
+  const [studentSubjectRows, subjectSummaryRows] = await Promise.all([
+    queryAcademic<StudentSubjectRow[]>(
+      `
+      SELECT
+        aps.student_db_id,
+        COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General') AS subject_name,
+        MAX(COALESCE(NULLIF(TRIM(cs.subject_code), ''), '')) AS subject_code,
+        COUNT(DISTINCT cs.id) AS total_sessions,
+        SUM(CASE WHEN aps.status IN ('present', 'od') THEN 1 ELSE 0 END) AS present_count,
+        SUM(CASE WHEN aps.status = 'absent' THEN 1 ELSE 0 END) AS absent_count,
+        SUM(CASE WHEN aps.status = 'od' THEN 1 ELSE 0 END) AS od_count,
+        SUM(CASE WHEN aps.status = 'leave' THEN 1 ELSE 0 END) AS leave_count
+      FROM ap_attendance_post_students aps
+      INNER JOIN ap_attendance_posts ap ON ap.id = aps.attendance_post_id
+      INNER JOIN ap_class_sessions cs ON cs.id = ap.class_session_id
+      INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      WHERE ${where.join(" AND ")}
+      GROUP BY aps.student_db_id, COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General')
+      `,
+      params,
+    ),
+    queryAcademic<SubjectSummaryRow[]>(
+      `
+      SELECT
+        COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General') AS subject_name,
+        MAX(COALESCE(NULLIF(TRIM(cs.subject_code), ''), '')) AS subject_code,
+        COUNT(DISTINCT cs.id) AS total_sessions
+      FROM ap_attendance_posts ap
+      INNER JOIN ap_class_sessions cs ON cs.id = ap.class_session_id
+      INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      WHERE ${where.join(" AND ")}
+      GROUP BY COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General')
+      ORDER BY subject_name ASC
+      `,
+      params,
+    ),
+  ]);
+
+  const subjects = subjectSummaryRows.map((row) => ({
+    subjectName: String(row.subject_name || "General"),
+    subjectCode: String(row.subject_code || ""),
+    totalSessions: Number(row.total_sessions || 0),
+  }));
+
+  const rowsByStudent = new Map<number, StudentSubjectRow[]>();
+  for (const r of studentSubjectRows) {
+    const sid = Number(r.student_db_id);
+    const list = rowsByStudent.get(sid) ?? [];
+    list.push(r);
+    rowsByStudent.set(sid, list);
+  }
+
+  let eligibleCount = 0;
+  let condonationCount = 0;
+  let detainedCount = 0;
+
+  const studentItems = students.map((s) => {
+    const subRows = rowsByStudent.get(Number(s.id)) ?? [];
+    const bySubject: Record<
+      string,
+      {
+        total: number;
+        present: number;
+        absent: number;
+        od: number;
+        leave: number;
+        percentage: number;
+      }
+    > = {};
+
+    let overallTotal = 0;
+    let overallPresent = 0;
+    let overallAbsent = 0;
+    let overallOd = 0;
+    let overallLeave = 0;
+
+    for (const sr of subRows) {
+      const name = String(sr.subject_name || "General");
+      const tot = Number(sr.total_sessions || 0);
+      const pr = Number(sr.present_count || 0);
+      const ab = Number(sr.absent_count || 0);
+      const od = Number(sr.od_count || 0);
+      const lv = Number(sr.leave_count || 0);
+      bySubject[name] = {
+        total: tot,
+        present: pr,
+        absent: ab,
+        od,
+        leave: lv,
+        percentage: tot > 0 ? Math.round((pr / tot) * 1000) / 10 : 0,
+      };
+      overallTotal += tot;
+      overallPresent += pr;
+      overallAbsent += ab;
+      overallOd += od;
+      overallLeave += lv;
+    }
+
+    const overallPct =
+      overallTotal > 0 ? Math.round((overallPresent / overallTotal) * 1000) / 10 : 0;
+
+    if (overallTotal > 0) {
+      if (overallPct >= 75) eligibleCount += 1;
+      else if (overallPct >= 65) condonationCount += 1;
+      else detainedCount += 1;
+    }
+
+    return {
+      studentDbId: Number(s.id),
+      admissionNumber: s.admission_number,
+      pinNo: s.pin_no,
+      studentName: s.student_name,
+      section: s.section,
+      bySubject,
+      overall: {
+        total: overallTotal,
+        present: overallPresent,
+        absent: overallAbsent,
+        od: overallOd,
+        leave: overallLeave,
+        percentage: overallPct,
+      },
+    };
+  });
+
+  return {
+    mode,
+    periodLabel,
+    startDate: startDate ?? null,
+    endDate: endDate ?? null,
+    summary: {
+      totalStudents: studentItems.length,
+      totalSubjects: subjects.length,
+      eligibleCount,
+      condonationCount,
+      detainedCount,
+    },
+    subjects,
+    students: studentItems,
+  };
+}
+
 export { todayIso };
 
 

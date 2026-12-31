@@ -168,8 +168,8 @@ export const PERMISSION_PRESENTATION: Record<
   },
   "attendance_analytics.view": {
     key: "attendance_analytics.view",
-    label: "View Attendance Analytics",
-    description: "View attendance analytics and trends.",
+    label: "View Student Attendance",
+    description: "View student attendance and subject-wise reports.",
     kind: "read",
   },
   "attendance.post": {
@@ -494,9 +494,17 @@ export const PERMISSION_MATRIX_MODULES: MatrixModuleDef[] = [
   },
   {
     group: "Academics",
-    label: "Attendance Analytics",
+    label: "Student Attendance",
     href: "/attendance-analytics",
     iconName: "LineChart",
+    sidebarUnlockPermissions: ["attendance_analytics.view", "attendance.view"],
+    permissions: [asDef("attendance_analytics.view")],
+  },
+  {
+    group: "Academics",
+    label: "Subject Wise Attendance",
+    href: "/attendance-analytics/subject-wise",
+    iconName: "BookOpen",
     sidebarUnlockPermissions: ["attendance_analytics.view", "attendance.view"],
     permissions: [asDef("attendance_analytics.view")],
   },

@@ -1,5 +1,9 @@
-﻿import { AttendanceAnalyticsView } from "@/features/attendance-analytics/AttendanceAnalyticsView";
+import { AttendanceAnalyticsView } from "@/features/attendance-analytics/AttendanceAnalyticsView";
 
-export default function AttendanceAnalyticsPage() {
+export const metadata = {
+  title: "Student Attendance | Campo Academic Portal",
+};
+
+export default function StudentAttendancePage() {
   return <AttendanceAnalyticsView />;
 }
