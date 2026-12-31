@@ -2682,13 +2682,13 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                           </div>
                         ) : null}
 
-                        {/* Day Timetable Slots Table */}
-                        <div className="overflow-x-auto">
+                        {/* Day Timetable Slots Table (Fixed-height internal scroll container) */}
+                        <div className="max-h-[calc(100vh-270px)] overflow-auto">
                           <table className="w-full text-left text-xs border-collapse">
-                            <thead>
-                              <tr className="border-b border-slate-200 bg-slate-100/95 text-slate-700 font-semibold text-[11px] uppercase tracking-wider">
-                                <th className="sticky left-0 z-20 bg-slate-100 px-2.5 py-2.5 w-10 text-center">#</th>
-                                <th className="sticky left-10 z-20 bg-slate-100 px-2.5 py-2.5 w-48 min-w-[180px]">
+                            <thead className="sticky top-0 z-30 bg-slate-100 shadow-[0_1px_0_0_rgba(226,232,240,1)]">
+                              <tr className="border-b border-slate-200 bg-slate-100 text-slate-700 font-semibold text-[11px] uppercase tracking-wider">
+                                <th className="sticky left-0 z-40 bg-slate-100 px-2.5 py-2.5 w-10 text-center">#</th>
+                                <th className="sticky left-10 z-40 bg-slate-100 px-2.5 py-2.5 w-48 min-w-[180px]">
                                   Student (Photo & PIN)
                                 </th>
                                 <th className="px-2.5 py-2.5 min-w-[170px]">Student Name</th>
@@ -2751,7 +2751,10 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                                 )}
 
                                 {/* Summary Columns (Sticky Right) */}
-                                <th className="sticky right-[145px] z-20 w-[70px] min-w-[70px] px-2.5 py-2 text-center bg-emerald-50 text-emerald-900 border-l border-slate-200 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
+                                <th className="sticky right-[215px] z-20 w-[70px] min-w-[70px] px-2.5 py-2 text-center bg-slate-100 text-navy-900 border-l border-slate-200 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
+                                  Total
+                                </th>
+                                <th className="sticky right-[145px] z-20 w-[70px] min-w-[70px] px-2.5 py-2 text-center bg-emerald-50 text-emerald-900 border-l border-slate-200">
                                   Present
                                 </th>
                                 <th className="sticky right-[75px] z-20 w-[70px] min-w-[70px] px-2.5 py-2 text-center bg-rose-50 text-rose-900 border-l border-slate-200">
@@ -2767,7 +2770,7 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                         {filteredDailyStudents.length === 0 ? (
                           <tr>
                             <td
-                              colSpan={6 + (showDateColumns ? dateGroups.length : displayedSlots.length)}
+                              colSpan={7 + (showDateColumns ? dateGroups.length : displayedSlots.length)}
                               className="px-4 py-8 text-center text-slate-400 font-medium"
                             >
                               No students found matching current filters.
@@ -2922,8 +2925,13 @@ export function AttendanceAnalyticsView({ embedded = false }: { embedded?: boole
                                   })
                                 )}
 
+                                {/* Total Conducted (Sticky Right) */}
+                                <td className="sticky right-[215px] z-10 w-[70px] min-w-[70px] px-2.5 py-1.5 text-center font-bold text-navy-900 bg-slate-50 border-l border-slate-200 text-xs shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
+                                  {rowPresent + rowAbsent}
+                                </td>
+
                                 {/* Total Present (Sticky Right) */}
-                                <td className="sticky right-[145px] z-10 w-[70px] min-w-[70px] px-2.5 py-1.5 text-center font-bold text-emerald-700 bg-emerald-50 border-l border-slate-200 text-xs shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
+                                <td className="sticky right-[145px] z-10 w-[70px] min-w-[70px] px-2.5 py-1.5 text-center font-bold text-emerald-700 bg-emerald-50 border-l border-slate-200 text-xs">
                                   {rowPresent}
                                 </td>
 

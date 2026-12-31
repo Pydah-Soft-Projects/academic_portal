@@ -263,6 +263,12 @@ export function AcademicFilterBar({
     }
   }, [isTimetablesPage, filters.courseId, masters, setFilters]);
 
+  useEffect(() => {
+    if (isAttendanceAnalytics && filters.semester === "all") {
+      setFilters({ semester: semesterOptionsForCourse[0] ?? 1 });
+    }
+  }, [isAttendanceAnalytics, filters.semester, semesterOptionsForCourse, setFilters]);
+
   const autoYearSemesterFromBatch = false;
   const showYearSemesterFilters = true;
 
@@ -641,7 +647,9 @@ export function AcademicFilterBar({
                         })
                       }
                     >
-                      <option value="all">All Semesters</option>
+                      {!isAttendanceAnalytics ? (
+                        <option value="all">All Semesters</option>
+                      ) : null}
                       {semesterOptionsForCourse.map((semester) => (
                         <option key={semester} value={semester}>
                           Semester {semester}
@@ -945,7 +953,9 @@ export function AcademicFilterBar({
                   })
                 }
               >
-                <option value="all">All Semesters</option>
+                {!isAttendanceAnalytics ? (
+                  <option value="all">All Semesters</option>
+                ) : null}
                 {semesterOptionsForCourse.map((semester) => (
                   <option key={semester} value={semester}>
                     Semester {semester}
