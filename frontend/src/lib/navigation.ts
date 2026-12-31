@@ -178,6 +178,19 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CalendarDays,
         permissions: ["attendance_calendar.view", "semester_dates.view"],
       },
+      {
+        label: "Department Events",
+        href: "/department-events",
+        icon: CalendarDays,
+        permissions: [
+          "dashboard.view",
+          "timetable.view",
+          "my_timetable.view",
+          "attendance_calendar.view",
+          "faculty.view",
+          "lesson_plan.view",
+        ],
+      },
     ],
   },
   {

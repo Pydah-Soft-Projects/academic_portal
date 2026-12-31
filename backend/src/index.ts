@@ -44,6 +44,7 @@ import { staffRouter } from "./routes/staff.route.js";
 import { subjectAttendanceRouter } from "./routes/subject-attendance.route.js";
 import { materialsRouter } from "./routes/materials.route.js";
 import { lessonPlansRouter } from "./routes/lesson-plans.route.js";
+import { departmentEventsRouter } from "./routes/department-events.route.js";
 import { aiRouter } from "./ai/index.js";
 
 const app = express();
@@ -118,6 +119,7 @@ app.use("/api/principal-dashboard", principalDashboardRouter);
 app.use("/api/hod", hodRouter);
 app.use("/api/materials", materialsRouter);
 app.use("/api/lesson-plans", lessonPlansRouter);
+app.use("/api/department-events", departmentEventsRouter);
 
 app.use(
   (
