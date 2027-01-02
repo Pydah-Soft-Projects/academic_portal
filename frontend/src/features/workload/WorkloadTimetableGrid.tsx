@@ -26,6 +26,7 @@ type GridCell =
       branchName: string | null;
       year: number | null;
       semester: number | null;
+      section?: string | null;
       subjectName: string | null;
       entryType: string;
     }
@@ -145,9 +146,11 @@ function formatClassCell(cell: Extract<GridCell, { kind: "class" }>) {
   const branch = cell.branchName?.trim() || "Branch";
   const year = cell.year != null ? `Year ${cell.year}` : null;
   const semester = cell.semester != null ? `Sem ${cell.semester}` : null;
+  const secRaw = cell.section?.trim();
+  const section = secRaw ? (/^sec/i.test(secRaw) ? secRaw : `Sec ${secRaw}`) : null;
   return {
     title: branch,
-    subtitle: [year, semester].filter(Boolean).join(" · "),
+    subtitle: [year, semester, section].filter(Boolean).join(" · "),
   };
 }
 

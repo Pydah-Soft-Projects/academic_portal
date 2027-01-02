@@ -66,6 +66,7 @@ type SessionListRow = RowDataPacket & {
   lesson_plan_topic_id?: number | null;
   lesson_plan_topic_name?: string | null;
   lesson_plan_topic_completion?: string | null;
+  lesson_plan_topic_notes?: string | null;
 };
 
 type StudentRow = RowDataPacket & {
@@ -573,7 +574,8 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
       ap.leave_count,
       ap.lesson_plan_topic_id,
       ap.lesson_plan_topic_name,
-      ap.lesson_plan_topic_completion
+      ap.lesson_plan_topic_completion,
+      ap.lesson_plan_topic_notes
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_timetable_entries te ON te.id = cs.timetable_entry_id
@@ -1016,7 +1018,8 @@ async function loadSessionContext(sessionId: number) {
       ap.leave_count,
       ap.lesson_plan_topic_id,
       ap.lesson_plan_topic_name,
-      ap.lesson_plan_topic_completion
+      ap.lesson_plan_topic_completion,
+      ap.lesson_plan_topic_notes
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_timetable_entries te ON te.id = cs.timetable_entry_id
@@ -1269,7 +1272,8 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
       ap.leave_count,
       ap.lesson_plan_topic_id,
       ap.lesson_plan_topic_name,
-      ap.lesson_plan_topic_completion
+      ap.lesson_plan_topic_completion,
+      ap.lesson_plan_topic_notes
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_timetable_entries te ON te.id = cs.timetable_entry_id
@@ -1298,6 +1302,7 @@ async function ensureAttendanceTopicColumns(): Promise<void> {
         "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_id BIGINT UNSIGNED NULL AFTER edit_reason",
         "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_name VARCHAR(255) NULL AFTER lesson_plan_topic_id",
         "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_completion VARCHAR(32) NULL AFTER lesson_plan_topic_name",
+        "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_notes VARCHAR(500) NULL AFTER lesson_plan_topic_completion",
       ]) {
         try {
           await executeAcademic(ddl);
@@ -1432,9 +1437,10 @@ async function resolveApprovedLessonPlanForSession(row: SessionListRow) {
               lesson_plan_topic_id: number | null;
               lesson_plan_topic_name: string | null;
               lesson_plan_topic_completion: string | null;
+              lesson_plan_topic_notes: string | null;
             })[]
           >(
-            `SELECT lesson_plan_topic_id, lesson_plan_topic_name, lesson_plan_topic_completion FROM ap_attendance_posts WHERE id = ? LIMIT 1`,
+            `SELECT lesson_plan_topic_id, lesson_plan_topic_name, lesson_plan_topic_completion, lesson_plan_topic_notes FROM ap_attendance_posts WHERE id = ? LIMIT 1`,
             [row.post_id],
           )
         : Promise.resolve([]),
@@ -1490,6 +1496,7 @@ async function resolveApprovedLessonPlanForSession(row: SessionListRow) {
             topicId: saved.lesson_plan_topic_id ? Number(saved.lesson_plan_topic_id) : null,
             topicName: saved.lesson_plan_topic_name ?? null,
             completion: saved.lesson_plan_topic_completion ?? null,
+            notes: saved.lesson_plan_topic_notes ?? null,
           }
         : null;
 
@@ -1745,6 +1752,7 @@ export async function postAttendance(
     lessonPlanTopicId?: number | null;
     lessonPlanTopicName?: string | null;
     lessonPlanTopicCompletion?: string | null;
+    lessonPlanTopicNotes?: string | null;
     /** Authenticated Academic Portal user id. Falls back to system user only when omitted (jobs). */
     postedByUserId?: number | null;
     /** When set, only the assigned faculty may post this session. */
@@ -1893,6 +1901,7 @@ export async function postAttendance(
         : null;
       const topicName = input.lessonPlanTopicName?.trim() || null;
       const topicCompletion = input.lessonPlanTopicCompletion?.trim() || null;
+      const topicNotes = input.lessonPlanTopicNotes?.trim() || null;
 
       if (!id) {
         const [insertResult] = await conn.execute(
@@ -1900,10 +1909,10 @@ export async function postAttendance(
           INSERT INTO ap_attendance_posts
             (class_session_id, posted_by_user_id, posted_by_staff_link_id, posted_at,
              present_count, absent_count, od_count, leave_count, is_locked,
-             lesson_plan_topic_id, lesson_plan_topic_name, lesson_plan_topic_completion)
-          VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, 1, ?, ?, ?)
+             lesson_plan_topic_id, lesson_plan_topic_name, lesson_plan_topic_completion, lesson_plan_topic_notes)
+          VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, 1, ?, ?, ?, ?)
           `,
-          [Number(sib.id), posterUserId, staffLinkId, present, absent, od, leave, topicId, topicName, topicCompletion],
+          [Number(sib.id), posterUserId, staffLinkId, present, absent, od, leave, topicId, topicName, topicCompletion, topicNotes],
         );
         id = Number((insertResult as { insertId: number }).insertId);
       } else {
@@ -1915,10 +1924,11 @@ export async function postAttendance(
               posted_by_staff_link_id = ?,
               lesson_plan_topic_id = COALESCE(?, lesson_plan_topic_id),
               lesson_plan_topic_name = COALESCE(?, lesson_plan_topic_name),
-              lesson_plan_topic_completion = COALESCE(?, lesson_plan_topic_completion)
+              lesson_plan_topic_completion = COALESCE(?, lesson_plan_topic_completion),
+              lesson_plan_topic_notes = COALESCE(?, lesson_plan_topic_notes)
           WHERE id = ?
           `,
-          [present, absent, od, leave, effectiveEditReason, posterUserId, staffLinkId, topicId, topicName, topicCompletion, id],
+          [present, absent, od, leave, effectiveEditReason, posterUserId, staffLinkId, topicId, topicName, topicCompletion, topicNotes, id],
         );
         await conn.execute(
           `DELETE FROM ap_attendance_post_students WHERE attendance_post_id = ?`,
@@ -2917,7 +2927,8 @@ export async function getDailyAttendanceAnalytics(filters: {
       ap.leave_count,
       ap.lesson_plan_topic_id,
       ap.lesson_plan_topic_name,
-      ap.lesson_plan_topic_completion
+      ap.lesson_plan_topic_completion,
+      ap.lesson_plan_topic_notes
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_staff_link sl ON sl.id = cs.faculty_staff_link_id
@@ -3349,7 +3360,8 @@ export async function getWeeklyAttendanceAnalytics(filters: {
       ap.leave_count,
       ap.lesson_plan_topic_id,
       ap.lesson_plan_topic_name,
-      ap.lesson_plan_topic_completion
+      ap.lesson_plan_topic_completion,
+      ap.lesson_plan_topic_notes
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_staff_link sl ON sl.id = cs.faculty_staff_link_id
@@ -4451,7 +4463,8 @@ export async function getSlotsAttendanceSummary(filters: {
       ap.leave_count,
       ap.lesson_plan_topic_id,
       ap.lesson_plan_topic_name,
-      ap.lesson_plan_topic_completion
+      ap.lesson_plan_topic_completion,
+      ap.lesson_plan_topic_notes
     FROM ap_class_sessions cs
     JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
@@ -5067,6 +5080,7 @@ export async function updateAttendanceSessionTopic(
     lessonPlanTopicId?: number | null;
     lessonPlanTopicName?: string | null;
     lessonPlanTopicCompletion?: string | null;
+    lessonPlanTopicNotes?: string | null;
     requiredFacultyStaffLinkId?: number | null;
   },
 ) {
@@ -5103,16 +5117,21 @@ export async function updateAttendanceSessionTopic(
       : null;
   const topicName = input.lessonPlanTopicName?.trim() || null;
   const topicCompletion = input.lessonPlanTopicCompletion?.trim() || null;
+  const topicNotes =
+    topicCompletion === "partial" || topicCompletion === "50_completed"
+      ? input.lessonPlanTopicNotes?.trim() || null
+      : null;
 
   await executeAcademic(
     `
     UPDATE ap_attendance_posts
     SET lesson_plan_topic_id = ?,
         lesson_plan_topic_name = ?,
-        lesson_plan_topic_completion = ?
+        lesson_plan_topic_completion = ?,
+        lesson_plan_topic_notes = ?
     WHERE id IN (${postIds.map(() => "?").join(",")})
     `,
-    [topicId, topicName, topicCompletion, ...postIds],
+    [topicId, topicName, topicCompletion, topicNotes, ...postIds],
   );
 
   return {
@@ -5121,6 +5140,7 @@ export async function updateAttendanceSessionTopic(
     lessonPlanTopicId: topicId,
     lessonPlanTopicName: topicName,
     lessonPlanTopicCompletion: topicCompletion,
+    lessonPlanTopicNotes: topicNotes,
   };
 }
 

@@ -82,6 +82,7 @@ type Payload = {
       topicId: number | null;
       topicName: string | null;
       completion?: string | null;
+      notes?: string | null;
     } | null;
     topics: Array<{
       id: number;
@@ -186,12 +187,14 @@ export function AttendancePostSessionView() {
   const [selectedTopicId, setSelectedTopicId] = useState<number | "">("");
   const [selectedTopicCompletion, setSelectedTopicCompletion] =
     useState<TopicCompletion>("full_completed");
+  const [selectedTopicNotes, setSelectedTopicNotes] = useState<string>("");
   const [topicUpdating, setTopicUpdating] = useState(false);
   const [showTopicModal, setShowTopicModal] = useState(false);
   const [modalUnitNumber, setModalUnitNumber] = useState<number>(1);
   const [modalTopicId, setModalTopicId] = useState<number | "">("");
   const [modalTopicCompletion, setModalTopicCompletion] =
     useState<TopicCompletion>("full_completed");
+  const [modalTopicNotes, setModalTopicNotes] = useState<string>("");
 
   useEffect(() => {
     let cancelled = false;
@@ -249,8 +252,10 @@ export function AttendancePostSessionView() {
             const initialCompletion =
               (data.lessonPlan.savedTopic?.completion as TopicCompletion | undefined) ??
               "full_completed";
+            const initialNotes = data.lessonPlan.savedTopic?.notes ?? "";
             setSelectedTopicId(initialTopicId);
             setSelectedTopicCompletion(initialCompletion);
+            setSelectedTopicNotes(initialNotes);
             if (searchParams.get("selectTopic") === "1") {
               const currentTopic = data.lessonPlan.topics.find(
                 (t) => t.id === Number(initialTopicId),
@@ -260,6 +265,7 @@ export function AttendancePostSessionView() {
               );
               setModalTopicId(initialTopicId);
               setModalTopicCompletion(initialCompletion);
+              setModalTopicNotes(initialNotes);
               setShowTopicModal(true);
             }
           } else {
@@ -413,6 +419,11 @@ export function AttendancePostSessionView() {
             lessonPlanTopicId: chosenTopic ? chosenTopic.id : null,
             lessonPlanTopicName: chosenTopic ? chosenTopic.topicName : null,
             lessonPlanTopicCompletion: chosenTopic ? selectedTopicCompletion : null,
+            lessonPlanTopicNotes:
+              chosenTopic &&
+              (selectedTopicCompletion === "partial" || selectedTopicCompletion === "50_completed")
+                ? selectedTopicNotes.trim() || null
+                : null,
             students: students.map((s) => ({
               studentDbId: s.studentDbId,
               admissionNumber: s.admissionNo,
@@ -475,19 +486,26 @@ export function AttendancePostSessionView() {
     setModalUnitNumber(
       currentTopic?.unitNumber ?? lp.suggestedTopic?.unitNumber ?? lessonPlanUnits[0]?.unitNumber ?? 1,
     );
+    const compInit =
+      (lp.savedTopic?.completion as TopicCompletion | undefined) ?? selectedTopicCompletion;
+    const notesInit = lp.savedTopic?.notes ?? selectedTopicNotes;
     setModalTopicId(currentId);
-    setModalTopicCompletion(
-      (lp.savedTopic?.completion as TopicCompletion | undefined) ?? selectedTopicCompletion,
-    );
+    setModalTopicCompletion(compInit);
+    setModalTopicNotes(notesInit);
     setShowTopicModal(true);
   }
 
   async function handleUpdateTopicOnly(
     topicIdOverride?: number | "",
     completionOverride?: TopicCompletion,
+    notesOverride?: string,
   ) {
     const targetId = topicIdOverride ?? selectedTopicId;
     const targetCompletion = completionOverride ?? selectedTopicCompletion;
+    const targetNotes =
+      targetCompletion === "partial" || targetCompletion === "50_completed"
+        ? (notesOverride ?? selectedTopicNotes).trim() || null
+        : null;
     if (!payload?.lessonPlan || !targetId) return;
     const chosenTopic = payload.lessonPlan.topics.find(
       (t) => t.id === Number(targetId),
@@ -506,6 +524,7 @@ export function AttendancePostSessionView() {
             lessonPlanTopicId: chosenTopic.id,
             lessonPlanTopicName: chosenTopic.topicName,
             lessonPlanTopicCompletion: targetCompletion,
+            lessonPlanTopicNotes: targetNotes,
           }),
         },
       );
@@ -519,6 +538,7 @@ export function AttendancePostSessionView() {
       }
       setSelectedTopicId(chosenTopic.id);
       setSelectedTopicCompletion(targetCompletion);
+      setSelectedTopicNotes(targetNotes ?? "");
       setPayload((prev) =>
         prev && prev.lessonPlan
           ? {
@@ -529,6 +549,7 @@ export function AttendancePostSessionView() {
                   topicId: chosenTopic.id,
                   topicName: chosenTopic.topicName,
                   completion: targetCompletion,
+                  notes: targetNotes,
                 },
               },
             }
@@ -873,7 +894,7 @@ export function AttendancePostSessionView() {
                             {activeTopic.unitNumber} ·{" "}
                             <strong>{activeTopic.topicName}</strong>{" "}
                             <span className="text-indigo-700">
-                              ({activeTopic.slotsCount} {activeTopic.slotsCount === 1 ? "slot" : "slots"})
+                              ({activeTopic.slotsCount} {activeTopic.slotsCount === 1 ? "hour" : "hours"})
                             </span>
                           </span>
                           {compLabel ? (
@@ -1355,7 +1376,7 @@ export function AttendancePostSessionView() {
                         </div>
                       </div>
                       <span className="shrink-0 text-[10px] font-semibold text-slate-500">
-                        {t.slotsCount} {t.slotsCount === 1 ? "slot" : "slots"}
+                        {t.slotsCount} {t.slotsCount === 1 ? "hour" : "hours"}
                       </span>
                     </button>
                   );
@@ -1387,6 +1408,20 @@ export function AttendancePostSessionView() {
                   );
                 })}
               </div>
+              {modalTopicCompletion === "partial" || modalTopicCompletion === "50_completed" ? (
+                <div className="pt-1.5">
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                    What was covered? / Remarks
+                  </label>
+                  <input
+                    type="text"
+                    value={modalTopicNotes}
+                    onChange={(e) => setModalTopicNotes(e.target.value)}
+                    placeholder="Enter subtopics covered or remarks..."
+                    className="h-9 w-full rounded-lg border border-border bg-white px-3 text-xs text-slate-800 outline-none focus:border-navy-800"
+                  />
+                </div>
+              ) : null}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -1401,7 +1436,9 @@ export function AttendancePostSessionView() {
                 <Button
                   size="sm"
                   disabled={topicUpdating || !modalTopicId}
-                  onClick={() => void handleUpdateTopicOnly(modalTopicId, modalTopicCompletion)}
+                  onClick={() =>
+                    void handleUpdateTopicOnly(modalTopicId, modalTopicCompletion, modalTopicNotes)
+                  }
                 >
                   {topicUpdating ? "Updating..." : "Update Topic"}
                 </Button>
@@ -1412,6 +1449,11 @@ export function AttendancePostSessionView() {
                   onClick={() => {
                     setSelectedTopicId(modalTopicId);
                     setSelectedTopicCompletion(modalTopicCompletion);
+                    setSelectedTopicNotes(
+                      modalTopicCompletion === "partial" || modalTopicCompletion === "50_completed"
+                        ? modalTopicNotes
+                        : "",
+                    );
                     setShowTopicModal(false);
                   }}
                 >
