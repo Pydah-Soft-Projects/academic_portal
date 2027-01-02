@@ -603,8 +603,6 @@ export function LessonPlanningView() {
       const shouldFetchMyData = !canViewOversight || viewTab === "my";
       const dashParams = new URLSearchParams();
       if (filters.date) dashParams.set("date", filters.date);
-      if (currentAY) dashParams.set("academicYear", currentAY);
-      if (selectedSemester !== "all") dashParams.set("semester", String(selectedSemester));
 
       const planParams = new URLSearchParams();
       if (currentAY) planParams.set("academicYear", currentAY);
@@ -701,26 +699,6 @@ export function LessonPlanningView() {
 
   const filteredSubjects = useMemo(() => {
     return subjects.filter((sub) => {
-      if (selectedYear !== "all" && sub.yearOfStudy !== selectedYear) {
-        return false;
-      }
-      if (selectedSemester !== "all" && sub.semesterNumber !== selectedSemester) {
-        return false;
-      }
-      if (selectedBranchId !== "all" && sub.branchId !== selectedBranchId) {
-        return false;
-      }
-      if (selectedSection !== "all" && (sub.sectionName ?? "") !== selectedSection) {
-        return false;
-      }
-      const branchMeta = branchById.get(sub.branchId);
-      const courseMeta = branchMeta ? courseById.get(branchMeta.courseId) : undefined;
-      if (selectedCourseId !== "all" && branchMeta?.courseId !== selectedCourseId) {
-        return false;
-      }
-      if (selectedCollegeId !== "all" && courseMeta?.collegeId !== selectedCollegeId) {
-        return false;
-      }
       const isLab = isSubjectLab(sub);
       if (typeFilter === "theory" && isLab) return false;
       if (typeFilter === "lab" && !isLab) return false;
@@ -731,19 +709,7 @@ export function LessonPlanningView() {
       }
       return true;
     });
-  }, [
-    subjects,
-    selectedYear,
-    selectedSemester,
-    selectedBranchId,
-    selectedSection,
-    selectedCourseId,
-    selectedCollegeId,
-    branchById,
-    courseById,
-    typeFilter,
-    search,
-  ]);
+  }, [subjects, typeFilter, search]);
 
   const filteredOverviewItems = useMemo(() => {
     const items = overview?.items ?? [];
@@ -1287,6 +1253,33 @@ export function LessonPlanningView() {
                 <ArrowLeft className="mr-1.5 h-4 w-4" />
                 Back to Subjects
               </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  printLessonPlan({
+                    collegeName:
+                      masters?.colleges?.find((c) => c.id === selectedCollegeId)?.name ?? null,
+                    departmentName: selectedSubject.branchName || faculty?.department || null,
+                    facultyName: targetFaculty?.name || faculty?.name || "Faculty",
+                    subjectName: selectedSubject.subjectName,
+                    subjectCode: selectedSubject.subjectCode,
+                    yearOfStudy: selectedSubject.yearOfStudy,
+                    semesterNumber: selectedSubject.semesterNumber,
+                    sectionName: selectedSubject.sectionName,
+                    batch: selectedSubject.batch,
+                    academicYear: selectedSubject.academicYear || selectedAcademicYear || "2026-2027",
+                    planType,
+                    weeklyPeriods: selectedSubject.weeklyPeriods,
+                    timetableActualSlots: selectedSubject.timetableActualSlots,
+                    totalSlots: totals.slotCount,
+                    units,
+                  })
+                }
+              >
+                <Printer className="mr-1.5 h-4 w-4" />
+                Print
+              </Button>
               {!isLockedForEdit ? (
                 <>
                   <Button
@@ -1309,33 +1302,6 @@ export function LessonPlanningView() {
                       {deleting ? "Deleting..." : "Delete"}
                     </Button>
                   ) : null}
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() =>
-                      printLessonPlan({
-                        collegeName:
-                          masters?.colleges?.find((c) => c.id === selectedCollegeId)?.name ?? null,
-                        departmentName: selectedSubject.branchName || faculty?.department || null,
-                        facultyName: targetFaculty?.name || faculty?.name || "Faculty",
-                        subjectName: selectedSubject.subjectName,
-                        subjectCode: selectedSubject.subjectCode,
-                        yearOfStudy: selectedSubject.yearOfStudy,
-                        semesterNumber: selectedSubject.semesterNumber,
-                        sectionName: selectedSubject.sectionName,
-                        batch: selectedSubject.batch,
-                        academicYear: selectedSubject.academicYear || selectedAcademicYear || "2026-2027",
-                        planType,
-                        weeklyPeriods: selectedSubject.weeklyPeriods,
-                        timetableActualSlots: selectedSubject.timetableActualSlots,
-                        totalSlots: totals.slotCount,
-                        units,
-                      })
-                    }
-                  >
-                    <Printer className="mr-1.5 h-4 w-4" />
-                    Print
-                  </Button>
                   <Button
                     variant="secondary"
                     size="sm"
@@ -1558,7 +1524,7 @@ export function LessonPlanningView() {
         ) : null}
 
         {/* ==================== UNITS MODE ==================== */}
-        <div className={cn(isLockedForEdit && "pointer-events-none opacity-80")}>
+        <div>
         {planType === "units" ? (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             {/* Left: 5 Units Selector */}
@@ -1567,14 +1533,16 @@ export function LessonPlanningView() {
                 <h3 className="text-sm font-semibold text-navy-900">
                   Select Unit ({units.length})
                 </h3>
-                <button
-                  type="button"
-                  onClick={handleAddUnit}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Unit
-                </button>
+                {!isLockedForEdit ? (
+                  <button
+                    type="button"
+                    onClick={handleAddUnit}
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Add Unit
+                  </button>
+                ) : null}
               </div>
               <div className="space-y-1.5">
                 {units.map((u, idx) => {
@@ -1635,8 +1603,10 @@ export function LessonPlanningView() {
                       </label>
                       <input
                         type="text"
+                        readOnly={isLockedForEdit}
                         value={activeUnit.unitTitle}
                         onChange={(e) => {
+                          if (isLockedForEdit) return;
                           const val = e.target.value;
                           setUnits((prev) =>
                             prev.map((u, idx) =>
@@ -1645,7 +1615,7 @@ export function LessonPlanningView() {
                           );
                         }}
                         placeholder={`Unit ${activeUnit.unitNumber}`}
-                        className="h-9 w-full rounded-md border border-border-strong bg-white px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+                        className="h-9 w-full rounded-md border border-border-strong bg-white px-3 text-sm text-text-main read-only:bg-slate-50 focus:border-primary focus:outline-none"
                       />
                     </div>
 
@@ -1658,25 +1628,29 @@ export function LessonPlanningView() {
                           type="number"
                           min={0}
                           max={100}
+                          readOnly={isLockedForEdit}
                           value={activeUnit.topics.length}
-                          onChange={(e) =>
-                            handleActiveUnitTopicCountChange(Number(e.target.value))
-                          }
+                          onChange={(e) => {
+                            if (isLockedForEdit) return;
+                            handleActiveUnitTopicCountChange(Number(e.target.value));
+                          }}
                           placeholder="e.g. 5"
-                          className="h-9 w-full rounded-md border border-border-strong bg-white px-3 text-sm font-semibold text-navy-900 focus:border-primary focus:outline-none"
+                          className="h-9 w-full rounded-md border border-border-strong bg-white px-3 text-sm font-semibold text-navy-900 read-only:bg-slate-50 focus:border-primary focus:outline-none"
                         />
-                        <div className="flex shrink-0 items-center gap-1">
-                          {[3, 5, 8].map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              onClick={() => handleActiveUnitTopicCountChange(preset)}
-                              className="h-9 rounded border border-border bg-slate-50 px-2.5 text-xs font-semibold text-text-sub hover:border-primary hover:text-primary"
-                            >
-                              {preset}
-                            </button>
-                          ))}
-                        </div>
+                        {!isLockedForEdit ? (
+                          <div className="flex shrink-0 items-center gap-1">
+                            {[3, 5, 8].map((preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() => handleActiveUnitTopicCountChange(preset)}
+                                className="h-9 rounded border border-border bg-slate-50 px-2.5 text-xs font-semibold text-text-sub hover:border-primary hover:text-primary"
+                              >
+                                {preset}
+                              </button>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   </div>
@@ -1715,17 +1689,19 @@ export function LessonPlanningView() {
                           <div className="col-span-6 sm:col-span-7">
                             <input
                               type="text"
+                              readOnly={isLockedForEdit}
                               value={topic.topicName}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                if (isLockedForEdit) return;
                                 handleTopicFieldChange(
                                   activeUnitIdx,
                                   tIdx,
                                   "topicName",
                                   e.target.value,
-                                )
-                              }
+                                );
+                              }}
                               placeholder={`Enter topic ${tIdx + 1} name...`}
-                              className="h-9 w-full rounded-md border border-border-strong bg-white px-3 text-sm text-text-main focus:border-primary focus:outline-none"
+                              className="h-9 w-full rounded-md border border-border-strong bg-white px-3 text-sm text-text-main read-only:bg-slate-50 focus:border-primary focus:outline-none"
                             />
                           </div>
                           <div className="col-span-3 sm:col-span-2">
@@ -1733,42 +1709,48 @@ export function LessonPlanningView() {
                               type="number"
                               min={0.5}
                               step={0.5}
+                              readOnly={isLockedForEdit}
                               value={topic.slotsCount}
-                              onChange={(e) =>
+                              onChange={(e) => {
+                                if (isLockedForEdit) return;
                                 handleTopicFieldChange(
                                   activeUnitIdx,
                                   tIdx,
                                   "slotsCount",
                                   e.target.value,
-                                )
-                              }
+                                );
+                              }}
                               aria-label={`Slots for topic ${tIdx + 1}`}
-                              className="h-9 w-full rounded-md border border-border-strong bg-white px-2.5 text-sm font-medium text-navy-900 focus:border-primary focus:outline-none"
+                              className="h-9 w-full rounded-md border border-border-strong bg-white px-2.5 text-sm font-medium text-navy-900 read-only:bg-slate-50 focus:border-primary focus:outline-none"
                             />
                           </div>
                           <div className="col-span-1 flex justify-end">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveTopicSlot(activeUnitIdx, tIdx)}
-                              title="Remove topic"
-                              className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            {!isLockedForEdit ? (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveTopicSlot(activeUnitIdx, tIdx)}
+                                title="Remove topic"
+                                className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            ) : null}
                           </div>
                         </div>
                       ))}
 
-                      <div className="pt-1">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => handleAddTopicSlot(activeUnitIdx)}
-                        >
-                          <Plus className="mr-1.5 h-3.5 w-3.5" />
-                          Add Topic Slot
-                        </Button>
-                      </div>
+                      {!isLockedForEdit ? (
+                        <div className="pt-1">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => handleAddTopicSlot(activeUnitIdx)}
+                          >
+                            <Plus className="mr-1.5 h-3.5 w-3.5" />
+                            Add Topic Slot
+                          </Button>
+                        </div>
+                      ) : null}
                     </div>
                   )}
 
@@ -2317,7 +2299,8 @@ export function LessonPlanningView() {
           </div>
         </div>
 
-        {/* Academic Year, College, Course, Branch, Year, Semester & Section Filters (Validated via Academic Year, No Batch Validation) */}
+        {/* Academic Year, College, Course, Branch, Year, Semester & Section Filters (Only shown in Oversight tab) */}
+        {viewTab === "oversight" && canViewOversight ? (
         <div className="mt-3 grid grid-cols-1 gap-2.5 border-t border-border pt-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
           <div>
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-text-sub">
@@ -2479,6 +2462,7 @@ export function LessonPlanningView() {
             </select>
           </div>
         </div>
+        ) : null}
       </Card>
 
       {error ? (

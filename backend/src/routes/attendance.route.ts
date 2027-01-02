@@ -25,6 +25,7 @@ import {
   getSubjectWiseStudentAttendance,
   listAttendanceSessions,
   postAttendance,
+  updateAttendanceSessionTopic,
   type AttendanceMark,
 } from "../services/attendance.service.js";
 import { getClassSessionById } from "../services/class-sessions.service.js";
@@ -540,11 +541,15 @@ attendanceRouter.get(
           remarks?: string | null;
         }>;
         editReason?: string | null;
+        lessonPlanTopicId?: number | null;
+        lessonPlanTopicName?: string | null;
       };
       const isEdit = Boolean(body.editReason?.trim());
       const result = await postAttendance(sessionId, {
         students: body.students ?? [],
         editReason: body.editReason,
+        lessonPlanTopicId: body.lessonPlanTopicId ?? null,
+        lessonPlanTopicName: body.lessonPlanTopicName ?? null,
         postedByUserId: req.authUser!.id,
         requiredFacultyStaffLinkId: !isOwnClass ? (facultyStaffLinkId ?? undefined) : undefined,
       });
@@ -568,6 +573,63 @@ attendanceRouter.get(
     } catch (error) {
       const status = statusFromError(error);
       if (status === 400 || status === 403 || status === 404 || status === 409 || status === 401) {
+        res.status(status).json({ message: (error as Error).message });
+        return;
+      }
+      next(error);
+    }
+  },
+);
+
+attendanceRouter.patch(
+  "/sessions/:sessionId/topic",
+  requirePermission("attendance.post", "attendance.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const sessionId = Number(req.params.sessionId);
+      if (!Number.isFinite(sessionId)) {
+        res.status(400).json({ message: "Invalid class session id" });
+        return;
+      }
+      const meta = await getClassSessionById(sessionId);
+      if (!meta) {
+        res.status(404).json({ message: "Class session not found" });
+        return;
+      }
+      const userStaffLinkId = await resolveStaffLinkIdForUser(req.authUser!.id);
+      const isOwnClass =
+        userStaffLinkId != null && Number(meta.facultyStaffLinkId) === userStaffLinkId;
+      if (!isOwnClass) {
+        ensureEntityScope(req, {
+          collegeId: meta.collegeId,
+          branchId: meta.branchId,
+        });
+      }
+      const facultyStaffLinkId = await facultyFilter(req);
+      const body = req.body as {
+        lessonPlanTopicId?: number | null;
+        lessonPlanTopicName?: string | null;
+      };
+      const result = await updateAttendanceSessionTopic(sessionId, {
+        lessonPlanTopicId: body.lessonPlanTopicId ?? null,
+        lessonPlanTopicName: body.lessonPlanTopicName ?? null,
+        requiredFacultyStaffLinkId: !isOwnClass ? (facultyStaffLinkId ?? undefined) : undefined,
+      });
+      await writeAuditLog({
+        actorUserId: req.authUser!.id,
+        action: "attendance.topic_updated",
+        entityType: "ap_attendance_posts",
+        entityId: sessionId,
+        newValue: {
+          lessonPlanTopicId: result.lessonPlanTopicId,
+          lessonPlanTopicName: result.lessonPlanTopicName,
+        },
+        ipAddress: req.ip,
+      });
+      res.json(result);
+    } catch (error) {
+      const status = statusFromError(error);
+      if (status === 400 || status === 403 || status === 404 || status === 401) {
         res.status(status).json({ message: (error as Error).message });
         return;
       }

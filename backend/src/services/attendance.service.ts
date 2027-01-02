@@ -1079,6 +1079,219 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
   return deduped;
 }
 
+let attendanceTopicColsReady: Promise<void> | null = null;
+async function ensureAttendanceTopicColumns(): Promise<void> {
+  if (!attendanceTopicColsReady) {
+    attendanceTopicColsReady = (async () => {
+      for (const ddl of [
+        "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_id BIGINT UNSIGNED NULL AFTER edit_reason",
+        "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_name VARCHAR(255) NULL AFTER lesson_plan_topic_id",
+      ]) {
+        try {
+          await executeAcademic(ddl);
+        } catch {
+          // Column already exists
+        }
+      }
+    })().catch((err) => {
+      attendanceTopicColsReady = null;
+      throw err;
+    });
+  }
+  return attendanceTopicColsReady;
+}
+
+async function resolveApprovedLessonPlanForSession(row: SessionListRow) {
+  await ensureAttendanceTopicColumns();
+  if (!row.subject_id || !row.branch_id) return null;
+
+  try {
+    const cleanSection = row.section_name?.trim() || null;
+    const planRows = await queryAcademic<
+      (RowDataPacket & {
+        id: number;
+        plan_type: string;
+        subject_name: string;
+      })[]
+    >(
+      `
+      SELECT id, plan_type, subject_name
+      FROM ap_lesson_plans
+      WHERE status = 'approved'
+        AND subject_id = ?
+        AND branch_id = ?
+        AND (year_of_study IS NULL OR year_of_study = ?)
+        AND (semester_number IS NULL OR semester_number = ?)
+        AND (section_name IS NULL OR section_name = '' OR (? IS NOT NULL AND LOWER(TRIM(section_name)) = LOWER(TRIM(?))))
+      ORDER BY
+        CASE WHEN ? IS NOT NULL AND LOWER(TRIM(section_name)) = LOWER(TRIM(?)) THEN 0 ELSE 1 END,
+        CASE WHEN ? IS NOT NULL AND faculty_staff_link_id = ? THEN 0 ELSE 1 END,
+        id DESC
+      LIMIT 1
+      `,
+      [
+        row.subject_id,
+        row.branch_id,
+        row.year_of_study ?? null,
+        row.semester_number ?? null,
+        cleanSection,
+        cleanSection,
+        cleanSection,
+        cleanSection,
+        row.faculty_staff_link_id ?? null,
+        row.faculty_staff_link_id ?? null,
+      ],
+    );
+
+    const lp = planRows[0];
+    if (!lp) return null;
+
+    const topicRows = await queryAcademic<
+      (RowDataPacket & {
+        id: number;
+        unit_number: number;
+        unit_title: string;
+        topic_order: number;
+        topic_name: string;
+        slots_count: number;
+      })[]
+    >(
+      `
+      SELECT
+        t.id,
+        u.unit_number,
+        u.unit_title,
+        t.topic_order,
+        t.topic_name,
+        t.slots_count
+      FROM ap_lesson_plan_topics t
+      INNER JOIN ap_lesson_plan_units u ON u.id = t.unit_id
+      WHERE t.lesson_plan_id = ?
+      ORDER BY u.unit_number ASC, t.topic_order ASC, t.id ASC
+      `,
+      [lp.id],
+    );
+
+    if (topicRows.length === 0) return null;
+
+    const sessionDate = asDate(row.session_date) || todayIso();
+    const startTime = asTime(row.start_time) || "00:00:00";
+
+    const priorConds = [
+      "cs.subject_id = ?",
+      "cs.branch_id = ?",
+      "cs.status <> 'cancelled'",
+      "(cs.session_date < ? OR (cs.session_date = ? AND COALESCE(cs.start_time, '00:00:00') < ?))",
+    ];
+    const priorParams: unknown[] = [
+      row.subject_id,
+      row.branch_id,
+      sessionDate,
+      sessionDate,
+      startTime,
+    ];
+    if (row.year_of_study != null) {
+      priorConds.push("(p.year_of_study IS NULL OR p.year_of_study = ?)");
+      priorParams.push(row.year_of_study);
+    }
+    if (row.semester_number != null) {
+      priorConds.push("(p.semester_number IS NULL OR p.semester_number = ?)");
+      priorParams.push(row.semester_number);
+    }
+    if (cleanSection) {
+      priorConds.push("(cs.section_name IS NULL OR cs.section_name = '' OR LOWER(TRIM(cs.section_name)) = LOWER(TRIM(?)))");
+      priorParams.push(cleanSection);
+    }
+
+    const [priorRows, savedRows] = await Promise.all([
+      queryAcademic<(RowDataPacket & { cnt: number })[]>(
+        `
+        SELECT COUNT(DISTINCT cs.id) AS cnt
+        FROM ap_attendance_posts ap
+        INNER JOIN ap_class_sessions cs ON cs.id = ap.class_session_id
+        INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+        WHERE ${priorConds.join(" AND ")}
+        `,
+        priorParams,
+      ),
+      row.post_id
+        ? queryAcademic<
+            (RowDataPacket & {
+              lesson_plan_topic_id: number | null;
+              lesson_plan_topic_name: string | null;
+            })[]
+          >(
+            `SELECT lesson_plan_topic_id, lesson_plan_topic_name FROM ap_attendance_posts WHERE id = ? LIMIT 1`,
+            [row.post_id],
+          )
+        : Promise.resolve([]),
+    ]);
+
+    const priorCount = Number(priorRows[0]?.cnt ?? 0);
+    const targetSlotIndex = priorCount + 1;
+
+    const topics = topicRows.map((t) => ({
+      id: Number(t.id),
+      unitNumber: Number(t.unit_number),
+      unitTitle: String(t.unit_title),
+      topicOrder: Number(t.topic_order),
+      topicName: String(t.topic_name),
+      slotsCount: Math.max(1, Math.round(Number(t.slots_count || 1))),
+    }));
+
+    let cumulative = 0;
+    let suggestedTopic = {
+      topicId: topics[topics.length - 1]!.id,
+      unitNumber: topics[topics.length - 1]!.unitNumber,
+      unitTitle: topics[topics.length - 1]!.unitTitle,
+      topicOrder: topics[topics.length - 1]!.topicOrder,
+      topicName: topics[topics.length - 1]!.topicName,
+      slotInTopic: topics[topics.length - 1]!.slotsCount,
+      slotsCount: topics[topics.length - 1]!.slotsCount,
+      overallSlotNumber: targetSlotIndex,
+      exceededPlan: true,
+    };
+
+    for (const t of topics) {
+      if (targetSlotIndex <= cumulative + t.slotsCount) {
+        suggestedTopic = {
+          topicId: t.id,
+          unitNumber: t.unitNumber,
+          unitTitle: t.unitTitle,
+          topicOrder: t.topicOrder,
+          topicName: t.topicName,
+          slotInTopic: targetSlotIndex - cumulative,
+          slotsCount: t.slotsCount,
+          overallSlotNumber: targetSlotIndex,
+          exceededPlan: false,
+        };
+        break;
+      }
+      cumulative += t.slotsCount;
+    }
+
+    const saved = savedRows[0];
+    const savedTopic =
+      saved && (saved.lesson_plan_topic_id || saved.lesson_plan_topic_name)
+        ? {
+            topicId: saved.lesson_plan_topic_id ? Number(saved.lesson_plan_topic_id) : null,
+            topicName: saved.lesson_plan_topic_name ?? null,
+          }
+        : null;
+
+    return {
+      id: Number(lp.id),
+      planType: String(lp.plan_type),
+      subjectName: String(lp.subject_name),
+      suggestedTopic,
+      savedTopic,
+      topics,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function getAttendanceSession(
   sessionId: number,
   options?: { checkStaffLinkId?: number | null },
@@ -1115,7 +1328,7 @@ export async function getAttendanceSession(
   const siblingRows = await findSiblingSessions(row);
 
   if (siblingRows.length <= 1) {
-    const [students, marks] = await Promise.all([
+    const [students, marks, lessonPlan] = await Promise.all([
       loadRosterStudents(row),
       row.post_id
         ? queryAcademic<
@@ -1129,6 +1342,7 @@ export async function getAttendanceSession(
             [row.post_id],
           )
         : Promise.resolve([]),
+      resolveApprovedLessonPlanForSession(row),
     ]);
 
     const markByStudent = new Map(marks.map((m) => [Number(m.student_db_id), m]));
@@ -1143,6 +1357,7 @@ export async function getAttendanceSession(
         studentCount: students.length,
       },
       posted: Boolean(row.post_id),
+      lessonPlan,
       students: students.map((student) => {
         const existing = markByStudent.get(Number(student.id));
         return {
@@ -1258,10 +1473,12 @@ export async function getAttendanceSession(
   const roomLabel = rooms.join(", ") || primaryMapped.roomLabel;
 
   const sessionDateStr = primaryMapped.date || asDate(row.session_date) || todayIso();
-  const staffAbsent =
+  const [staffAbsent, lessonPlan] = await Promise.all([
     options?.checkStaffLinkId != null && options.checkStaffLinkId > 0
-      ? await checkStaffAbsentOnDate(options.checkStaffLinkId, sessionDateStr)
-      : null;
+      ? checkStaffAbsentOnDate(options.checkStaffLinkId, sessionDateStr)
+      : Promise.resolve(null),
+    resolveApprovedLessonPlanForSession(row),
+  ]);
 
   return {
     session: {
@@ -1280,6 +1497,7 @@ export async function getAttendanceSession(
     },
     posted: allPosted,
     staffAbsent,
+    lessonPlan,
     students: allMergedStudents.map((item) => ({
       id: String(item.student.id),
       studentDbId: Number(item.student.id),
@@ -1310,12 +1528,15 @@ export async function postAttendance(
       remarks?: string | null;
     }>;
     editReason?: string | null;
+    lessonPlanTopicId?: number | null;
+    lessonPlanTopicName?: string | null;
     /** Authenticated Academic Portal user id. Falls back to system user only when omitted (jobs). */
     postedByUserId?: number | null;
     /** When set, only the assigned faculty may post this session. */
     requiredFacultyStaffLinkId?: number | null;
   },
 ) {
+  await ensureAttendanceTopicColumns();
   const row = await loadSessionContext(sessionId);
   if (!row) {
     throw Object.assign(new Error("Class session not found"), { status: 404 });
@@ -1452,15 +1673,21 @@ export async function postAttendance(
       let id = sib.post_id ? Number(sib.post_id) : null;
       const effectiveEditReason = input.editReason?.trim() || (sib.post_id ? "Combined section attendance sync" : null);
 
+      const topicId = input.lessonPlanTopicId != null && Number.isFinite(Number(input.lessonPlanTopicId))
+        ? Number(input.lessonPlanTopicId)
+        : null;
+      const topicName = input.lessonPlanTopicName?.trim() || null;
+
       if (!id) {
         const [insertResult] = await conn.execute(
           `
           INSERT INTO ap_attendance_posts
             (class_session_id, posted_by_user_id, posted_by_staff_link_id, posted_at,
-             present_count, absent_count, od_count, leave_count, is_locked)
-          VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, 1)
+             present_count, absent_count, od_count, leave_count, is_locked,
+             lesson_plan_topic_id, lesson_plan_topic_name)
+          VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, 1, ?, ?)
           `,
-          [Number(sib.id), posterUserId, staffLinkId, present, absent, od, leave],
+          [Number(sib.id), posterUserId, staffLinkId, present, absent, od, leave, topicId, topicName],
         );
         id = Number((insertResult as { insertId: number }).insertId);
       } else {
@@ -1469,10 +1696,12 @@ export async function postAttendance(
           UPDATE ap_attendance_posts
           SET present_count = ?, absent_count = ?, od_count = ?, leave_count = ?,
               edit_reason = ?, posted_at = NOW(), posted_by_user_id = ?,
-              posted_by_staff_link_id = ?
+              posted_by_staff_link_id = ?,
+              lesson_plan_topic_id = COALESCE(?, lesson_plan_topic_id),
+              lesson_plan_topic_name = COALESCE(?, lesson_plan_topic_name)
           WHERE id = ?
           `,
-          [present, absent, od, leave, effectiveEditReason, posterUserId, staffLinkId, id],
+          [present, absent, od, leave, effectiveEditReason, posterUserId, staffLinkId, topicId, topicName, id],
         );
         await conn.execute(
           `DELETE FROM ap_attendance_post_students WHERE attendance_post_id = ?`,
@@ -4603,6 +4832,65 @@ export async function getSubjectWiseStudentAttendance(filters: {
     },
     subjects,
     students: studentItems,
+  };
+}
+
+export async function updateAttendanceSessionTopic(
+  sessionId: number,
+  input: {
+    lessonPlanTopicId?: number | null;
+    lessonPlanTopicName?: string | null;
+    requiredFacultyStaffLinkId?: number | null;
+  },
+) {
+  await ensureAttendanceTopicColumns();
+  const row = await loadSessionContext(sessionId);
+  if (!row) {
+    throw Object.assign(new Error("Class session not found"), { status: 404 });
+  }
+  if (
+    input.requiredFacultyStaffLinkId != null &&
+    Number(row.faculty_staff_link_id) !== Number(input.requiredFacultyStaffLinkId)
+  ) {
+    throw Object.assign(
+      new Error("You can only update topics for your own assigned classes"),
+      { status: 403 },
+    );
+  }
+
+  const siblingRows = await findSiblingSessions(row);
+  const postIds = siblingRows
+    .map((s) => (s.post_id ? Number(s.post_id) : null))
+    .filter((id): id is number => id != null);
+
+  if (postIds.length === 0) {
+    throw Object.assign(
+      new Error("Attendance has not been posted for this session yet."),
+      { status: 400 },
+    );
+  }
+
+  const topicId =
+    input.lessonPlanTopicId != null && Number.isFinite(Number(input.lessonPlanTopicId))
+      ? Number(input.lessonPlanTopicId)
+      : null;
+  const topicName = input.lessonPlanTopicName?.trim() || null;
+
+  await executeAcademic(
+    `
+    UPDATE ap_attendance_posts
+    SET lesson_plan_topic_id = ?,
+        lesson_plan_topic_name = ?
+    WHERE id IN (${postIds.map(() => "?").join(",")})
+    `,
+    [topicId, topicName, ...postIds],
+  );
+
+  return {
+    success: true,
+    sessionId,
+    lessonPlanTopicId: topicId,
+    lessonPlanTopicName: topicName,
   };
 }
 

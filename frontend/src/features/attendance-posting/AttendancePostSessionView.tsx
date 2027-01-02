@@ -63,6 +63,34 @@ type Payload = {
   };
   posted: boolean;
   staffAbsent?: { absent: boolean; label: string | null } | null;
+  lessonPlan?: {
+    id: number;
+    planType: string;
+    subjectName: string;
+    suggestedTopic: {
+      topicId: number;
+      unitNumber: number;
+      unitTitle: string;
+      topicOrder: number;
+      topicName: string;
+      slotInTopic: number;
+      slotsCount: number;
+      overallSlotNumber: number;
+      exceededPlan: boolean;
+    };
+    savedTopic: {
+      topicId: number | null;
+      topicName: string | null;
+    } | null;
+    topics: Array<{
+      id: number;
+      unitNumber: number;
+      unitTitle: string;
+      topicOrder: number;
+      topicName: string;
+      slotsCount: number;
+    }>;
+  } | null;
   students: StudentMark[];
 };
 
@@ -118,6 +146,8 @@ export function AttendancePostSessionView() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [editReason, setEditReason] = useState("");
+  const [selectedTopicId, setSelectedTopicId] = useState<number | "">("");
+  const [topicUpdating, setTopicUpdating] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -166,6 +196,16 @@ export function AttendancePostSessionView() {
               status: normalizeStatus(student.status),
             })),
           );
+
+          if (data.lessonPlan) {
+            const initialTopicId =
+              data.lessonPlan.savedTopic?.topicId ??
+              data.lessonPlan.suggestedTopic?.topicId ??
+              "";
+            setSelectedTopicId(initialTopicId);
+          } else {
+            setSelectedTopicId("");
+          }
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Unable to load");
@@ -302,12 +342,17 @@ export function AttendancePostSessionView() {
     setError(null);
     setSaved(null);
     try {
+      const chosenTopic = payload?.lessonPlan?.topics.find(
+        (t) => t.id === Number(selectedTopicId),
+      );
       const response = await apiFetch(`/attendance/sessions/${encodeURIComponent(sessionId)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             editReason: payload?.posted ? editReason : undefined,
+            lessonPlanTopicId: chosenTopic ? chosenTopic.id : null,
+            lessonPlanTopicName: chosenTopic ? chosenTopic.topicName : null,
             students: students.map((s) => ({
               studentDbId: s.studentDbId,
               admissionNumber: s.admissionNo,
@@ -333,6 +378,57 @@ export function AttendancePostSessionView() {
       setError(err instanceof Error ? err.message : "Failed to save attendance");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleUpdateTopicOnly() {
+    if (!payload?.lessonPlan || !selectedTopicId) return;
+    const chosenTopic = payload.lessonPlan.topics.find(
+      (t) => t.id === Number(selectedTopicId),
+    );
+    if (!chosenTopic) return;
+    setTopicUpdating(true);
+    setError(null);
+    setSaved(null);
+    try {
+      const response = await apiFetch(
+        `/attendance/sessions/${encodeURIComponent(sessionId)}/topic`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lessonPlanTopicId: chosenTopic.id,
+            lessonPlanTopicName: chosenTopic.topicName,
+          }),
+        },
+      );
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(
+          typeof body === "object" && body && "message" in body
+            ? String((body as { message: string }).message)
+            : "Failed to update topic",
+        );
+      }
+      setPayload((prev) =>
+        prev && prev.lessonPlan
+          ? {
+              ...prev,
+              lessonPlan: {
+                ...prev.lessonPlan,
+                savedTopic: {
+                  topicId: chosenTopic.id,
+                  topicName: chosenTopic.topicName,
+                },
+              },
+            }
+          : prev,
+      );
+      setSaved(`Topic updated to "${chosenTopic.topicName}"`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update topic");
+    } finally {
+      setTopicUpdating(false);
     }
   }
 
@@ -619,6 +715,63 @@ export function AttendancePostSessionView() {
 
         {error ? <p className="mb-2 text-xs text-critical">{error}</p> : null}
         {saved ? <p className="mb-2 text-xs text-success">{saved}</p> : null}
+
+        {payload.lessonPlan ? (
+          <div className="mb-2 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-bold text-indigo-950">
+                  {payload.posted ? "Lesson Plan Topic (Posted)" : "Today's Topic (Approved Lesson Plan)"}
+                </div>
+                <div className="text-[11px] text-indigo-800">
+                  {payload.posted && payload.lessonPlan.savedTopic?.topicName ? (
+                    <>
+                      Recorded Topic: <strong>{payload.lessonPlan.savedTopic.topicName}</strong>
+                    </>
+                  ) : (
+                    <>
+                      {payload.lessonPlan.planType === "experiments" ? "Exp" : "Unit"}{" "}
+                      {payload.lessonPlan.suggestedTopic.unitNumber} ·{" "}
+                      <strong>{payload.lessonPlan.suggestedTopic.topicName}</strong>{" "}
+                      <span className="text-indigo-700">
+                        (Slot {payload.lessonPlan.suggestedTopic.slotInTopic} of{" "}
+                        {payload.lessonPlan.suggestedTopic.slotsCount} · Class #
+                        {payload.lessonPlan.suggestedTopic.overallSlotNumber})
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={selectedTopicId}
+                  onChange={(e) =>
+                    setSelectedTopicId(e.target.value ? Number(e.target.value) : "")
+                  }
+                  className="h-8 max-w-xs rounded-md border border-indigo-200 bg-white px-2 text-xs font-medium text-slate-800 outline-none focus:border-navy-800"
+                >
+                  {payload.lessonPlan.topics.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {payload.lessonPlan!.planType === "experiments" ? "Exp" : "U"}
+                      {t.unitNumber}.{t.topicOrder} — {t.topicName} ({t.slotsCount} {t.slotsCount === 1 ? "slot" : "slots"})
+                    </option>
+                  ))}
+                </select>
+                {payload.posted ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={topicUpdating || !selectedTopicId}
+                    onClick={() => void handleUpdateTopicOnly()}
+                  >
+                    {topicUpdating ? "Updating..." : "Update Topic"}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {payload.posted ? (
           <div className="mb-2 max-w-xl">
