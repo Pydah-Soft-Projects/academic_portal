@@ -355,6 +355,7 @@ export function LessonPlanningView() {
     hrmsId: string | null;
   } | null>(null);
   const [editingPlanId, setEditingPlanId] = useState<number | undefined>(undefined);
+  const [copySourcePromptPlan, setCopySourcePromptPlan] = useState<LessonPlanDto | null>(null);
   const [editingPlanStatus, setEditingPlanStatus] = useState<LessonPlanStatus>("draft");
   const [editingReviewRemarks, setEditingReviewRemarks] = useState<string | null>(null);
   const [editingReviewedByName, setEditingReviewedByName] = useState<string | null>(null);
@@ -836,8 +837,56 @@ export function LessonPlanningView() {
     openEditorWithPlan(sub, item.lessonPlan);
   };
 
+  const applyPrefillFromPlan = (source: LessonPlanDto) => {
+    setPlanType(source.planType);
+    if (source.planType === "experiments") {
+      const expUnits =
+        source.units.length > 0
+          ? source.units.map((u, idx) => ({
+              unitNumber: idx + 1,
+              unitTitle: u.unitTitle || `Experiment ${idx + 1}`,
+              topicCount: 1,
+              topics:
+                u.topics.length > 0
+                  ? u.topics.map((t, tIdx) => ({
+                      topicOrder: tIdx + 1,
+                      topicName: t.topicName,
+                      slotsCount: Number(t.slotsCount) || 2,
+                      notes: t.notes ?? null,
+                    }))
+                  : [{ topicOrder: 1, topicName: u.unitTitle || "", slotsCount: 2 }],
+            }))
+          : createDefaultExperiments(source.unitCount || 10);
+      setUnits(expUnits);
+      setExperimentsCountInput(String(expUnits.length));
+    } else {
+      const loadedUnits =
+        source.units.length > 0
+          ? source.units.map((u, idx) => ({
+              unitNumber: idx + 1,
+              unitTitle: u.unitTitle || `Unit ${idx + 1}`,
+              topicCount: u.topics.length,
+              topics: u.topics.map((t, tIdx) => ({
+                topicOrder: tIdx + 1,
+                topicName: t.topicName,
+                slotsCount: Number(t.slotsCount) || 1,
+                notes: t.notes ?? null,
+              })),
+            }))
+          : createDefaultUnits(5);
+      setUnits(loadedUnits);
+    }
+    setActiveUnitIdx(0);
+    setCopySourcePromptPlan(null);
+    setStatusMessage({
+      type: "success",
+      text: `Prefilled lesson plan from ${source.sectionName ? `Section ${source.sectionName}` : source.branchName || "existing section"}. Review and save or submit.`,
+    });
+  };
+
   const openEditorWithPlan = (sub: AssignedSubjectItem, existing: LessonPlanDto | null) => {
     setSelectedSubject(sub);
+    setCopySourcePromptPlan(null);
 
     if (existing) {
       setEditingPlanId(existing.id);
@@ -893,6 +942,47 @@ export function LessonPlanningView() {
         setUnits(createDefaultUnits(5));
       }
       setActiveUnitIdx(0);
+
+      // Check if an existing lesson plan for the same subject/code exists in another section
+      const candidatePool: LessonPlanDto[] = [...plans];
+      for (const item of overview?.items ?? []) {
+        if (item.lessonPlan && !candidatePool.some((p) => p.id === item.lessonPlan!.id)) {
+          candidatePool.push(item.lessonPlan);
+        }
+      }
+      const subCodeNorm = (sub.subjectCode || "").trim().toLowerCase();
+      const subSecNorm = (sub.sectionName || "").trim().toLowerCase();
+      const subAyNorm = (sub.academicYear || filters.academicYear || "").trim().toLowerCase();
+      const statusRank: Record<LessonPlanStatus, number> = {
+        approved: 4,
+        pending_hod: 3,
+        draft: 2,
+        rejected: 1,
+      };
+      const matching = candidatePool
+        .filter((p) => {
+          const sameSubjectId = Number(p.subjectId) === Number(sub.subjectId);
+          const pCodeNorm = (p.subjectCode || "").trim().toLowerCase();
+          const sameSubjectCode = Boolean(subCodeNorm && pCodeNorm && subCodeNorm === pCodeNorm);
+          if (!sameSubjectId && !sameSubjectCode) return false;
+          if (subAyNorm && p.academicYear && p.academicYear.trim().toLowerCase() !== subAyNorm) {
+            return false;
+          }
+          const pSecNorm = (p.sectionName || "").trim().toLowerCase();
+          if (Number(p.branchId) === Number(sub.branchId) && pSecNorm === subSecNorm) {
+            return false;
+          }
+          return p.units.some((u) => u.topics.some((t) => t.topicName.trim().length > 0));
+        })
+        .sort((a, b) => {
+          const rankDiff = (statusRank[b.status] ?? 0) - (statusRank[a.status] ?? 0);
+          if (rankDiff !== 0) return rankDiff;
+          return (b.updatedAt || "").localeCompare(a.updatedAt || "");
+        });
+
+      if (matching.length > 0) {
+        setCopySourcePromptPlan(matching[0]!);
+      }
     }
   };
 
@@ -1238,6 +1328,85 @@ export function LessonPlanningView() {
 
     return (
       <div className="space-y-4">
+        {copySourcePromptPlan ? (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+            <div className="w-full max-w-md rounded-2xl border border-border bg-white p-5 shadow-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
+                  <Sparkles className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-base font-bold text-navy-900">
+                    Existing Lesson Plan Found
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                    A{" "}
+                    <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-navy-900">
+                      {copySourcePromptPlan.status.replace("_", " ")}
+                    </span>{" "}
+                    lesson plan already exists for{" "}
+                    <strong className="text-navy-900">
+                      {copySourcePromptPlan.subjectName}
+                      {copySourcePromptPlan.subjectCode ? ` (${copySourcePromptPlan.subjectCode})` : ""}
+                    </strong>
+                    .
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs space-y-1.5">
+                <div className="font-semibold text-navy-900">
+                  Source:{" "}
+                  {copySourcePromptPlan.branchName || `Branch ${copySourcePromptPlan.branchId}`}
+                  {copySourcePromptPlan.sectionName ? ` · Section ${copySourcePromptPlan.sectionName}` : ""}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                  <span className="rounded-md border border-border bg-white px-2 py-0.5">
+                    {copySourcePromptPlan.unitCount}{" "}
+                    {copySourcePromptPlan.planType === "experiments" ? "Experiments" : "Units"}
+                  </span>
+                  <span className="rounded-md border border-border bg-white px-2 py-0.5">
+                    {copySourcePromptPlan.totalTopics} Topics
+                  </span>
+                  <span className="rounded-md border border-border bg-white px-2 py-0.5">
+                    {copySourcePromptPlan.totalSlots} Slots
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-xs font-medium text-slate-700">
+                Fetch and prefill this lesson plan into{" "}
+                <strong className="text-navy-900">
+                  {selectedSubject.sectionName
+                    ? `Section ${selectedSubject.sectionName}`
+                    : selectedSubject.branchName}
+                </strong>
+                ?
+              </p>
+
+              <div className="flex flex-col-reverse gap-2 pt-2 border-t border-border sm:flex-row sm:items-center sm:justify-end">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="w-full whitespace-nowrap sm:w-auto"
+                  onClick={() => setCopySourcePromptPlan(null)}
+                >
+                  Start Blank
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  className="w-full whitespace-nowrap sm:w-auto"
+                  onClick={() => applyPrefillFromPlan(copySourcePromptPlan)}
+                >
+                  <Sparkles className="mr-1.5 h-3.5 w-3.5 shrink-0" />
+                  Fetch & Prefill
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         <PageHeader
           title="Create Lesson Plan"
           actions={
