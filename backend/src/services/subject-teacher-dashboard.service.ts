@@ -2248,6 +2248,7 @@ export async function getSubjectScheduleCalendar(
     "cs.branch_id = ?",
     "cs.session_date BETWEEN ? AND ?",
     "COALESCE(p.is_sandbox, 0) = 0",
+    "(p.status = 'published' OR ap.id IS NOT NULL)",
   ];
   const sessionParams: unknown[] = [input.subjectId, input.branchId, startDate, endDate];
   if (cleanSec) {
@@ -2297,7 +2298,7 @@ export async function getSubjectScheduleCalendar(
     ttParams.push(input.semesterNumber);
   }
 
-  const [sessionRows, activityRows, ttEntryRows, holidays] = await Promise.all([
+  const [sessionRows, activityRows, ttEntryRows, holidays, slotPostRows] = await Promise.all([
     queryAcademic<
       (RowDataPacket & {
         id: number;
@@ -2412,12 +2413,56 @@ export async function getSubjectScheduleCalendar(
         semesterNumber: input.semesterNumber ?? undefined,
       },
     }).catch(() => []),
+    queryAcademic<
+      (RowDataPacket & {
+        session_date: string;
+        timing_slot_id: number | null;
+        faculty_name: string | null;
+        present_count: number | null;
+        absent_count: number | null;
+        topic_name: string | null;
+        topic_completion: string | null;
+      })[]
+    >(
+      `
+      SELECT
+        DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
+        COALESCE(cs.timing_slot_id, cs.period_slot_id) AS timing_slot_id,
+        sl.display_name AS faculty_name,
+        ap.present_count,
+        ap.absent_count,
+        ap.lesson_plan_topic_name AS topic_name,
+        ap.lesson_plan_topic_completion AS topic_completion
+      FROM ap_class_sessions cs
+      INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      INNER JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
+      LEFT JOIN ap_staff_link sl ON sl.id = cs.faculty_staff_link_id
+      WHERE cs.branch_id = ?
+        AND cs.session_date BETWEEN ? AND ?
+        AND COALESCE(p.is_sandbox, 0) = 0
+        ${cleanSec ? "AND (cs.section_name IS NULL OR cs.section_name = '' OR LOWER(TRIM(cs.section_name)) = LOWER(TRIM(?)))" : ""}
+        ${input.yearOfStudy != null ? "AND (p.year_of_study IS NULL OR p.year_of_study = ?)" : ""}
+        ${input.semesterNumber != null ? "AND (p.semester_number IS NULL OR p.semester_number = ?)" : ""}
+      `,
+      [
+        input.branchId,
+        startDate,
+        endDate,
+        ...(cleanSec ? [cleanSec] : []),
+        ...(input.yearOfStudy != null ? [input.yearOfStudy] : []),
+        ...(input.semesterNumber != null ? [input.semesterNumber] : []),
+      ],
+    ).catch(() => []),
   ]);
 
   const holidayDates = new Set(holidays.map((h) => h.holidayDate));
   const activityByDateSlot = new Map<string, (typeof activityRows)[number]>();
   for (const act of activityRows) {
     activityByDateSlot.set(`${act.activity_date}|${act.timing_slot_id ?? 0}`, act);
+  }
+  const slotPostByDateSlot = new Map<string, (typeof slotPostRows)[number]>();
+  for (const sp of slotPostRows) {
+    slotPostByDateSlot.set(`${sp.session_date}|${sp.timing_slot_id ?? 0}`, sp);
   }
 
   type CalendarEvent = {
@@ -2449,8 +2494,23 @@ export async function getSubjectScheduleCalendar(
   for (const row of sessionRows) {
     const act = activityByDateSlot.get(`${row.session_date}|${row.timing_slot_id ?? 0}`);
     const changeLower = (act?.change_type ?? "").toLowerCase();
+    const actNewNameLower = (act?.subject_name ?? "").trim().toLowerCase();
     const isCancelledAct =
-      changeLower === "holiday" || changeLower === "cancel" || changeLower === "cancelled";
+      changeLower === "holiday" ||
+      changeLower === "cancel" ||
+      changeLower === "cancelled" ||
+      actNewNameLower === "declared holiday";
+
+    // If Today Timetable reassigned this slot to a different subject (or to a special/non-subject like CODING), skip it for this subject
+    if (
+      act &&
+      changeLower === "period_change" &&
+      !isCancelledAct &&
+      Number(act.subject_id ?? 0) !== Number(input.subjectId)
+    ) {
+      seenDateSlot.add(`${row.session_date}|${row.timing_slot_id ?? 0}`);
+      continue;
+    }
 
     let status: CalendarEvent["status"] = "scheduled";
     if (row.post_id) status = "posted";
@@ -2487,7 +2547,7 @@ export async function getSubjectScheduleCalendar(
   }
 
   // Include any Today Timetable adjustments for this subject/faculty not already in ap_class_sessions
-  for (const act of activityRows) {
+  for (const act of activityByDateSlot.values()) {
     const key = `${act.activity_date}|${act.timing_slot_id ?? 0}`;
     if (seenDateSlot.has(key)) continue;
     const matchesSubject = Number(act.subject_id) === Number(input.subjectId);
@@ -2495,12 +2555,16 @@ export async function getSubjectScheduleCalendar(
     if (!matchesSubject && !matchesFaculty) continue;
 
     const changeLower = (act.change_type ?? "").toLowerCase();
+    const actNewNameLower = (act.subject_name ?? "").trim().toLowerCase();
+    const slotPost = slotPostByDateSlot.get(key);
     const status: CalendarEvent["status"] =
-      changeLower === "holiday"
+      changeLower === "holiday" || actNewNameLower === "declared holiday"
         ? "holiday"
         : changeLower === "cancel" || changeLower === "cancelled"
           ? "cancelled"
-          : "adjusted";
+          : slotPost
+            ? "posted"
+            : "adjusted";
     const time =
       act.start_time && act.end_time
         ? `${String(act.start_time).slice(0, 5)}–${String(act.end_time).slice(0, 5)}`
@@ -2514,11 +2578,11 @@ export async function getSubjectScheduleCalendar(
         isAdjusted: true,
         adjustmentType: act.change_type ?? "adjusted",
         adjustmentNote: act.reason ?? null,
-        facultyName: act.faculty_name ?? null,
-        presentCount: null,
-        absentCount: null,
-        topicName: null,
-        topicCompletion: null,
+        facultyName: act.faculty_name ?? slotPost?.faculty_name ?? null,
+        presentCount: slotPost ? Number(slotPost.present_count ?? 0) : null,
+        absentCount: slotPost ? Number(slotPost.absent_count ?? 0) : null,
+        topicName: slotPost?.topic_name ?? null,
+        topicCompletion: slotPost?.topic_completion ?? null,
       },
       act.timing_slot_id,
     );

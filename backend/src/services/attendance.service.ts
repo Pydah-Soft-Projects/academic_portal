@@ -4869,7 +4869,11 @@ export async function getSubjectWiseStudentAttendance(filters: {
     studentType: filters.studentType,
   });
 
-  const scopeWhere: string[] = ["COALESCE(cs.status, '') <> 'archived'", "COALESCE(p.is_sandbox, 0) = 0"];
+  const scopeWhere: string[] = [
+    "COALESCE(cs.status, '') <> 'archived'",
+    "COALESCE(p.is_sandbox, 0) = 0",
+    "(p.status = 'published' OR ap.id IS NOT NULL)",
+  ];
   const scopeParams: unknown[] = [];
 
   if (mode !== "semester" && startDate && endDate) {
@@ -4935,27 +4939,59 @@ export async function getSubjectWiseStudentAttendance(filters: {
       ? `DATE_FORMAT(cs.session_date, '%Y-%m-%d') IN (${holidayDates.map(() => "?").join(",")})`
       : "0=1";
   const isDailyHolidaySql = `EXISTS (
-    SELECT 1 FROM ap_daily_timetable_activities dta
-    WHERE dta.timetable_date = cs.session_date
-      AND dta.branch_id = cs.branch_id
-      AND dta.timing_slot_id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
-      AND UPPER(TRIM(dta.change_type)) = 'HOLIDAY'
+    SELECT 1 FROM ap_daily_timetable_activities dta_h
+    WHERE dta_h.timetable_date = cs.session_date
+      AND dta_h.branch_id = cs.branch_id
+      AND dta_h.timing_slot_id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
       AND (
-        dta.section_name IS NULL
-        OR dta.section_name = ''
-        OR LOWER(TRIM(dta.section_name)) = LOWER(TRIM(COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), ''))))
+        UPPER(TRIM(dta_h.change_type)) = 'HOLIDAY'
+        OR UPPER(TRIM(COALESCE(dta_h.new_subject_name, ''))) = 'DECLARED HOLIDAY'
+      )
+      AND (
+        dta_h.section_name IS NULL
+        OR dta_h.section_name = ''
+        OR LOWER(TRIM(dta_h.section_name)) = LOWER(TRIM(COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), ''))))
       )
   )`;
   const isHolidaySql = `(cs.status = 'holiday' OR ${holidayDateCond} OR ${isDailyHolidaySql})`;
+
+  const effectiveSubjectIdExpr =
+    "COALESCE(CASE WHEN dta.change_type = 'PERIOD_CHANGE' AND dta.new_subject_id IS NOT NULL THEN dta.new_subject_id END, cs.subject_id)";
+  const effectiveSubjectNameExpr =
+    "COALESCE(NULLIF(TRIM(CASE WHEN dta.change_type = 'PERIOD_CHANGE' AND dta.new_subject_id IS NOT NULL THEN dta.new_subject_name ELSE cs.subject_name END), ''), 'General')";
+  const effectiveSubjectCodeExpr =
+    "COALESCE(NULLIF(TRIM(CASE WHEN dta.change_type = 'PERIOD_CHANGE' AND dta.new_subject_id IS NOT NULL THEN dta.new_subject_code ELSE cs.subject_code END), ''), '')";
+
+  const dtaJoinSql = `
+    LEFT JOIN (
+      SELECT d1.timetable_date, d1.branch_id,
+             COALESCE(NULLIF(TRIM(d1.section_name), ''), '') AS sec_key,
+             d1.timing_slot_id,
+             d1.change_type, d1.new_subject_id, d1.new_subject_code, d1.new_subject_name
+      FROM ap_daily_timetable_activities d1
+      INNER JOIN (
+        SELECT MAX(id) AS max_id
+        FROM ap_daily_timetable_activities
+        WHERE COALESCE(is_split, 0) = 0
+        GROUP BY timetable_date, branch_id, COALESCE(NULLIF(TRIM(section_name), ''), ''), timing_slot_id
+      ) dmax ON dmax.max_id = d1.id
+    ) dta ON dta.timetable_date = cs.session_date
+         AND dta.branch_id = cs.branch_id
+         AND dta.timing_slot_id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
+         AND (
+           dta.sec_key = ''
+           OR LOWER(dta.sec_key) = LOWER(COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), ''), ''))
+         )
+  `;
 
   const where = [
     ...scopeWhere,
     "COALESCE(cs.status, '') <> 'cancelled'",
     `NOT ${isHolidaySql}`,
     "COALESCE(cs.attendance_mandatory, 1) = 1",
-    "cs.subject_id IS NOT NULL",
-    "cs.subject_id > 0",
-    "UPPER(TRIM(COALESCE(cs.subject_name, ''))) NOT IN ('LIBRARY', 'SPORTS', 'APTITUDE', 'SOFT SKILLS', 'SOFT SKILL', 'CRT', 'GAMES', 'GENERAL', 'SPECIAL SLOT')",
+    `${effectiveSubjectIdExpr} IS NOT NULL`,
+    `${effectiveSubjectIdExpr} > 0`,
+    `UPPER(TRIM(${effectiveSubjectNameExpr})) NOT IN ('LIBRARY', 'SPORTS', 'APTITUDE', 'SOFT SKILLS', 'SOFT SKILL', 'CRT', 'GAMES', 'GENERAL', 'SPECIAL SLOT')`,
   ];
   const params: unknown[] = [...scopeParams, ...holidayDates];
 
@@ -4990,8 +5026,8 @@ export async function getSubjectWiseStudentAttendance(filters: {
       `
       SELECT
         aps.student_db_id,
-        COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General') AS subject_name,
-        MAX(COALESCE(NULLIF(TRIM(cs.subject_code), ''), '')) AS subject_code,
+        ${effectiveSubjectNameExpr} AS subject_name,
+        MAX(${effectiveSubjectCodeExpr}) AS subject_code,
         COUNT(DISTINCT cs.id) AS total_sessions,
         SUM(CASE WHEN aps.status IN ('present', 'od') THEN 1 ELSE 0 END) AS present_count,
         SUM(CASE WHEN aps.status = 'absent' THEN 1 ELSE 0 END) AS absent_count,
@@ -5001,24 +5037,26 @@ export async function getSubjectWiseStudentAttendance(filters: {
       INNER JOIN ap_attendance_posts ap ON ap.id = aps.attendance_post_id
       INNER JOIN ap_class_sessions cs ON cs.id = ap.class_session_id
       LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      ${dtaJoinSql}
       WHERE ${where.join(" AND ")}
-      GROUP BY aps.student_db_id, COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General')
+      GROUP BY aps.student_db_id, ${effectiveSubjectNameExpr}
       `,
       params,
     ),
     queryAcademic<SubjectSummaryRow[]>(
       `
       SELECT
-        MAX(cs.subject_id) AS subject_id,
-        COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General') AS subject_name,
-        MAX(COALESCE(NULLIF(TRIM(cs.subject_code), ''), '')) AS subject_code,
+        MAX(${effectiveSubjectIdExpr}) AS subject_id,
+        ${effectiveSubjectNameExpr} AS subject_name,
+        MAX(${effectiveSubjectCodeExpr}) AS subject_code,
         COUNT(DISTINCT cs.id) AS total_sessions,
         COUNT(DISTINCT CASE WHEN ap.id IS NOT NULL THEN cs.id END) AS posted_sessions
       FROM ap_class_sessions cs
       LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
       LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      ${dtaJoinSql}
       WHERE ${where.join(" AND ")}
-      GROUP BY COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General')
+      GROUP BY ${effectiveSubjectNameExpr}
       ORDER BY subject_name ASC
       `,
       params,
