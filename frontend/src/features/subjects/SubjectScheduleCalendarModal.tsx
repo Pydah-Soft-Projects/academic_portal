@@ -63,6 +63,8 @@ export function SubjectScheduleCalendarModal({
   semesterNumber,
   batch,
   academicYear,
+  rangeStartDate,
+  rangeEndDate,
   onClose,
 }: {
   subjectId: number;
@@ -75,13 +77,15 @@ export function SubjectScheduleCalendarModal({
   semesterNumber: number | null;
   batch: string | null;
   academicYear: string;
+  rangeStartDate?: string | null;
+  rangeEndDate?: string | null;
   onClose: () => void;
 }) {
   const [data, setData] = useState<CalendarResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"calendar" | "last7" | "allTopics">("calendar");
+  const [activeTab, setActiveTab] = useState<"calendar" | "missing" | "last7" | "allTopics">("calendar");
 
   useEffect(() => {
     let cancelled = false;
@@ -176,20 +180,59 @@ export function SubjectScheduleCalendarModal({
 
   const selectedEvents = selectedDate ? eventsByDate.get(selectedDate) ?? [] : [];
 
-  const { allCoveredTopics, last7DaysTopics } = useMemo(() => {
-    const covered = (data?.events ?? [])
+  const { allCoveredTopics, last7DaysTopics, missingSlotEvents, rangeSummary, pastNotPostedCount } = useMemo(() => {
+    const events = data?.events ?? [];
+    const refToday = data?.today || new Date().toISOString().slice(0, 10);
+    const cutoffDate = rangeEndDate && rangeEndDate <= refToday ? rangeEndDate : refToday;
+
+    const covered = events
       .filter((e) => e.status === "posted" && Boolean(e.topicName?.trim()))
       .slice()
       .sort((a, b) => b.date.localeCompare(a.date) || b.time.localeCompare(a.time));
 
-    const refToday = data?.today || new Date().toISOString().slice(0, 10);
     const d = new Date(`${refToday}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() - 6);
     const sevenDaysAgoIso = d.toISOString().slice(0, 10);
 
     const last7 = covered.filter((e) => e.date >= sevenDaysAgoIso && e.date <= refToday);
-    return { allCoveredTopics: covered, last7DaysTopics: last7 };
-  }, [data]);
+
+    const isMissingEvent = (e: CalendarEvent) => {
+      if (e.status === "posted" || e.status === "cancelled" || e.status === "holiday") return false;
+      if (rangeStartDate && rangeEndDate) {
+        return e.date >= rangeStartDate && e.date <= rangeEndDate && e.date <= refToday;
+      }
+      return e.date < cutoffDate;
+    };
+
+    const missing = events
+      .filter(isMissingEvent)
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+
+    const pastNotPosted = events.filter(
+      (e) => e.status !== "posted" && e.status !== "cancelled" && e.status !== "holiday" && e.date < refToday,
+    ).length;
+
+    let rangeSum: { planned: number; posted: number; missing: number; cancelled: number } | null = null;
+    if (rangeStartDate && rangeEndDate) {
+      const inRange = events.filter((e) => e.date >= rangeStartDate && e.date <= rangeEndDate);
+      const cancelled = inRange.filter((e) => e.status === "cancelled" || e.status === "holiday").length;
+      const posted = inRange.filter((e) => e.status === "posted").length;
+      const planned = inRange.length - cancelled;
+      const missingCnt = inRange.filter(
+        (e) => e.status !== "posted" && e.status !== "cancelled" && e.status !== "holiday",
+      ).length;
+      rangeSum = { planned, posted, missing: missingCnt, cancelled };
+    }
+
+    return {
+      allCoveredTopics: covered,
+      last7DaysTopics: last7,
+      missingSlotEvents: missing,
+      rangeSummary: rangeSum,
+      pastNotPostedCount: pastNotPosted,
+    };
+  }, [data, rangeStartDate, rangeEndDate]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-4">
@@ -231,22 +274,55 @@ export function SubjectScheduleCalendarModal({
           ) : data ? (
             <>
               {/* Summary Strip */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="space-y-2 text-xs">
+                {rangeSummary && rangeStartDate && rangeEndDate ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/50 px-3 py-2">
+                    <span className="font-bold text-navy-900">
+                      Selected Range ({rangeStartDate} to {rangeEndDate}):
+                    </span>
+                    <span className="rounded-lg border border-border bg-white px-2.5 py-0.5 font-semibold text-navy-900">
+                      Planned: <strong>{rangeSummary.planned} hrs</strong>
+                    </span>
+                    <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-800">
+                      Held / Posted: <strong>{rangeSummary.posted} hrs</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("missing")}
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-0.5 font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer"
+                    >
+                      Not Posted (Missing): <strong>{rangeSummary.missing} hrs</strong>
+                    </button>
+                    {rangeSummary.cancelled > 0 ? (
+                      <span className="rounded-lg border border-slate-300 bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+                        Holiday / Cancelled: <strong>{rangeSummary.cancelled} hrs</strong>
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-lg border border-border bg-slate-50 px-2.5 py-1 font-semibold text-slate-700">
-                    Window: <strong>{data.startDate}</strong> to <strong>{data.endDate}</strong>
+                    Semester Window: <strong>{data.startDate}</strong> to <strong>{data.endDate}</strong>
                   </span>
                   <span className="rounded-lg border border-border bg-white px-2.5 py-1 font-semibold text-navy-900">
-                    Total Classes: <strong>{data.summary.total}</strong>
+                    Total Planned: <strong>{data.summary.total} hrs</strong>
                   </span>
                   <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
-                    Posted: <strong>{data.summary.posted}</strong>
+                    Posted: <strong>{data.summary.posted} hrs</strong>
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("missing")}
+                    className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer"
+                  >
+                    Past Not Posted: <strong>{pastNotPostedCount} hrs</strong>
+                  </button>
                   <span className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">
-                    Today Adjustments: <strong>{data.summary.adjusted}</strong>
+                    Today Adjustments: <strong>{data.summary.adjusted} hrs</strong>
                   </span>
                   <span className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-800">
-                    Upcoming: <strong>{data.summary.scheduled}</strong>
+                    Upcoming: <strong>{Math.max(0, data.summary.scheduled - pastNotPostedCount)} hrs</strong>
                   </span>
                   <span className="rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1 font-semibold text-purple-900">
                     Topics Covered:{" "}
@@ -257,13 +333,13 @@ export function SubjectScheduleCalendarModal({
                   </span>
                   {data.summary.cancelledOrHoliday > 0 ? (
                     <span className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-800">
-                      Cancelled/Holiday: <strong>{data.summary.cancelledOrHoliday}</strong>
+                      Cancelled/Holiday: <strong>{data.summary.cancelledOrHoliday} hrs</strong>
                     </span>
                   ) : null}
                 </div>
               </div>
 
-              {/* Tabs: Calendar | Last 7 Days Topics | All Covered Topics */}
+              {/* Tabs: Calendar | Missing / Not Posted | Last 7 Days Topics | All Covered Topics */}
               <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2">
                 <button
                   type="button"
@@ -277,6 +353,19 @@ export function SubjectScheduleCalendarModal({
                 >
                   <Calendar className="h-3.5 w-3.5" />
                   Calendar View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("missing")}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer",
+                    activeTab === "missing"
+                      ? "bg-rose-700 text-white shadow-xs"
+                      : "bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100",
+                  )}
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  Missing / Not Posted ({missingSlotEvents.length} hrs)
                 </button>
                 <button
                   type="button"
@@ -306,7 +395,46 @@ export function SubjectScheduleCalendarModal({
                 </button>
               </div>
 
-              {activeTab !== "calendar" ? (
+              {activeTab === "missing" ? (
+                <div className="rounded-xl border border-border overflow-hidden">
+                  {missingSlotEvents.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-emerald-700 font-semibold">
+                      All scheduled hours in this window have attendance posted!
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-border bg-rose-50/70 text-left text-[11px] font-bold uppercase text-rose-900">
+                            <th className="p-2.5">#</th>
+                            <th className="p-2.5">Date</th>
+                            <th className="p-2.5">Period / Slot</th>
+                            <th className="p-2.5">Faculty</th>
+                            <th className="p-2.5">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/70">
+                          {missingSlotEvents.map((ev, idx) => (
+                            <tr key={`${ev.date}-${ev.slotLabel}-${idx}`} className="hover:bg-rose-50/30">
+                              <td className="p-2.5 text-slate-500 font-semibold">{idx + 1}</td>
+                              <td className="p-2.5 font-semibold text-navy-900 whitespace-nowrap">{ev.date}</td>
+                              <td className="p-2.5 text-slate-700 whitespace-nowrap">
+                                {ev.slotLabel} {ev.time ? `(${ev.time})` : ""}
+                              </td>
+                              <td className="p-2.5 text-slate-700">{ev.facultyName || "—"}</td>
+                              <td className="p-2.5">
+                                <span className="inline-block rounded border border-rose-200 bg-rose-100 px-2 py-0.5 text-[10px] font-bold uppercase text-rose-800">
+                                  {ev.isAdjusted ? `Adjusted (${ev.adjustmentType || "Adj"}) · Not Posted` : "Not Posted"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              ) : activeTab !== "calendar" ? (
                 <div className="rounded-xl border border-border overflow-hidden">
                   {(() => {
                     const list = activeTab === "last7" ? last7DaysTopics : allCoveredTopics;
@@ -399,8 +527,13 @@ export function SubjectScheduleCalendarModal({
                   <div className="grid gap-2 sm:grid-cols-2">
                     {selectedEvents.map((ev, i) => {
                       const refToday = data.today || new Date().toISOString().slice(0, 10);
+                      const inSelectedRange =
+                        Boolean(rangeStartDate && rangeEndDate) &&
+                        ev.date >= (rangeStartDate as string) &&
+                        ev.date <= (rangeEndDate as string);
                       const isPastUnposted =
-                        ev.status === "scheduled" && ev.date < refToday;
+                        ev.status === "scheduled" &&
+                        (ev.date < refToday || (inSelectedRange && ev.date <= refToday));
                       const compLabel = formatTopicCompletion(ev.topicCompletion);
 
                       let badgeText = "Upcoming";
@@ -515,51 +648,76 @@ export function SubjectScheduleCalendarModal({
                         if (!cell.iso || cell.day == null) {
                           return <div key={idx} className="min-h-[48px] bg-slate-50/70" />;
                         }
-                        const dayEvents = eventsByDate.get(cell.iso) ?? [];
+                        const cellIso = cell.iso;
+                        const dayEvents = eventsByDate.get(cellIso) ?? [];
                         const refToday = data.today || new Date().toISOString().slice(0, 10);
-                        const hasPosted = dayEvents.some((e) => e.status === "posted");
-                        const hasAdjusted = dayEvents.some((e) => e.isAdjusted);
-                        const hasCancelled = dayEvents.every(
+                        const inSelectedRange =
+                          Boolean(rangeStartDate && rangeEndDate) &&
+                          cellIso >= (rangeStartDate as string) &&
+                          cellIso <= (rangeEndDate as string);
+                        const isOutsideRange =
+                          Boolean(rangeStartDate && rangeEndDate) && !inSelectedRange;
+
+                        const postedCount = dayEvents.filter((e) => e.status === "posted").length;
+                        const adjustedCount = dayEvents.filter(
+                          (e) => e.isAdjusted && e.status !== "posted" && e.status !== "cancelled" && e.status !== "holiday",
+                        ).length;
+                        const cancelledCount = dayEvents.filter(
                           (e) => e.status === "cancelled" || e.status === "holiday",
-                        );
-                        const isPastUnposted =
-                          !hasPosted &&
-                          !hasAdjusted &&
-                          !hasCancelled &&
-                          cell.iso < refToday;
+                        ).length;
+                        const unpostedCount = dayEvents.filter(
+                          (e) =>
+                            e.status === "scheduled" &&
+                            (cellIso < refToday || (inSelectedRange && cellIso <= refToday)),
+                        ).length;
+                        const upcomingCount = dayEvents.filter(
+                          (e) =>
+                            e.status === "scheduled" &&
+                            !(cellIso < refToday || (inSelectedRange && cellIso <= refToday)),
+                        ).length;
 
                         return (
                           <button
-                            key={cell.iso}
+                            key={cellIso}
                             type="button"
                             disabled={dayEvents.length === 0}
-                            onClick={() => setSelectedDate(cell.iso)}
+                            onClick={() => setSelectedDate(cellIso)}
                             className={cn(
                               "min-h-[48px] bg-white p-1 text-left transition-colors",
                               cell.isSunday && "bg-slate-50/60 text-slate-400",
+                              isOutsideRange && "opacity-55",
                               dayEvents.length > 0 && "hover:bg-slate-50 cursor-pointer",
-                              selectedDate === cell.iso && "ring-2 ring-inset ring-navy-800",
+                              selectedDate === cellIso && "ring-2 ring-inset ring-navy-800",
                             )}
                           >
                             <div className="text-[10px] font-bold text-slate-700">{cell.day}</div>
                             {dayEvents.length > 0 ? (
                               <div className="mt-0.5 flex flex-wrap gap-0.5">
-                                <span
-                                  className={cn(
-                                    "rounded px-1 py-0.2 text-[9px] font-bold",
-                                    hasAdjusted
-                                      ? "bg-amber-100 text-amber-800"
-                                      : hasPosted
-                                        ? "bg-emerald-100 text-emerald-800"
-                                        : hasCancelled
-                                          ? "bg-slate-200 text-slate-700"
-                                          : isPastUnposted
-                                            ? "bg-rose-100 text-rose-800"
-                                            : "bg-sky-100 text-sky-800",
-                                  )}
-                                >
-                                  {dayEvents.length} {dayEvents.length === 1 ? "cl" : "cls"}
-                                </span>
+                                {postedCount > 0 ? (
+                                  <span className="rounded bg-emerald-100 px-1 py-0.2 text-[9px] font-bold text-emerald-800">
+                                    {postedCount} {postedCount === 1 ? "hr" : "hrs"}
+                                  </span>
+                                ) : null}
+                                {unpostedCount > 0 ? (
+                                  <span className="rounded bg-rose-100 px-1 py-0.2 text-[9px] font-bold text-rose-800">
+                                    {unpostedCount} {unpostedCount === 1 ? "hr" : "hrs"}
+                                  </span>
+                                ) : null}
+                                {adjustedCount > 0 ? (
+                                  <span className="rounded bg-amber-100 px-1 py-0.2 text-[9px] font-bold text-amber-800">
+                                    {adjustedCount} adj
+                                  </span>
+                                ) : null}
+                                {upcomingCount > 0 ? (
+                                  <span className="rounded bg-sky-100 px-1 py-0.2 text-[9px] font-bold text-sky-800">
+                                    {upcomingCount} {upcomingCount === 1 ? "hr" : "hrs"}
+                                  </span>
+                                ) : null}
+                                {cancelledCount > 0 ? (
+                                  <span className="rounded bg-slate-200 px-1 py-0.2 text-[9px] font-bold text-slate-700">
+                                    {cancelledCount} hol
+                                  </span>
+                                ) : null}
                               </div>
                             ) : null}
                           </button>

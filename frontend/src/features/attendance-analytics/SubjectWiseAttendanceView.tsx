@@ -684,6 +684,8 @@ export function SubjectWiseAttendanceView() {
           semesterNumber={filters.semester !== "all" ? Number(filters.semester) : null}
           batch={filters.batch !== "all" ? String(filters.batch) : null}
           academicYear={filters.academicYear}
+          rangeStartDate={data?.startDate ?? null}
+          rangeEndDate={data?.endDate ?? null}
           onClose={() => setCalendarSubject(null)}
         />
       )}

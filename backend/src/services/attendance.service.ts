@@ -4915,15 +4915,49 @@ export async function getSubjectWiseStudentAttendance(filters: {
     scopeParams.push(filters.academicYear, filters.academicYear);
   }
 
+  const customHolidays = await listCustomHolidays({
+    startDate: mode !== "semester" && startDate ? startDate : "2000-01-01",
+    endDate: mode !== "semester" && endDate ? endDate : "2099-12-31",
+    scope: {
+      collegeId: filters.collegeId ?? undefined,
+      courseId: filters.courseId ?? undefined,
+      branchId: filters.branchId ?? undefined,
+      batch: filters.batch ?? undefined,
+      yearOfStudy: filters.yearOfStudy ?? undefined,
+      semesterNumber: filters.semester ?? undefined,
+    },
+  }).catch(() => []);
+  const holidayDates = Array.from(
+    new Set(customHolidays.map((h) => h.holidayDate).filter(Boolean)),
+  );
+  const holidayDateCond =
+    holidayDates.length > 0
+      ? `DATE_FORMAT(cs.session_date, '%Y-%m-%d') IN (${holidayDates.map(() => "?").join(",")})`
+      : "0=1";
+  const isDailyHolidaySql = `EXISTS (
+    SELECT 1 FROM ap_daily_timetable_activities dta
+    WHERE dta.timetable_date = cs.session_date
+      AND dta.branch_id = cs.branch_id
+      AND dta.timing_slot_id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
+      AND UPPER(TRIM(dta.change_type)) = 'HOLIDAY'
+      AND (
+        dta.section_name IS NULL
+        OR dta.section_name = ''
+        OR LOWER(TRIM(dta.section_name)) = LOWER(TRIM(COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), ''))))
+      )
+  )`;
+  const isHolidaySql = `(cs.status = 'holiday' OR ${holidayDateCond} OR ${isDailyHolidaySql})`;
+
   const where = [
     ...scopeWhere,
-    "COALESCE(cs.status, '') NOT IN ('cancelled', 'holiday')",
+    "COALESCE(cs.status, '') <> 'cancelled'",
+    `NOT ${isHolidaySql}`,
     "COALESCE(cs.attendance_mandatory, 1) = 1",
     "cs.subject_id IS NOT NULL",
     "cs.subject_id > 0",
     "UPPER(TRIM(COALESCE(cs.subject_name, ''))) NOT IN ('LIBRARY', 'SPORTS', 'APTITUDE', 'SOFT SKILLS', 'SOFT SKILL', 'CRT', 'GAMES', 'GENERAL', 'SPECIAL SLOT')",
   ];
-  const params: unknown[] = [...scopeParams];
+  const params: unknown[] = [...scopeParams, ...holidayDates];
 
   type StudentSubjectRow = RowDataPacket & {
     student_db_id: number;
@@ -4993,10 +5027,11 @@ export async function getSubjectWiseStudentAttendance(filters: {
       `
       SELECT
         COUNT(DISTINCT cs.id) AS planned_hours,
-        COUNT(DISTINCT CASE WHEN cs.status = 'holiday' THEN cs.id END) AS holiday_hours,
-        COUNT(DISTINCT CASE WHEN cs.status = 'cancelled' THEN cs.id END) AS cancelled_hours,
+        COUNT(DISTINCT CASE WHEN ap.id IS NULL AND ${isHolidaySql} THEN cs.id END) AS holiday_hours,
+        COUNT(DISTINCT CASE WHEN ap.id IS NULL AND cs.status = 'cancelled' AND NOT ${isHolidaySql} THEN cs.id END) AS cancelled_hours,
         COUNT(DISTINCT CASE
-          WHEN COALESCE(cs.status, '') NOT IN ('cancelled', 'holiday')
+          WHEN COALESCE(cs.status, '') <> 'cancelled'
+           AND NOT ${isHolidaySql}
            AND (
              COALESCE(cs.attendance_mandatory, 1) = 0
              OR cs.subject_id IS NULL
@@ -5006,10 +5041,11 @@ export async function getSubjectWiseStudentAttendance(filters: {
           THEN cs.id
         END) AS special_hours
       FROM ap_class_sessions cs
+      LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
       LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
       WHERE ${scopeWhere.join(" AND ")}
       `,
-      scopeParams,
+      [...holidayDates, ...holidayDates, ...holidayDates, ...scopeParams],
     ),
   ]);
 

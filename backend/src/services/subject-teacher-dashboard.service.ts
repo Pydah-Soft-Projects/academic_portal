@@ -2265,7 +2265,7 @@ export async function getSubjectScheduleCalendar(
 
   const actWhere = [
     "a.branch_id = ?",
-    "a.activity_date BETWEEN ? AND ?",
+    "a.timetable_date BETWEEN ? AND ?",
   ];
   const actParams: unknown[] = [input.branchId, startDate, endDate];
   if (cleanSec) {
@@ -2273,7 +2273,7 @@ export async function getSubjectScheduleCalendar(
     actParams.push(cleanSec);
   }
   if (input.semesterNumber != null) {
-    actWhere.push("(a.semester_number IS NULL OR a.semester_number = ?)");
+    actWhere.push("(a.semester IS NULL OR a.semester = ?)");
     actParams.push(input.semesterNumber);
   }
 
@@ -2359,20 +2359,19 @@ export async function getSubjectScheduleCalendar(
     >(
       `
       SELECT
-        DATE_FORMAT(a.activity_date, '%Y-%m-%d') AS activity_date,
-        COALESCE(a.timing_slot_id, a.period_slot_id) AS timing_slot_id,
-        a.subject_id,
-        a.subject_name,
+        DATE_FORMAT(a.timetable_date, '%Y-%m-%d') AS activity_date,
+        a.timing_slot_id,
+        a.new_subject_id AS subject_id,
+        a.new_subject_name AS subject_name,
         a.change_type,
-        a.reason,
-        a.faculty_staff_link_id,
-        sl.display_name AS faculty_name,
-        ts.label AS slot_label,
+        a.remarks AS reason,
+        NULL AS faculty_staff_link_id,
+        a.new_faculty_name AS faculty_name,
+        COALESCE(NULLIF(TRIM(a.slot_label), ''), ts.label) AS slot_label,
         ts.start_time,
         ts.end_time
       FROM ap_daily_timetable_activities a
-      LEFT JOIN ap_staff_link sl ON sl.id = a.faculty_staff_link_id
-      LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(a.timing_slot_id, a.period_slot_id)
+      LEFT JOIN ap_timing_template_slots ts ON ts.id = a.timing_slot_id
       WHERE ${actWhere.join(" AND ")}
       `,
       actParams,
