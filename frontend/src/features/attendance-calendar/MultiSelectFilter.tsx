@@ -49,6 +49,7 @@ export function MultiSelectFilter({
   }, []);
 
   const selectedSet = new Set(values);
+  const labelByValue = new Map(options.map((o) => [o.value, o.label]));
   const filtered = options.filter((option) =>
     option.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -57,7 +58,7 @@ export function MultiSelectFilter({
     values.length === 0
       ? allLabel
       : values.length === 1
-        ? values[0]
+        ? labelByValue.get(values[0]) ?? values[0]
         : `${values.length} selected`;
 
   function toggle(value: string) {
@@ -98,22 +99,25 @@ export function MultiSelectFilter({
 
       {values.length > 0 ? (
         <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {values.map((value) => (
-            <span
-              key={value}
-              className="inline-flex max-w-full items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800"
-            >
-              <span className="truncate">{value}</span>
-              <button
-                type="button"
-                aria-label={`Remove ${value}`}
-                onClick={() => toggle(value)}
-                className="rounded-full p-0.5 hover:bg-sky-100"
+          {values.map((value) => {
+            const displayLabel = labelByValue.get(value) ?? value;
+            return (
+              <span
+                key={value}
+                className="inline-flex max-w-full items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800"
               >
-                <X className="h-3 w-3" />
-              </button>
-            </span>
-          ))}
+                <span className="truncate">{displayLabel}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${displayLabel}`}
+                  onClick={() => toggle(value)}
+                  className="rounded-full p-0.5 hover:bg-sky-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            );
+          })}
         </div>
       ) : null}
 

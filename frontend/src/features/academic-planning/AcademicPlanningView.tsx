@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { useAuth } from "@/components/auth/AuthProvider";
+import { MultiSelectFilter } from "@/features/attendance-calendar/MultiSelectFilter";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
 
@@ -173,16 +174,18 @@ export function AcademicPlanningView() {
   );
 
   const [academicYear, setAcademicYear] = useState<string>("");
-  const [collegeId, setCollegeId] = useState<number | "all">("all");
-  const [courseId, setCourseId] = useState<number | "">("");
-  const [yearOfStudy, setYearOfStudy] = useState<number>(1);
-  const [semesterNumber, setSemesterNumber] = useState<number>(1);
+  const [selectedCollegeIds, setSelectedCollegeIds] = useState<string[]>([]);
+  const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
+  const [selectedYears, setSelectedYears] = useState<string[]>(["1"]);
+  const [selectedSemesters, setSelectedSemesters] = useState<string[]>(["1"]);
+  const [initializedDefaults, setInitializedDefaults] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [data, setData] = useState<PlanningResponse | null>(null);
+  const [foundSemesters, setFoundSemesters] = useState<SemesterInfo[]>([]);
 
   // Date range & event form state
   const [fromDate, setFromDate] = useState<string>("");
@@ -204,63 +207,99 @@ export function AcademicPlanningView() {
         "";
       if (def) setAcademicYear(def);
     }
-    if (collegeId === "all" && masters.colleges.length === 1) {
-      setCollegeId(masters.colleges[0]!.id);
+    if (!initializedDefaults && masters.courses.length > 0) {
+      const initColleges =
+        masters.colleges.length === 1 ? [String(masters.colleges[0]!.id)] : [];
+      if (initColleges.length > 0) setSelectedCollegeIds(initColleges);
+      const firstCourse =
+        initColleges.length > 0
+          ? masters.courses.find((c) => String(c.collegeId) === initColleges[0])
+          : masters.courses[0];
+      if (firstCourse) setSelectedCourseIds([String(firstCourse.id)]);
+      setInitializedDefaults(true);
     }
-  }, [masters, academicYear, collegeId]);
+  }, [masters, academicYear, initializedDefaults]);
 
   const filteredCourses = useMemo(() => {
-    if (collegeId === "all") return allCourses;
-    return allCourses.filter((c) => c.collegeId === collegeId);
-  }, [allCourses, collegeId]);
+    if (selectedCollegeIds.length === 0) return allCourses;
+    const colSet = new Set(selectedCollegeIds);
+    return allCourses.filter((c) => c.collegeId != null && colSet.has(String(c.collegeId)));
+  }, [allCourses, selectedCollegeIds]);
 
-  // Keep courseId valid when college changes
+  // Prune invalid selectedCourseIds when college selection changes
   useEffect(() => {
-    if (filteredCourses.length === 0) {
-      setCourseId("");
-      return;
+    if (selectedCourseIds.length === 0) return;
+    const validIds = new Set(filteredCourses.map((c) => String(c.id)));
+    const next = selectedCourseIds.filter((id) => validIds.has(id));
+    if (next.length !== selectedCourseIds.length) {
+      setSelectedCourseIds(next);
     }
-    const stillValid = filteredCourses.some((c) => c.id === courseId);
-    if (!stillValid) {
-      setCourseId(filteredCourses[0]!.id);
-    }
-  }, [filteredCourses, courseId]);
+  }, [filteredCourses, selectedCourseIds]);
 
-  const selectedCourse = useMemo(
-    () => filteredCourses.find((c) => c.id === courseId) ?? null,
-    [filteredCourses, courseId],
-  );
+  const targetCourses = useMemo(() => {
+    if (selectedCourseIds.length === 0) return filteredCourses;
+    const set = new Set(selectedCourseIds);
+    return filteredCourses.filter((c) => set.has(String(c.id)));
+  }, [filteredCourses, selectedCourseIds]);
 
   const yearOptions = useMemo(() => {
-    if (!selectedCourse) return [1, 2, 3, 4];
-    if (selectedCourse.yearOptions?.length) return selectedCourse.yearOptions;
-    const total = Math.max(1, selectedCourse.totalYears ?? 4);
-    return Array.from({ length: total }, (_, idx) => idx + 1);
-  }, [selectedCourse]);
+    if (targetCourses.length === 0) return [1, 2, 3, 4];
+    const set = new Set<number>();
+    for (const c of targetCourses) {
+      if (c.yearOptions?.length) {
+        c.yearOptions.forEach((y) => set.add(y));
+      } else {
+        const total = Math.max(1, c.totalYears ?? 4);
+        for (let i = 1; i <= total; i++) set.add(i);
+      }
+    }
+    return Array.from(set).sort((a, b) => a - b);
+  }, [targetCourses]);
 
   const semesterOptions = useMemo(() => {
-    if (!selectedCourse) return [1, 2];
-    const cfg = selectedCourse.yearSemesterConfig?.find(
-      (item) => item.year === yearOfStudy,
-    );
-    const count = Math.max(
-      1,
-      cfg?.semesters ?? selectedCourse.semestersPerYear ?? 2,
-    );
-    return Array.from({ length: count }, (_, idx) => idx + 1);
-  }, [selectedCourse, yearOfStudy]);
-
-  useEffect(() => {
-    if (!yearOptions.includes(yearOfStudy)) {
-      setYearOfStudy(yearOptions[0] ?? 1);
+    if (targetCourses.length === 0) return [1, 2];
+    const activeYears =
+      selectedYears.length > 0 ? selectedYears.map(Number) : yearOptions;
+    const set = new Set<number>();
+    for (const c of targetCourses) {
+      for (const yr of activeYears) {
+        const cfg = c.yearSemesterConfig?.find((item) => item.year === yr);
+        const count = Math.max(1, cfg?.semesters ?? c.semestersPerYear ?? 2);
+        for (let s = 1; s <= count; s++) set.add(s);
+      }
     }
-  }, [yearOptions, yearOfStudy]);
+    return Array.from(set).sort((a, b) => a - b);
+  }, [targetCourses, selectedYears, yearOptions]);
 
-  useEffect(() => {
-    if (!semesterOptions.includes(semesterNumber)) {
-      setSemesterNumber(semesterOptions[0] ?? 1);
+  const targetCombinations = useMemo(() => {
+    const yrs = selectedYears.length > 0
+      ? yearOptions.filter((y) => selectedYears.includes(String(y)))
+      : yearOptions;
+    const sems = selectedSemesters.length > 0
+      ? semesterOptions.filter((s) => selectedSemesters.includes(String(s)))
+      : semesterOptions;
+    const combos: Array<{
+      courseId: number;
+      collegeId: number | null;
+      courseName: string;
+      yearOfStudy: number;
+      semesterNumber: number;
+    }> = [];
+    for (const c of targetCourses) {
+      for (const yr of yrs) {
+        for (const sem of sems) {
+          combos.push({
+            courseId: c.id,
+            collegeId: c.collegeId ?? null,
+            courseName: c.name,
+            yearOfStudy: yr,
+            semesterNumber: sem,
+          });
+        }
+      }
     }
-  }, [semesterOptions, semesterNumber]);
+    return combos.slice(0, 24);
+  }, [targetCourses, selectedYears, selectedSemesters, yearOptions, semesterOptions]);
 
   const selectedAcademicYearObj = useMemo(
     () => academicYears.find((y) => y.label === academicYear) ?? null,
@@ -268,37 +307,81 @@ export function AcademicPlanningView() {
   );
 
   const fetchPlanning = useCallback(async () => {
-    if (!academicYear || !courseId) {
+    if (!academicYear || targetCombinations.length === 0) {
       setData(null);
+      setFoundSemesters([]);
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const params = new URLSearchParams({
-        academicYear,
-        courseId: String(courseId),
-        yearOfStudy: String(yearOfStudy),
-        semesterNumber: String(semesterNumber),
-      });
-      if (selectedAcademicYearObj?.id) {
-        params.set("academicYearId", String(selectedAcademicYearObj.id));
+      const results = await Promise.all(
+        targetCombinations.map(async (combo) => {
+          const params = new URLSearchParams({
+            academicYear,
+            courseId: String(combo.courseId),
+            yearOfStudy: String(combo.yearOfStudy),
+            semesterNumber: String(combo.semesterNumber),
+          });
+          if (selectedAcademicYearObj?.id) {
+            params.set("academicYearId", String(selectedAcademicYearObj.id));
+          }
+          if (combo.collegeId != null) {
+            params.set("collegeId", String(combo.collegeId));
+          } else if (selectedCollegeIds.length === 1) {
+            params.set("collegeId", selectedCollegeIds[0]!);
+          }
+          const res = await apiFetch(`/academic-planning?${params.toString()}`, {
+            cache: "no-store",
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(
+              typeof body?.message === "string"
+                ? body.message
+                : "Failed to load academic planning",
+            );
+          }
+          return body as PlanningResponse;
+        }),
+      );
+
+      const validSems = results
+        .map((r) => r.semester)
+        .filter((s) => s.found && s.startDate && s.endDate);
+      setFoundSemesters(validSems);
+
+      let mergedSemester: SemesterInfo = results[0]!.semester;
+      if (validSems.length > 0) {
+        const minStart = validSems
+          .map((s) => s.startDate!)
+          .sort()[0]!;
+        const maxEnd = validSems
+          .map((s) => s.endDate!)
+          .sort()
+          .slice(-1)[0]!;
+        mergedSemester = {
+          ...validSems[0]!,
+          startDate: minStart,
+          endDate: maxEnd,
+        };
       }
-      if (collegeId !== "all") {
-        params.set("collegeId", String(collegeId));
+
+      const seenEventIds = new Set<number>();
+      const mergedEvents: PlanningEvent[] = [];
+      for (const r of results) {
+        for (const ev of r.events) {
+          if (!seenEventIds.has(ev.id)) {
+            seenEventIds.add(ev.id);
+            mergedEvents.push(ev);
+          }
+        }
       }
-      const res = await apiFetch(`/academic-planning?${params.toString()}`, {
-        cache: "no-store",
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(
-          typeof body?.message === "string"
-            ? body.message
-            : "Failed to load academic planning",
-        );
-      }
-      setData(body as PlanningResponse);
+      mergedEvents.sort(
+        (a, b) => a.startDate.localeCompare(b.startDate) || a.id - b.id,
+      );
+
+      setData({ semester: mergedSemester, events: mergedEvents });
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to load academic planning",
@@ -306,14 +389,7 @@ export function AcademicPlanningView() {
     } finally {
       setLoading(false);
     }
-  }, [
-    academicYear,
-    selectedAcademicYearObj?.id,
-    collegeId,
-    courseId,
-    yearOfStudy,
-    semesterNumber,
-  ]);
+  }, [academicYear, selectedAcademicYearObj?.id, selectedCollegeIds, targetCombinations]);
 
   useEffect(() => {
     void fetchPlanning();
@@ -328,7 +404,7 @@ export function AcademicPlanningView() {
     setCustomName("");
     setDescription("");
     setMessage(null);
-  }, [academicYear, collegeId, courseId, yearOfStudy, semesterNumber]);
+  }, [academicYear, selectedCollegeIds, selectedCourseIds, selectedYears, selectedSemesters]);
 
   const semester = data?.semester ?? null;
   const events = useMemo(() => data?.events ?? [], [data?.events]);
@@ -413,7 +489,7 @@ export function AcademicPlanningView() {
 
   async function handleSaveEvent(e: React.FormEvent) {
     e.preventDefault();
-    if (!academicYear || !courseId) return;
+    if (!academicYear || targetCombinations.length === 0) return;
     if (!fromDate || !toDate) {
       setError("Please select From Date and To Date (click on the calendar or pick dates).");
       return;
@@ -444,32 +520,54 @@ export function AcademicPlanningView() {
         }
         setMessage(`Updated "${customName.trim()}".`);
       } else {
-        const res = await apiFetch("/academic-planning/events", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            academicYearId: selectedAcademicYearObj?.id ?? null,
-            academicYearLabel: academicYear,
-            collegeId:
-              collegeId !== "all"
-                ? collegeId
-                : semester?.collegeId ?? selectedCourse?.collegeId ?? null,
-            courseId,
-            yearOfStudy,
-            semesterNumber,
-            batch: semester?.batch ?? null,
-            eventType,
-            title: customName.trim(),
-            description: description.trim() || null,
-            startDate: fromDate,
-            endDate: toDate,
+        const targets =
+          foundSemesters.length > 0
+            ? foundSemesters.map((s) => ({
+                courseId: s.courseId,
+                collegeId: s.collegeId ?? null,
+                yearOfStudy: s.yearOfStudy,
+                semesterNumber: s.semesterNumber,
+                batch: s.batch ?? null,
+              }))
+            : targetCombinations.map((c) => ({
+                courseId: c.courseId,
+                collegeId: c.collegeId,
+                yearOfStudy: c.yearOfStudy,
+                semesterNumber: c.semesterNumber,
+                batch: null,
+              }));
+
+        await Promise.all(
+          targets.map(async (target) => {
+            const res = await apiFetch("/academic-planning/events", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                academicYearId: selectedAcademicYearObj?.id ?? null,
+                academicYearLabel: academicYear,
+                collegeId: target.collegeId,
+                courseId: target.courseId,
+                yearOfStudy: target.yearOfStudy,
+                semesterNumber: target.semesterNumber,
+                batch: target.batch,
+                eventType,
+                title: customName.trim(),
+                description: description.trim() || null,
+                startDate: fromDate,
+                endDate: toDate,
+              }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              throw new Error(body?.message || "Failed to save event");
+            }
           }),
-        });
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(body?.message || "Failed to save event");
-        }
-        setMessage(`Marked "${customName.trim()}" on the academic plan.`);
+        );
+        setMessage(
+          targets.length > 1
+            ? `Marked "${customName.trim()}" across ${targets.length} selected cohorts.`
+            : `Marked "${customName.trim()}" on the academic plan.`,
+        );
       }
       clearSelection();
       await fetchPlanning();
@@ -533,85 +631,50 @@ export function AcademicPlanningView() {
           </div>
 
           {colleges.length > 1 && (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">
-                College
-              </label>
-              <select
-                value={collegeId}
-                onChange={(e) =>
-                  setCollegeId(
-                    e.target.value === "all" ? "all" : Number(e.target.value),
-                  )
-                }
-                className="w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none"
-              >
-                <option value="all">All Colleges</option>
-                {colleges.map((col) => (
-                  <option key={col.id} value={col.id}>
-                    {col.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <MultiSelectFilter
+              label="College"
+              allLabel="All Colleges"
+              options={colleges.map((col) => ({
+                value: String(col.id),
+                label: col.name,
+              }))}
+              values={selectedCollegeIds}
+              onChange={setSelectedCollegeIds}
+            />
           )}
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Course
-            </label>
-            <select
-              value={courseId}
-              onChange={(e) =>
-                setCourseId(e.target.value ? Number(e.target.value) : "")
-              }
-              className="w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none"
-            >
-              {filteredCourses.length === 0 ? (
-                <option value="">No courses</option>
-              ) : (
-                filteredCourses.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))
-              )}
-            </select>
-          </div>
+          <MultiSelectFilter
+            label="Course"
+            allLabel="All Courses"
+            options={filteredCourses.map((c) => ({
+              value: String(c.id),
+              label: c.name,
+            }))}
+            values={selectedCourseIds}
+            onChange={setSelectedCourseIds}
+          />
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Course Year
-            </label>
-            <select
-              value={yearOfStudy}
-              onChange={(e) => setYearOfStudy(Number(e.target.value))}
-              className="w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none"
-            >
-              {yearOptions.map((yr) => (
-                <option key={yr} value={yr}>
-                  Year {yr}
-                </option>
-              ))}
-            </select>
-          </div>
+          <MultiSelectFilter
+            label="Course Year"
+            allLabel="All Years"
+            options={yearOptions.map((yr) => ({
+              value: String(yr),
+              label: `Year ${yr}`,
+            }))}
+            values={selectedYears}
+            onChange={setSelectedYears}
+          />
 
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Semester
-            </label>
-            <select
-              value={semesterNumber}
-              onChange={(e) => setSemesterNumber(Number(e.target.value))}
-              className="w-full rounded-md border border-border bg-white px-3 py-2 text-sm text-slate-900 focus:border-primary focus:outline-none"
-            >
-              {semesterOptions.map((sem) => (
-                <option key={sem} value={sem}>
-                  Semester {sem}
-                </option>
-              ))}
-            </select>
-          </div>
+          <MultiSelectFilter
+            label="Semester"
+            allLabel="All Semesters"
+            options={semesterOptions.map((sem) => ({
+              value: String(sem),
+              label: `Semester ${sem}`,
+            }))}
+            values={selectedSemesters}
+            onChange={setSelectedSemesters}
+          />
         </div>
       </div>
 
@@ -979,7 +1042,12 @@ export function AcademicPlanningView() {
                         </span>
                       </td>
                       <td className="py-2.5 pr-3 font-medium text-slate-900">
-                        {ev.title}
+                        <div>{ev.title}</div>
+                        {targetCombinations.length > 1 && (
+                          <div className="text-[11px] font-normal text-slate-500">
+                            {allCourses.find((c) => c.id === ev.courseId)?.name ?? `Course ${ev.courseId}`} · Y{ev.yearOfStudy} S{ev.semesterNumber}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 pr-3 text-slate-700">
                         {formatDisplayDate(ev.startDate)}
