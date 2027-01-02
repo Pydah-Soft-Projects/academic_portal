@@ -81,6 +81,7 @@ type Payload = {
     savedTopic: {
       topicId: number | null;
       topicName: string | null;
+      completion?: string | null;
     } | null;
     topics: Array<{
       id: number;
@@ -93,6 +94,42 @@ type Payload = {
   } | null;
   students: StudentMark[];
 };
+
+type TopicCompletion = "partial" | "50_completed" | "full_completed";
+
+const TOPIC_COMPLETION_OPTIONS: Array<{
+  value: TopicCompletion;
+  label: string;
+  badgeClass: string;
+}> = [
+  {
+    value: "partial",
+    label: "Partial",
+    badgeClass: "bg-amber-100 text-amber-800 border-amber-200",
+  },
+  {
+    value: "50_completed",
+    label: "50% Completed",
+    badgeClass: "bg-sky-100 text-sky-800 border-sky-200",
+  },
+  {
+    value: "full_completed",
+    label: "Full Completed",
+    badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  },
+];
+
+function getCompletionLabel(val: string | null | undefined): string | null {
+  if (!val) return null;
+  return TOPIC_COMPLETION_OPTIONS.find((o) => o.value === val)?.label ?? val;
+}
+
+function getCompletionBadgeClass(val: string | null | undefined): string {
+  return (
+    TOPIC_COMPLETION_OPTIONS.find((o) => o.value === val)?.badgeClass ??
+    "bg-slate-100 text-slate-700 border-slate-200"
+  );
+}
 
 const MARKS: AttendanceMark[] = ["present", "absent"];
 
@@ -147,7 +184,14 @@ export function AttendancePostSessionView() {
   const [saved, setSaved] = useState<string | null>(null);
   const [editReason, setEditReason] = useState("");
   const [selectedTopicId, setSelectedTopicId] = useState<number | "">("");
+  const [selectedTopicCompletion, setSelectedTopicCompletion] =
+    useState<TopicCompletion>("full_completed");
   const [topicUpdating, setTopicUpdating] = useState(false);
+  const [showTopicModal, setShowTopicModal] = useState(false);
+  const [modalUnitNumber, setModalUnitNumber] = useState<number>(1);
+  const [modalTopicId, setModalTopicId] = useState<number | "">("");
+  const [modalTopicCompletion, setModalTopicCompletion] =
+    useState<TopicCompletion>("full_completed");
 
   useEffect(() => {
     let cancelled = false;
@@ -202,7 +246,22 @@ export function AttendancePostSessionView() {
               data.lessonPlan.savedTopic?.topicId ??
               data.lessonPlan.suggestedTopic?.topicId ??
               "";
+            const initialCompletion =
+              (data.lessonPlan.savedTopic?.completion as TopicCompletion | undefined) ??
+              "full_completed";
             setSelectedTopicId(initialTopicId);
+            setSelectedTopicCompletion(initialCompletion);
+            if (searchParams.get("selectTopic") === "1") {
+              const currentTopic = data.lessonPlan.topics.find(
+                (t) => t.id === Number(initialTopicId),
+              );
+              setModalUnitNumber(
+                currentTopic?.unitNumber ?? data.lessonPlan.suggestedTopic?.unitNumber ?? 1,
+              );
+              setModalTopicId(initialTopicId);
+              setModalTopicCompletion(initialCompletion);
+              setShowTopicModal(true);
+            }
           } else {
             setSelectedTopicId("");
           }
@@ -353,6 +412,7 @@ export function AttendancePostSessionView() {
             editReason: payload?.posted ? editReason : undefined,
             lessonPlanTopicId: chosenTopic ? chosenTopic.id : null,
             lessonPlanTopicName: chosenTopic ? chosenTopic.topicName : null,
+            lessonPlanTopicCompletion: chosenTopic ? selectedTopicCompletion : null,
             students: students.map((s) => ({
               studentDbId: s.studentDbId,
               admissionNumber: s.admissionNo,
@@ -381,10 +441,56 @@ export function AttendancePostSessionView() {
     }
   }
 
-  async function handleUpdateTopicOnly() {
-    if (!payload?.lessonPlan || !selectedTopicId) return;
+  const lessonPlanUnits = useMemo(() => {
+    const lp = payload?.lessonPlan;
+    if (!lp) return [];
+    const map = new Map<
+      number,
+      {
+        unitNumber: number;
+        unitTitle: string;
+        topics: typeof lp.topics;
+      }
+    >();
+    for (const t of lp.topics) {
+      let entry = map.get(t.unitNumber);
+      if (!entry) {
+        entry = {
+          unitNumber: t.unitNumber,
+          unitTitle: t.unitTitle || `Unit ${t.unitNumber}`,
+          topics: [],
+        };
+        map.set(t.unitNumber, entry);
+      }
+      entry.topics.push(t);
+    }
+    return [...map.values()].sort((a, b) => a.unitNumber - b.unitNumber);
+  }, [payload?.lessonPlan]);
+
+  function openTopicModal() {
+    const lp = payload?.lessonPlan;
+    if (!lp) return;
+    const currentId = selectedTopicId || lp.savedTopic?.topicId || lp.suggestedTopic?.topicId || "";
+    const currentTopic = lp.topics.find((t) => t.id === Number(currentId));
+    setModalUnitNumber(
+      currentTopic?.unitNumber ?? lp.suggestedTopic?.unitNumber ?? lessonPlanUnits[0]?.unitNumber ?? 1,
+    );
+    setModalTopicId(currentId);
+    setModalTopicCompletion(
+      (lp.savedTopic?.completion as TopicCompletion | undefined) ?? selectedTopicCompletion,
+    );
+    setShowTopicModal(true);
+  }
+
+  async function handleUpdateTopicOnly(
+    topicIdOverride?: number | "",
+    completionOverride?: TopicCompletion,
+  ) {
+    const targetId = topicIdOverride ?? selectedTopicId;
+    const targetCompletion = completionOverride ?? selectedTopicCompletion;
+    if (!payload?.lessonPlan || !targetId) return;
     const chosenTopic = payload.lessonPlan.topics.find(
-      (t) => t.id === Number(selectedTopicId),
+      (t) => t.id === Number(targetId),
     );
     if (!chosenTopic) return;
     setTopicUpdating(true);
@@ -399,6 +505,7 @@ export function AttendancePostSessionView() {
           body: JSON.stringify({
             lessonPlanTopicId: chosenTopic.id,
             lessonPlanTopicName: chosenTopic.topicName,
+            lessonPlanTopicCompletion: targetCompletion,
           }),
         },
       );
@@ -410,6 +517,8 @@ export function AttendancePostSessionView() {
             : "Failed to update topic",
         );
       }
+      setSelectedTopicId(chosenTopic.id);
+      setSelectedTopicCompletion(targetCompletion);
       setPayload((prev) =>
         prev && prev.lessonPlan
           ? {
@@ -419,12 +528,16 @@ export function AttendancePostSessionView() {
                 savedTopic: {
                   topicId: chosenTopic.id,
                   topicName: chosenTopic.topicName,
+                  completion: targetCompletion,
                 },
               },
             }
           : prev,
       );
-      setSaved(`Topic updated to "${chosenTopic.topicName}"`);
+      setSaved(
+        `Topic updated to "${chosenTopic.topicName}" (${getCompletionLabel(targetCompletion)})`,
+      );
+      setShowTopicModal(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update topic");
     } finally {
@@ -723,52 +836,71 @@ export function AttendancePostSessionView() {
                 <div className="font-bold text-indigo-950">
                   {payload.posted ? "Lesson Plan Topic (Posted)" : "Today's Topic (Approved Lesson Plan)"}
                 </div>
-                <div className="text-[11px] text-indigo-800">
-                  {payload.posted && payload.lessonPlan.savedTopic?.topicName ? (
-                    <>
-                      Recorded Topic: <strong>{payload.lessonPlan.savedTopic.topicName}</strong>
-                    </>
-                  ) : (
-                    <>
-                      {payload.lessonPlan.planType === "experiments" ? "Exp" : "Unit"}{" "}
-                      {payload.lessonPlan.suggestedTopic.unitNumber} ·{" "}
-                      <strong>{payload.lessonPlan.suggestedTopic.topicName}</strong>{" "}
-                      <span className="text-indigo-700">
-                        (Slot {payload.lessonPlan.suggestedTopic.slotInTopic} of{" "}
-                        {payload.lessonPlan.suggestedTopic.slotsCount} · Class #
-                        {payload.lessonPlan.suggestedTopic.overallSlotNumber})
-                      </span>
-                    </>
-                  )}
+                <div className="text-[11px] text-indigo-800 flex flex-wrap items-center gap-1.5">
+                  {(() => {
+                    if (payload.posted) {
+                      if (payload.lessonPlan!.savedTopic?.topicName) {
+                        const compLabel = getCompletionLabel(payload.lessonPlan!.savedTopic?.completion);
+                        return (
+                          <>
+                            <span>
+                              Topic: <strong>{payload.lessonPlan!.savedTopic.topicName}</strong>
+                            </span>
+                            {compLabel ? (
+                              <span
+                                className={cn(
+                                  "rounded border px-1.5 py-0.5 text-[10px] font-bold",
+                                  getCompletionBadgeClass(payload.lessonPlan!.savedTopic?.completion),
+                                )}
+                              >
+                                {compLabel}
+                              </span>
+                            ) : null}
+                          </>
+                        );
+                      }
+                      return <span className="text-indigo-700">No topic selected yet</span>;
+                    }
+                    const activeTopic = payload.lessonPlan!.topics.find(
+                      (t) => t.id === Number(selectedTopicId),
+                    );
+                    if (activeTopic) {
+                      const compLabel = getCompletionLabel(selectedTopicCompletion);
+                      return (
+                        <>
+                          <span>
+                            {payload.lessonPlan!.planType === "experiments" ? "Exp" : "Unit"}{" "}
+                            {activeTopic.unitNumber} ·{" "}
+                            <strong>{activeTopic.topicName}</strong>{" "}
+                            <span className="text-indigo-700">
+                              ({activeTopic.slotsCount} {activeTopic.slotsCount === 1 ? "slot" : "slots"})
+                            </span>
+                          </span>
+                          {compLabel ? (
+                            <span
+                              className={cn(
+                                "rounded border px-1.5 py-0.5 text-[10px] font-bold",
+                                getCompletionBadgeClass(selectedTopicCompletion),
+                              )}
+                            >
+                              {compLabel}
+                            </span>
+                          ) : null}
+                        </>
+                      );
+                    }
+                    return <span className="text-indigo-700">Click Select Topic to choose</span>;
+                  })()}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  value={selectedTopicId}
-                  onChange={(e) =>
-                    setSelectedTopicId(e.target.value ? Number(e.target.value) : "")
-                  }
-                  className="h-8 max-w-xs rounded-md border border-indigo-200 bg-white px-2 text-xs font-medium text-slate-800 outline-none focus:border-navy-800"
-                >
-                  {payload.lessonPlan.topics.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {payload.lessonPlan!.planType === "experiments" ? "Exp" : "U"}
-                      {t.unitNumber}.{t.topicOrder} — {t.topicName} ({t.slotsCount} {t.slotsCount === 1 ? "slot" : "slots"})
-                    </option>
-                  ))}
-                </select>
-                {payload.posted ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={topicUpdating || !selectedTopicId}
-                    onClick={() => void handleUpdateTopicOnly()}
-                  >
-                    {topicUpdating ? "Updating..." : "Update Topic"}
-                  </Button>
-                ) : null}
-              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={openTopicModal}
+              >
+                {payload.posted ? "Update Topic" : "Select / Change Topic"}
+              </Button>
             </div>
           </div>
         ) : null}
@@ -1137,6 +1269,155 @@ export function AttendancePostSessionView() {
               <Button size="sm" disabled={busy} onClick={() => void executeSubmit()}>
                 {busy ? "Saving…" : payload.posted ? "Confirm Update" : "Confirm Submit"}
               </Button>
+            </div>
+          </div>
+        </Modal>
+      ) : null}
+
+      {showTopicModal && payload.lessonPlan ? (
+        <Modal
+          title={payload.posted ? "Update Lesson Plan Topic" : "Select Today's Topic"}
+          onClose={() => setShowTopicModal(false)}
+        >
+          <div className="space-y-4">
+            {payload.lessonPlan.planType === "units" ? (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  1. Select Unit
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto">
+                  {lessonPlanUnits.map((u) => {
+                    const active = u.unitNumber === modalUnitNumber;
+                    return (
+                      <button
+                        key={u.unitNumber}
+                        type="button"
+                        onClick={() => {
+                          setModalUnitNumber(u.unitNumber);
+                          if (u.topics.length > 0 && !u.topics.some((t) => t.id === Number(modalTopicId))) {
+                            setModalTopicId(u.topics[0]!.id);
+                          }
+                        }}
+                        className={cn(
+                          "rounded-lg border px-2.5 py-2 text-left text-xs transition-colors cursor-pointer",
+                          active
+                            ? "border-navy-800 bg-navy-900 text-white font-semibold"
+                            : "border-border bg-white text-slate-700 hover:bg-slate-50",
+                        )}
+                      >
+                        <div className="truncate font-bold">Unit {u.unitNumber}</div>
+                        <div className={cn("truncate text-[10px]", active ? "text-white/80" : "text-slate-500")}>
+                          {u.unitTitle}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                {payload.lessonPlan.planType === "units"
+                  ? `2. Select Topic (Unit ${modalUnitNumber})`
+                  : "Select Experiment / Topic"}
+              </label>
+              <div className="max-h-60 space-y-1.5 overflow-y-auto rounded-lg border border-border bg-slate-50/50 p-2">
+                {(payload.lessonPlan.planType === "units"
+                  ? lessonPlanUnits.find((u) => u.unitNumber === modalUnitNumber)?.topics ?? []
+                  : payload.lessonPlan.topics
+                ).map((t) => {
+                  const isSelected = Number(modalTopicId) === t.id;
+                  const isSuggested = t.id === payload.lessonPlan!.suggestedTopic.topicId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setModalTopicId(t.id)}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors cursor-pointer",
+                        isSelected
+                          ? "border-indigo-600 bg-indigo-50 text-indigo-950 font-semibold ring-1 ring-indigo-600/20"
+                          : "border-border bg-white text-slate-700 hover:bg-slate-50",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-navy-900">
+                            {payload.lessonPlan!.planType === "experiments" ? `E${t.unitNumber}` : `T${t.topicOrder}`}
+                          </span>
+                          <span className="truncate">{t.topicName}</span>
+                          {isSuggested ? (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                              Today&apos;s Suggested
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-semibold text-slate-500">
+                        {t.slotsCount} {t.slotsCount === 1 ? "slot" : "slots"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                {payload.lessonPlan.planType === "units" ? "3. Completion Status" : "2. Completion Status"}
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {TOPIC_COMPLETION_OPTIONS.map((opt) => {
+                  const active = modalTopicCompletion === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setModalTopicCompletion(opt.value)}
+                      className={cn(
+                        "rounded-lg border px-2.5 py-2 text-xs font-bold transition-colors cursor-pointer text-center",
+                        active
+                          ? "border-navy-800 bg-navy-900 text-white shadow-xs"
+                          : "border-border bg-white text-slate-700 hover:bg-slate-50",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowTopicModal(false)}
+              >
+                Cancel
+              </Button>
+              {payload.posted ? (
+                <Button
+                  size="sm"
+                  disabled={topicUpdating || !modalTopicId}
+                  onClick={() => void handleUpdateTopicOnly(modalTopicId, modalTopicCompletion)}
+                >
+                  {topicUpdating ? "Updating..." : "Update Topic"}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={!modalTopicId}
+                  onClick={() => {
+                    setSelectedTopicId(modalTopicId);
+                    setSelectedTopicCompletion(modalTopicCompletion);
+                    setShowTopicModal(false);
+                  }}
+                >
+                  Confirm Topic
+                </Button>
+              )}
             </div>
           </div>
         </Modal>

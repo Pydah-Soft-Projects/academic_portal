@@ -27,6 +27,7 @@ import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { useLoading } from "@/context/LoadingContext";
 import { SubjectAttendanceDetailsModal } from "./SubjectAttendanceDetailsModal";
+import { SubjectScheduleCalendarModal } from "./SubjectScheduleCalendarModal";
 
 export type AssignedSubjectItem = {
   subjectId: number;
@@ -109,6 +110,7 @@ export function MySubjectsView() {
   const [typeFilter, setTypeFilter] = useState<"all" | "theory" | "lab">("all");
   const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
   const [selectedAttendanceSubject, setSelectedAttendanceSubject] = useState<SubjectItem | null>(null);
+  const [selectedCalendarSubject, setSelectedCalendarSubject] = useState<SubjectItem | null>(null);
 
   const currentAY =
     filters.academicYear ||
@@ -125,8 +127,6 @@ export function MySubjectsView() {
       try {
         const params = new URLSearchParams();
         if (filters.date) params.set("date", filters.date);
-        if (currentAY) params.set("academicYear", currentAY);
-        if (filters.semester) params.set("semester", String(filters.semester));
 
         const res = await apiFetch(`/faculty/dashboard?${params.toString()}`);
         if (!res.ok) {
@@ -152,7 +152,7 @@ export function MySubjectsView() {
     return () => {
       cancelled = true;
     };
-  }, [filters.date, currentAY, filters.semester]);
+  }, [filters.date]);
 
   const enrichSubjects = (list: AssignedSubjectItem[] | undefined): SubjectItem[] => {
     if (!list) return [];
@@ -612,6 +612,16 @@ export function MySubjectsView() {
                     <span>Marks</span>
                   </Button>
                 </Link>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setSelectedCalendarSubject(sub)}
+                  className="flex-1 text-xs font-semibold h-8 gap-1 hover:border-indigo-500 hover:text-indigo-700 hover:bg-indigo-50/50"
+                  title="View semester calendar including Today Timetable adjustments"
+                >
+                  <Calendar className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>Calendar</span>
+                </Button>
               </div>
             </div>
           ))}
@@ -689,6 +699,15 @@ export function MySubjectsView() {
                           Marks
                         </Button>
                       </Link>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setSelectedCalendarSubject(sub)}
+                        className="h-7 text-[11px] px-2.5 font-semibold hover:border-indigo-500 hover:text-indigo-700"
+                        title="View semester calendar including Today Timetable adjustments"
+                      >
+                        Calendar
+                      </Button>
                     </div>
                   </td>
                 </tr>
@@ -717,6 +736,23 @@ export function MySubjectsView() {
           batch={selectedAttendanceSubject.batch}
           isLab={selectedAttendanceSubject.isLab}
           onClose={() => setSelectedAttendanceSubject(null)}
+        />
+      )}
+
+      {/* Subject Semester Calendar Modal (with Today Timetable Adjustments) */}
+      {selectedCalendarSubject && (
+        <SubjectScheduleCalendarModal
+          subjectId={selectedCalendarSubject.subjectId}
+          subjectName={selectedCalendarSubject.subjectName}
+          subjectCode={selectedCalendarSubject.subjectCode}
+          branchId={selectedCalendarSubject.branchId}
+          branchName={selectedCalendarSubject.branchName}
+          sectionName={selectedCalendarSubject.sectionName}
+          yearOfStudy={selectedCalendarSubject.yearOfStudy}
+          semesterNumber={selectedCalendarSubject.semesterNumber}
+          batch={selectedCalendarSubject.batch}
+          academicYear={selectedCalendarSubject.academicYear || currentAY}
+          onClose={() => setSelectedCalendarSubject(null)}
         />
       )}
     </div>

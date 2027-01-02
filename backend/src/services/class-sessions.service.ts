@@ -678,42 +678,66 @@ export async function listPublishedPlanIds(filters: {
 }
 
 /** Generate sessions for one date from matching published timetables. */
+const ensuredPlanDateCache = new Map<string, number>();
+const ENSURE_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function ensureSessionsForDate(
   date: string,
   filters: Parameters<typeof listPublishedPlanIds>[0] = {},
 ) {
   const planIds = await listPublishedPlanIds(filters);
+  const now = Date.now();
+  const forceGenerate = Boolean(filters.publishedTimetablePlanId);
+
+  const planIdsToGenerate = forceGenerate
+    ? planIds
+    : planIds.filter((planId) => {
+        const key = `${date}|${planId}`;
+        const ts = ensuredPlanDateCache.get(key);
+        return !ts || now - ts > ENSURE_CACHE_TTL_MS;
+      });
+
   const results: Array<{ planId: number; created: number; skippedHolidayDates: number; error?: string }> =
     [];
 
-  for (const planId of planIds) {
-    try {
-      const generated = await generateClassSessions({
-        publishedTimetablePlanId: planId,
-        startDate: date,
-        endDate: date,
-      });
-      results.push({
-        planId,
-        created: generated.created,
-        skippedHolidayDates: generated.skippedHolidayDates,
-      });
-    } catch (error) {
-      results.push({
-        planId,
-        created: 0,
-        skippedHolidayDates: 0,
-        error: error instanceof Error ? error.message : "Failed to generate",
-      });
+  if (planIdsToGenerate.length > 0) {
+    const chunkSize = 8;
+    for (let i = 0; i < planIdsToGenerate.length; i += chunkSize) {
+      const chunk = planIdsToGenerate.slice(i, i + chunkSize);
+      const chunkResults = await Promise.all(
+        chunk.map(async (planId) => {
+          try {
+            const generated = await generateClassSessions({
+              publishedTimetablePlanId: planId,
+              startDate: date,
+              endDate: date,
+            });
+            ensuredPlanDateCache.set(`${date}|${planId}`, Date.now());
+            return {
+              planId,
+              created: generated.created,
+              skippedHolidayDates: generated.skippedHolidayDates,
+            };
+          } catch (error) {
+            return {
+              planId,
+              created: 0,
+              skippedHolidayDates: 0,
+              error: error instanceof Error ? error.message : "Failed to generate",
+            };
+          }
+        }),
+      );
+      results.push(...chunkResults);
     }
-  }
 
-  // Reapply active daily timetable activities / overrides for this date so master values never overwrite daily assignments
-  try {
-    const { applyDailyTimetableOverridesForDate } = await import("./today-timetable.service.js");
-    await applyDailyTimetableOverridesForDate(date);
-  } catch (overrideErr) {
-    console.warn("Could not apply daily timetable overrides after ensuring sessions:", overrideErr);
+    // Reapply active daily timetable activities / overrides for this date so master values never overwrite daily assignments
+    try {
+      const { applyDailyTimetableOverridesForDate } = await import("./today-timetable.service.js");
+      await applyDailyTimetableOverridesForDate(date);
+    } catch (overrideErr) {
+      console.warn("Could not apply daily timetable overrides after ensuring sessions:", overrideErr);
+    }
   }
 
   return {

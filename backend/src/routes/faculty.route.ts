@@ -13,6 +13,7 @@ import {
   listFaculty,
 } from "../services/faculty.service.js";
 import {
+  getSubjectScheduleCalendar,
   getSubjectStudentAttendanceDetails,
   getSubjectTeacherDashboardData,
 } from "../services/subject-teacher-dashboard.service.js";
@@ -235,6 +236,42 @@ facultyRouter.get(
       });
 
       res.json(details);
+    } catch (error) {
+      const status = statusFromAuthzError(error);
+      if (status === 401 || status === 403) {
+        res.status(status).json({ message: (error as Error).message || "Forbidden" });
+        return;
+      }
+      next(error);
+    }
+  },
+);
+
+facultyRouter.get(
+  "/subject-calendar",
+  requirePermission("dashboard.view", "my_timetable.view", "attendance.view"),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const authz = getAuthz(req);
+      const subjectId = num(req.query.subjectId);
+      const branchId = num(req.query.branchId);
+      if (!subjectId || !branchId) {
+        res.status(400).json({ message: "subjectId and branchId are required" });
+        return;
+      }
+      const data = await getSubjectScheduleCalendar(authz, {
+        subjectId,
+        branchId,
+        sectionName: str(req.query.sectionName),
+        yearOfStudy: num(req.query.yearOfStudy),
+        semesterNumber: num(req.query.semesterNumber),
+        batch: str(req.query.batch),
+        courseId: num(req.query.courseId),
+        collegeId: num(req.query.collegeId),
+        academicYear: str(req.query.academicYear),
+        facultyStaffLinkId: num(req.query.facultyStaffLinkId),
+      });
+      res.json(data);
     } catch (error) {
       const status = statusFromAuthzError(error);
       if (status === 401 || status === 403) {

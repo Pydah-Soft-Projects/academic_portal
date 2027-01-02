@@ -63,6 +63,9 @@ type SessionListRow = RowDataPacket & {
   absent_count: number | null;
   od_count: number | null;
   leave_count: number | null;
+  lesson_plan_topic_id?: number | null;
+  lesson_plan_topic_name?: string | null;
+  lesson_plan_topic_completion?: string | null;
 };
 
 type StudentRow = RowDataPacket & {
@@ -402,6 +405,7 @@ function mergeSessionCards(
 }
 
 export async function listAttendanceSessions(filters: AttendanceListFilters) {
+  await ensureAttendanceTopicColumns();
   const date = filters.date || todayIso();
   const today = todayIso();
   if (!filters.startDate && date > today) {
@@ -566,7 +570,10 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
       ap.present_count,
       ap.absent_count,
       ap.od_count,
-      ap.leave_count
+      ap.leave_count,
+      ap.lesson_plan_topic_id,
+      ap.lesson_plan_topic_name,
+      ap.lesson_plan_topic_completion
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_timetable_entries te ON te.id = cs.timetable_entry_id
@@ -643,12 +650,207 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
     return true;
   });
 
-  const rawSessions = deduplicateDaySessionsBySlot(filteredRows).map((row) => {
+  const dedupedRows = deduplicateDaySessionsBySlot(filteredRows).filter((row) => {
+    return !holidays.some((item) => holidayAppliesToScope(item, holidayScopeFromRow(row)));
+  });
+
+  const topicInfoBySessionId = new Map<
+    number,
+    { topicName: string | null; topicSaved: boolean; topicCompletion: string | null }
+  >();
+
+  const rowsNeedingTopicLookup: SessionListRow[] = [];
+  for (const row of dedupedRows) {
+    if (row.lesson_plan_topic_name?.trim()) {
+      topicInfoBySessionId.set(Number(row.id), {
+        topicName: row.lesson_plan_topic_name.trim(),
+        topicSaved: true,
+        topicCompletion: row.lesson_plan_topic_completion ?? null,
+      });
+    } else if (row.subject_id && row.branch_id) {
+      rowsNeedingTopicLookup.push(row);
+    }
+  }
+
+  if (rowsNeedingTopicLookup.length > 0) {
+    try {
+      const subjectIds = Array.from(
+        new Set(rowsNeedingTopicLookup.map((r) => Number(r.subject_id)).filter((id) => id > 0)),
+      );
+      const branchIdsForLp = Array.from(
+        new Set(rowsNeedingTopicLookup.map((r) => Number(r.branch_id)).filter((id) => id > 0)),
+      );
+
+      if (subjectIds.length > 0 && branchIdsForLp.length > 0) {
+        const approvedPlans = await queryAcademic<
+          (RowDataPacket & {
+            id: number;
+            subject_id: number;
+            branch_id: number;
+            year_of_study: number | null;
+            semester_number: number | null;
+            section_name: string | null;
+            faculty_staff_link_id: number | null;
+          })[]
+        >(
+          `
+          SELECT id, subject_id, branch_id, year_of_study, semester_number, section_name, faculty_staff_link_id
+          FROM ap_lesson_plans
+          WHERE status = 'approved'
+            AND subject_id IN (${subjectIds.map(() => "?").join(",")})
+            AND branch_id IN (${branchIdsForLp.map(() => "?").join(",")})
+          ORDER BY id DESC
+          `,
+          [...subjectIds, ...branchIdsForLp],
+        );
+
+        if (approvedPlans.length > 0) {
+          const matchedPlanBySessionId = new Map<number, (typeof approvedPlans)[number]>();
+          for (const row of rowsNeedingTopicLookup) {
+            const cleanSec = row.section_name?.trim().toLowerCase() || "";
+            const candidates = approvedPlans.filter(
+              (lp) =>
+                Number(lp.subject_id) === Number(row.subject_id) &&
+                Number(lp.branch_id) === Number(row.branch_id) &&
+                (lp.year_of_study == null || Number(lp.year_of_study) === Number(row.year_of_study)) &&
+                (lp.semester_number == null || Number(lp.semester_number) === Number(row.semester_number)) &&
+                (!lp.section_name?.trim() ||
+                  (cleanSec !== "" && lp.section_name.trim().toLowerCase() === cleanSec)),
+            );
+            if (candidates.length === 0) continue;
+            candidates.sort((a, b) => {
+              const aSec = cleanSec && a.section_name?.trim().toLowerCase() === cleanSec ? 0 : 1;
+              const bSec = cleanSec && b.section_name?.trim().toLowerCase() === cleanSec ? 0 : 1;
+              if (aSec !== bSec) return aSec - bSec;
+              const aFac =
+                row.faculty_staff_link_id && Number(a.faculty_staff_link_id) === Number(row.faculty_staff_link_id)
+                  ? 0
+                  : 1;
+              const bFac =
+                row.faculty_staff_link_id && Number(b.faculty_staff_link_id) === Number(row.faculty_staff_link_id)
+                  ? 0
+                  : 1;
+              if (aFac !== bFac) return aFac - bFac;
+              return Number(b.id) - Number(a.id);
+            });
+            matchedPlanBySessionId.set(Number(row.id), candidates[0]!);
+          }
+
+          const matchedPlanIds = Array.from(
+            new Set(Array.from(matchedPlanBySessionId.values()).map((p) => Number(p.id))),
+          );
+
+          if (matchedPlanIds.length > 0) {
+            const targetDate = asDate(dedupedRows[0]?.session_date) || date;
+            const [topicRows, priorCountRows] = await Promise.all([
+              queryAcademic<
+                (RowDataPacket & {
+                  lesson_plan_id: number;
+                  topic_name: string;
+                  slots_count: number;
+                })[]
+              >(
+                `
+                SELECT t.lesson_plan_id, t.topic_name, t.slots_count
+                FROM ap_lesson_plan_topics t
+                INNER JOIN ap_lesson_plan_units u ON u.id = t.unit_id
+                WHERE t.lesson_plan_id IN (${matchedPlanIds.map(() => "?").join(",")})
+                ORDER BY u.unit_number ASC, t.topic_order ASC, t.id ASC
+                `,
+                matchedPlanIds,
+              ),
+              queryAcademic<
+                (RowDataPacket & {
+                  subject_id: number;
+                  branch_id: number;
+                  session_date: string;
+                  start_time: string | null;
+                  section_name: string | null;
+                })[]
+              >(
+                `
+                SELECT cs.subject_id, cs.branch_id, DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
+                       cs.start_time, cs.section_name
+                FROM ap_attendance_posts ap
+                INNER JOIN ap_class_sessions cs ON cs.id = ap.class_session_id
+                WHERE cs.subject_id IN (${subjectIds.map(() => "?").join(",")})
+                  AND cs.branch_id IN (${branchIdsForLp.map(() => "?").join(",")})
+                  AND cs.status <> 'cancelled'
+                  AND cs.session_date <= ?
+                `,
+                [...subjectIds, ...branchIdsForLp, targetDate],
+              ),
+            ]);
+
+            const topicsByPlanId = new Map<number, Array<{ topicName: string; slotsCount: number }>>();
+            for (const t of topicRows) {
+              const pid = Number(t.lesson_plan_id);
+              const list = topicsByPlanId.get(pid) ?? [];
+              list.push({
+                topicName: String(t.topic_name),
+                slotsCount: Math.max(1, Math.round(Number(t.slots_count || 1))),
+              });
+              topicsByPlanId.set(pid, list);
+            }
+
+            for (const row of rowsNeedingTopicLookup) {
+              const lp = matchedPlanBySessionId.get(Number(row.id));
+              if (!lp) continue;
+              const topics = topicsByPlanId.get(Number(lp.id));
+              if (!topics || topics.length === 0) continue;
+
+              const rowDate = asDate(row.session_date) || targetDate;
+              const rowStart = asTime(row.start_time) || "00:00:00";
+              const cleanSec = row.section_name?.trim().toLowerCase() || "";
+
+              let priorCount = 0;
+              for (const pr of priorCountRows) {
+                if (
+                  Number(pr.subject_id) !== Number(row.subject_id) ||
+                  Number(pr.branch_id) !== Number(row.branch_id)
+                ) {
+                  continue;
+                }
+                if (cleanSec && pr.section_name?.trim() && pr.section_name.trim().toLowerCase() !== cleanSec) {
+                  continue;
+                }
+                const prTime = asTime(pr.start_time) || "00:00:00";
+                if (pr.session_date < rowDate || (pr.session_date === rowDate && prTime < rowStart)) {
+                  priorCount += 1;
+                }
+              }
+
+              const slotIdx = priorCount + 1;
+              let cumulative = 0;
+              let picked = topics[topics.length - 1]!.topicName;
+              for (const t of topics) {
+                if (slotIdx <= cumulative + t.slotsCount) {
+                  picked = t.topicName;
+                  break;
+                }
+                cumulative += t.slotsCount;
+              }
+              topicInfoBySessionId.set(Number(row.id), {
+                topicName: picked,
+                topicSaved: false,
+                topicCompletion: null,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: continue returning sessions immediately
+    }
+  }
+
+  const rawSessions = dedupedRows.map((row) => {
       const holiday = holidays.some((item) =>
         holidayAppliesToScope(item, holidayScopeFromRow(row)),
       );
       const card = mapSessionCard(row, holiday, currentStaffLinkId);
       const semRange = semesterDateRanges.get(Number(row.plan_id));
+      const topicInfo = topicInfoBySessionId.get(Number(row.id));
       return {
         ...card,
         collegeName: collegeMap.get(Number(row.college_id)) ?? `College #${row.college_id}`,
@@ -656,9 +858,11 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
         branchName: branchMap.get(Number(row.branch_id)) ?? `Branch #${row.branch_id}`,
         semesterStartDate: semRange?.startDate ?? null,
         semesterEndDate: semRange?.endDate ?? null,
+        lessonPlanTopicName: topicInfo?.topicName ?? null,
+        lessonPlanTopicSaved: topicInfo?.topicSaved ?? false,
+        lessonPlanTopicCompletion: topicInfo?.topicCompletion ?? null,
       };
-    })
-    .filter((session) => !session.holiday);
+    });
 
   const sessions = mergeSessionCards(rawSessions);
 
@@ -773,6 +977,7 @@ export async function listAttendanceSessions(filters: AttendanceListFilters) {
 }
 
 async function loadSessionContext(sessionId: number) {
+  await ensureAttendanceTopicColumns();
   const rows = await queryAcademic<(SessionListRow & { plan_status?: string })[]>(
     `
     SELECT
@@ -808,7 +1013,10 @@ async function loadSessionContext(sessionId: number) {
       ap.present_count,
       ap.absent_count,
       ap.od_count,
-      ap.leave_count
+      ap.leave_count,
+      ap.lesson_plan_topic_id,
+      ap.lesson_plan_topic_name,
+      ap.lesson_plan_topic_completion
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_timetable_entries te ON te.id = cs.timetable_entry_id
@@ -1058,7 +1266,10 @@ async function findSiblingSessions(row: SessionListRow): Promise<SessionListRow[
       ap.present_count,
       ap.absent_count,
       ap.od_count,
-      ap.leave_count
+      ap.leave_count,
+      ap.lesson_plan_topic_id,
+      ap.lesson_plan_topic_name,
+      ap.lesson_plan_topic_completion
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_timetable_entries te ON te.id = cs.timetable_entry_id
@@ -1086,6 +1297,7 @@ async function ensureAttendanceTopicColumns(): Promise<void> {
       for (const ddl of [
         "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_id BIGINT UNSIGNED NULL AFTER edit_reason",
         "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_name VARCHAR(255) NULL AFTER lesson_plan_topic_id",
+        "ALTER TABLE ap_attendance_posts ADD COLUMN lesson_plan_topic_completion VARCHAR(32) NULL AFTER lesson_plan_topic_name",
       ]) {
         try {
           await executeAcademic(ddl);
@@ -1219,9 +1431,10 @@ async function resolveApprovedLessonPlanForSession(row: SessionListRow) {
             (RowDataPacket & {
               lesson_plan_topic_id: number | null;
               lesson_plan_topic_name: string | null;
+              lesson_plan_topic_completion: string | null;
             })[]
           >(
-            `SELECT lesson_plan_topic_id, lesson_plan_topic_name FROM ap_attendance_posts WHERE id = ? LIMIT 1`,
+            `SELECT lesson_plan_topic_id, lesson_plan_topic_name, lesson_plan_topic_completion FROM ap_attendance_posts WHERE id = ? LIMIT 1`,
             [row.post_id],
           )
         : Promise.resolve([]),
@@ -1276,6 +1489,7 @@ async function resolveApprovedLessonPlanForSession(row: SessionListRow) {
         ? {
             topicId: saved.lesson_plan_topic_id ? Number(saved.lesson_plan_topic_id) : null,
             topicName: saved.lesson_plan_topic_name ?? null,
+            completion: saved.lesson_plan_topic_completion ?? null,
           }
         : null;
 
@@ -1530,6 +1744,7 @@ export async function postAttendance(
     editReason?: string | null;
     lessonPlanTopicId?: number | null;
     lessonPlanTopicName?: string | null;
+    lessonPlanTopicCompletion?: string | null;
     /** Authenticated Academic Portal user id. Falls back to system user only when omitted (jobs). */
     postedByUserId?: number | null;
     /** When set, only the assigned faculty may post this session. */
@@ -1677,6 +1892,7 @@ export async function postAttendance(
         ? Number(input.lessonPlanTopicId)
         : null;
       const topicName = input.lessonPlanTopicName?.trim() || null;
+      const topicCompletion = input.lessonPlanTopicCompletion?.trim() || null;
 
       if (!id) {
         const [insertResult] = await conn.execute(
@@ -1684,10 +1900,10 @@ export async function postAttendance(
           INSERT INTO ap_attendance_posts
             (class_session_id, posted_by_user_id, posted_by_staff_link_id, posted_at,
              present_count, absent_count, od_count, leave_count, is_locked,
-             lesson_plan_topic_id, lesson_plan_topic_name)
-          VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, 1, ?, ?)
+             lesson_plan_topic_id, lesson_plan_topic_name, lesson_plan_topic_completion)
+          VALUES (?, ?, ?, NOW(), ?, ?, ?, ?, 1, ?, ?, ?)
           `,
-          [Number(sib.id), posterUserId, staffLinkId, present, absent, od, leave, topicId, topicName],
+          [Number(sib.id), posterUserId, staffLinkId, present, absent, od, leave, topicId, topicName, topicCompletion],
         );
         id = Number((insertResult as { insertId: number }).insertId);
       } else {
@@ -1698,10 +1914,11 @@ export async function postAttendance(
               edit_reason = ?, posted_at = NOW(), posted_by_user_id = ?,
               posted_by_staff_link_id = ?,
               lesson_plan_topic_id = COALESCE(?, lesson_plan_topic_id),
-              lesson_plan_topic_name = COALESCE(?, lesson_plan_topic_name)
+              lesson_plan_topic_name = COALESCE(?, lesson_plan_topic_name),
+              lesson_plan_topic_completion = COALESCE(?, lesson_plan_topic_completion)
           WHERE id = ?
           `,
-          [present, absent, od, leave, effectiveEditReason, posterUserId, staffLinkId, topicId, topicName, id],
+          [present, absent, od, leave, effectiveEditReason, posterUserId, staffLinkId, topicId, topicName, topicCompletion, id],
         );
         await conn.execute(
           `DELETE FROM ap_attendance_post_students WHERE attendance_post_id = ?`,
@@ -2697,7 +2914,10 @@ export async function getDailyAttendanceAnalytics(filters: {
       ap.present_count,
       ap.absent_count,
       ap.od_count,
-      ap.leave_count
+      ap.leave_count,
+      ap.lesson_plan_topic_id,
+      ap.lesson_plan_topic_name,
+      ap.lesson_plan_topic_completion
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_staff_link sl ON sl.id = cs.faculty_staff_link_id
@@ -3126,7 +3346,10 @@ export async function getWeeklyAttendanceAnalytics(filters: {
       ap.present_count,
       ap.absent_count,
       ap.od_count,
-      ap.leave_count
+      ap.leave_count,
+      ap.lesson_plan_topic_id,
+      ap.lesson_plan_topic_name,
+      ap.lesson_plan_topic_completion
     FROM ap_class_sessions cs
     INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_staff_link sl ON sl.id = cs.faculty_staff_link_id
@@ -4225,7 +4448,10 @@ export async function getSlotsAttendanceSummary(filters: {
       ap.present_count,
       ap.absent_count,
       ap.od_count,
-      ap.leave_count
+      ap.leave_count,
+      ap.lesson_plan_topic_id,
+      ap.lesson_plan_topic_name,
+      ap.lesson_plan_topic_completion
     FROM ap_class_sessions cs
     JOIN ap_timetable_plans p ON p.id = cs.plan_id
     LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
@@ -4840,6 +5066,7 @@ export async function updateAttendanceSessionTopic(
   input: {
     lessonPlanTopicId?: number | null;
     lessonPlanTopicName?: string | null;
+    lessonPlanTopicCompletion?: string | null;
     requiredFacultyStaffLinkId?: number | null;
   },
 ) {
@@ -4875,15 +5102,17 @@ export async function updateAttendanceSessionTopic(
       ? Number(input.lessonPlanTopicId)
       : null;
   const topicName = input.lessonPlanTopicName?.trim() || null;
+  const topicCompletion = input.lessonPlanTopicCompletion?.trim() || null;
 
   await executeAcademic(
     `
     UPDATE ap_attendance_posts
     SET lesson_plan_topic_id = ?,
-        lesson_plan_topic_name = ?
+        lesson_plan_topic_name = ?,
+        lesson_plan_topic_completion = ?
     WHERE id IN (${postIds.map(() => "?").join(",")})
     `,
-    [topicId, topicName, ...postIds],
+    [topicId, topicName, topicCompletion, ...postIds],
   );
 
   return {
@@ -4891,6 +5120,7 @@ export async function updateAttendanceSessionTopic(
     sessionId,
     lessonPlanTopicId: topicId,
     lessonPlanTopicName: topicName,
+    lessonPlanTopicCompletion: topicCompletion,
   };
 }
 

@@ -6,7 +6,7 @@ import {
 } from "../authz/faculty-self-scope.js";
 import type { AuthzContext } from "../authz/authorization.service.js";
 import { ensureSessionsForDate } from "./class-sessions.service.js";
-import { resolveSemesterWindow } from "./student-academic-dates.service.js";
+import { listCustomHolidays, resolveSemesterWindow } from "./student-academic-dates.service.js";
 import {
   calculateTimetableActualSlots,
   listFacultyLessonPlans,
@@ -309,6 +309,7 @@ export async function getSubjectTeacherDashboardData(
     "te.faculty_staff_link_id = ?",
     "te.subject_id IS NOT NULL",
     "tp.status = 'published'",
+    "COALESCE(tp.is_sandbox, 0) = 0",
   ];
   const planParams: unknown[] = [staffLinkId];
 
@@ -2187,3 +2188,455 @@ export async function getSubjectStudentAttendanceDetails(
     students: studentsList,
   };
 }
+
+export async function getSubjectScheduleCalendar(
+  authz: AuthzContext,
+  input: {
+    subjectId: number;
+    branchId: number;
+    sectionName?: string | null;
+    yearOfStudy?: number | null;
+    semesterNumber?: number | null;
+    batch?: string | null;
+    courseId?: number | null;
+    collegeId?: number | null;
+    academicYear?: string | null;
+    facultyStaffLinkId?: number | null;
+  },
+) {
+  const staffLinkId =
+    input.facultyStaffLinkId ?? (await resolveStaffLinkIdForUser(authz.userId));
+
+  let courseId = input.courseId ?? null;
+  let collegeId = input.collegeId ?? null;
+  if (!courseId && input.branchId) {
+    const bRows = await queryStudent<
+      (RowDataPacket & { course_id: number; college_id: number | null })[]
+    >(
+      `SELECT cb.course_id, c.college_id
+       FROM course_branches cb
+       INNER JOIN courses c ON c.id = cb.course_id
+       WHERE cb.id = ? LIMIT 1`,
+      [input.branchId],
+    ).catch(() => []);
+    if (bRows[0]) {
+      courseId = Number(bRows[0].course_id);
+      collegeId = collegeId ?? (bRows[0].college_id ? Number(bRows[0].college_id) : null);
+    }
+  }
+
+  const windowData =
+    courseId && input.yearOfStudy && input.semesterNumber
+      ? await resolveSemesterWindow({
+          collegeId,
+          courseId,
+          batch: input.batch ?? null,
+          yearOfStudy: input.yearOfStudy,
+          semesterNumber: input.semesterNumber,
+        }).catch(() => null)
+      : null;
+
+  const todayStr = todayIso();
+  const nowYear = Number(todayStr.slice(0, 4));
+  const startDate = windowData?.startDate ?? `${nowYear}-01-01`;
+  const endDate = windowData?.endDate ?? `${nowYear}-06-30`;
+
+  const cleanSec = input.sectionName?.trim() || null;
+
+  const sessionWhere = [
+    "cs.subject_id = ?",
+    "cs.branch_id = ?",
+    "cs.session_date BETWEEN ? AND ?",
+    "COALESCE(p.is_sandbox, 0) = 0",
+  ];
+  const sessionParams: unknown[] = [input.subjectId, input.branchId, startDate, endDate];
+  if (cleanSec) {
+    sessionWhere.push("(cs.section_name IS NULL OR cs.section_name = '' OR LOWER(TRIM(cs.section_name)) = LOWER(TRIM(?)))");
+    sessionParams.push(cleanSec);
+  }
+  if (input.yearOfStudy != null) {
+    sessionWhere.push("(p.year_of_study IS NULL OR p.year_of_study = ?)");
+    sessionParams.push(input.yearOfStudy);
+  }
+  if (input.semesterNumber != null) {
+    sessionWhere.push("(p.semester_number IS NULL OR p.semester_number = ?)");
+    sessionParams.push(input.semesterNumber);
+  }
+
+  const actWhere = [
+    "a.branch_id = ?",
+    "a.activity_date BETWEEN ? AND ?",
+  ];
+  const actParams: unknown[] = [input.branchId, startDate, endDate];
+  if (cleanSec) {
+    actWhere.push("(a.section_name IS NULL OR a.section_name = '' OR LOWER(TRIM(a.section_name)) = LOWER(TRIM(?)))");
+    actParams.push(cleanSec);
+  }
+  if (input.semesterNumber != null) {
+    actWhere.push("(a.semester_number IS NULL OR a.semester_number = ?)");
+    actParams.push(input.semesterNumber);
+  }
+
+  const ttWhere = [
+    "te.subject_id = ?",
+    "tp.branch_id = ?",
+    "tp.status = 'published'",
+    "COALESCE(tp.is_sandbox, 0) = 0",
+  ];
+  const ttParams: unknown[] = [input.subjectId, input.branchId];
+  if (cleanSec) {
+    ttWhere.push("(tp.section_name IS NULL OR tp.section_name = '' OR LOWER(TRIM(tp.section_name)) = LOWER(TRIM(?)))");
+    ttParams.push(cleanSec);
+  }
+  if (input.yearOfStudy != null) {
+    ttWhere.push("(tp.year_of_study IS NULL OR tp.year_of_study = ?)");
+    ttParams.push(input.yearOfStudy);
+  }
+  if (input.semesterNumber != null) {
+    ttWhere.push("(tp.semester_number IS NULL OR tp.semester_number = ?)");
+    ttParams.push(input.semesterNumber);
+  }
+
+  const [sessionRows, activityRows, ttEntryRows, holidays] = await Promise.all([
+    queryAcademic<
+      (RowDataPacket & {
+        id: number;
+        session_date: string;
+        timing_slot_id: number | null;
+        start_time: string | null;
+        end_time: string | null;
+        slot_label: string | null;
+        status: string;
+        faculty_staff_link_id: number | null;
+        faculty_name: string | null;
+        post_id: number | null;
+        present_count: number | null;
+        absent_count: number | null;
+        topic_name: string | null;
+        topic_completion: string | null;
+      })[]
+    >(
+      `
+      SELECT
+        cs.id,
+        DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
+        COALESCE(cs.timing_slot_id, cs.period_slot_id) AS timing_slot_id,
+        cs.start_time,
+        cs.end_time,
+        ts.label AS slot_label,
+        cs.status,
+        cs.faculty_staff_link_id,
+        sl.display_name AS faculty_name,
+        ap.id AS post_id,
+        ap.present_count,
+        ap.absent_count,
+        ap.lesson_plan_topic_name AS topic_name,
+        ap.lesson_plan_topic_completion AS topic_completion
+      FROM ap_class_sessions cs
+      INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(cs.timing_slot_id, cs.period_slot_id)
+      LEFT JOIN ap_staff_link sl ON sl.id = cs.faculty_staff_link_id
+      LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
+      WHERE ${sessionWhere.join(" AND ")}
+      ORDER BY cs.session_date ASC, cs.start_time ASC
+      `,
+      sessionParams,
+    ).catch(() => []),
+    queryAcademic<
+      (RowDataPacket & {
+        activity_date: string;
+        timing_slot_id: number | null;
+        subject_id: number | null;
+        subject_name: string | null;
+        change_type: string | null;
+        reason: string | null;
+        faculty_staff_link_id: number | null;
+        faculty_name: string | null;
+        slot_label: string | null;
+        start_time: string | null;
+        end_time: string | null;
+      })[]
+    >(
+      `
+      SELECT
+        DATE_FORMAT(a.activity_date, '%Y-%m-%d') AS activity_date,
+        COALESCE(a.timing_slot_id, a.period_slot_id) AS timing_slot_id,
+        a.subject_id,
+        a.subject_name,
+        a.change_type,
+        a.reason,
+        a.faculty_staff_link_id,
+        sl.display_name AS faculty_name,
+        ts.label AS slot_label,
+        ts.start_time,
+        ts.end_time
+      FROM ap_daily_timetable_activities a
+      LEFT JOIN ap_staff_link sl ON sl.id = a.faculty_staff_link_id
+      LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(a.timing_slot_id, a.period_slot_id)
+      WHERE ${actWhere.join(" AND ")}
+      `,
+      actParams,
+    ).catch(() => []),
+    queryAcademic<
+      (RowDataPacket & {
+        day_of_week: string;
+        timing_slot_id: number;
+        slot_label: string | null;
+        start_time: string | null;
+        end_time: string | null;
+      })[]
+    >(
+      `
+      SELECT
+        te.day_of_week,
+        COALESCE(te.timing_slot_id, te.period_slot_id) AS timing_slot_id,
+        ts.label AS slot_label,
+        ts.start_time,
+        ts.end_time
+      FROM ap_timetable_entries te
+      INNER JOIN ap_timetable_plans tp ON tp.id = te.plan_id
+      LEFT JOIN ap_timing_template_slots ts ON ts.id = COALESCE(te.timing_slot_id, te.period_slot_id)
+      WHERE ${ttWhere.join(" AND ")}
+      ORDER BY te.day_of_week, ts.start_time
+      `,
+      ttParams,
+    ).catch(() => []),
+    listCustomHolidays({
+      startDate,
+      endDate,
+      scope: {
+        collegeId: collegeId ?? undefined,
+        courseId: courseId ?? undefined,
+        branchId: input.branchId,
+        batch: input.batch ?? undefined,
+        yearOfStudy: input.yearOfStudy ?? undefined,
+        semesterNumber: input.semesterNumber ?? undefined,
+      },
+    }).catch(() => []),
+  ]);
+
+  const holidayDates = new Set(holidays.map((h) => h.holidayDate));
+  const activityByDateSlot = new Map<string, (typeof activityRows)[number]>();
+  for (const act of activityRows) {
+    activityByDateSlot.set(`${act.activity_date}|${act.timing_slot_id ?? 0}`, act);
+  }
+
+  type CalendarEvent = {
+    date: string;
+    slotLabel: string;
+    time: string;
+    status: "posted" | "adjusted" | "scheduled" | "cancelled" | "holiday";
+    isAdjusted: boolean;
+    adjustmentType: string | null;
+    adjustmentNote: string | null;
+    facultyName: string | null;
+    presentCount: number | null;
+    absentCount: number | null;
+    topicName: string | null;
+    topicCompletion: string | null;
+  };
+
+  const eventsByDate = new Map<string, CalendarEvent[]>();
+  const seenDateSlot = new Set<string>();
+
+  const pushEvent = (ev: CalendarEvent, slotId: number | null) => {
+    const key = `${ev.date}|${slotId ?? 0}`;
+    seenDateSlot.add(key);
+    const list = eventsByDate.get(ev.date) ?? [];
+    list.push(ev);
+    eventsByDate.set(ev.date, list);
+  };
+
+  for (const row of sessionRows) {
+    const act = activityByDateSlot.get(`${row.session_date}|${row.timing_slot_id ?? 0}`);
+    const changeLower = (act?.change_type ?? "").toLowerCase();
+    const isCancelledAct =
+      changeLower === "holiday" || changeLower === "cancel" || changeLower === "cancelled";
+
+    let status: CalendarEvent["status"] = "scheduled";
+    if (row.post_id) status = "posted";
+    else if (row.status === "holiday" || changeLower === "holiday" || holidayDates.has(row.session_date)) {
+      status = "holiday";
+    } else if (row.status === "cancelled" || isCancelledAct) {
+      status = "cancelled";
+    } else if (act) {
+      status = "adjusted";
+    }
+
+    const time =
+      row.start_time && row.end_time
+        ? `${String(row.start_time).slice(0, 5)}–${String(row.end_time).slice(0, 5)}`
+        : "";
+
+    pushEvent(
+      {
+        date: row.session_date,
+        slotLabel: row.slot_label || "Period",
+        time,
+        status,
+        isAdjusted: Boolean(act),
+        adjustmentType: act?.change_type ?? null,
+        adjustmentNote: act?.reason ?? null,
+        facultyName: row.faculty_name ?? act?.faculty_name ?? null,
+        presentCount: row.post_id ? Number(row.present_count ?? 0) : null,
+        absentCount: row.post_id ? Number(row.absent_count ?? 0) : null,
+        topicName: row.topic_name ?? null,
+        topicCompletion: row.topic_completion ?? null,
+      },
+      row.timing_slot_id,
+    );
+  }
+
+  // Include any Today Timetable adjustments for this subject/faculty not already in ap_class_sessions
+  for (const act of activityRows) {
+    const key = `${act.activity_date}|${act.timing_slot_id ?? 0}`;
+    if (seenDateSlot.has(key)) continue;
+    const matchesSubject = Number(act.subject_id) === Number(input.subjectId);
+    const matchesFaculty = staffLinkId != null && Number(act.faculty_staff_link_id) === Number(staffLinkId);
+    if (!matchesSubject && !matchesFaculty) continue;
+
+    const changeLower = (act.change_type ?? "").toLowerCase();
+    const status: CalendarEvent["status"] =
+      changeLower === "holiday"
+        ? "holiday"
+        : changeLower === "cancel" || changeLower === "cancelled"
+          ? "cancelled"
+          : "adjusted";
+    const time =
+      act.start_time && act.end_time
+        ? `${String(act.start_time).slice(0, 5)}–${String(act.end_time).slice(0, 5)}`
+        : "";
+    pushEvent(
+      {
+        date: act.activity_date,
+        slotLabel: act.slot_label || "Adjusted",
+        time,
+        status,
+        isAdjusted: true,
+        adjustmentType: act.change_type ?? "adjusted",
+        adjustmentNote: act.reason ?? null,
+        facultyName: act.faculty_name ?? null,
+        presentCount: null,
+        absentCount: null,
+        topicName: null,
+        topicCompletion: null,
+      },
+      act.timing_slot_id,
+    );
+  }
+
+  // Project upcoming scheduled classes from published timetable for dates > today (up to endDate)
+  const jsDayToCode: Record<number, string> = {
+    1: "MON",
+    2: "TUE",
+    3: "WED",
+    4: "THUR",
+    5: "FRI",
+    6: "SAT",
+  };
+  const ttByDay = new Map<string, typeof ttEntryRows>();
+  for (const te of ttEntryRows) {
+    const list = ttByDay.get(te.day_of_week) ?? [];
+    list.push(te);
+    ttByDay.set(te.day_of_week, list);
+  }
+
+  const projStart = startDate > todayStr ? startDate : todayStr;
+  if (projStart <= endDate && ttEntryRows.length > 0) {
+    const cur = new Date(`${projStart}T00:00:00Z`);
+    const end = new Date(`${endDate}T00:00:00Z`);
+    while (cur <= end) {
+      const iso = cur.toISOString().slice(0, 10);
+      const utcDay = cur.getUTCDay();
+      if (utcDay !== 0 && !holidayDates.has(iso)) {
+        const dayCode = jsDayToCode[utcDay];
+        const dayEntries = dayCode ? ttByDay.get(dayCode) ?? [] : [];
+        for (const te of dayEntries) {
+          const key = `${iso}|${te.timing_slot_id}`;
+          if (seenDateSlot.has(key)) continue;
+          const time =
+            te.start_time && te.end_time
+              ? `${String(te.start_time).slice(0, 5)}–${String(te.end_time).slice(0, 5)}`
+              : "";
+          pushEvent(
+            {
+              date: iso,
+              slotLabel: te.slot_label || "Period",
+              time,
+              status: "scheduled",
+              isAdjusted: false,
+              adjustmentType: null,
+              adjustmentNote: null,
+              facultyName: null,
+              presentCount: null,
+              absentCount: null,
+              topicName: null,
+              topicCompletion: null,
+            },
+            te.timing_slot_id,
+          );
+        }
+      }
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+  }
+
+  const events: CalendarEvent[] = [];
+  for (const list of eventsByDate.values()) {
+    events.push(...list);
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+
+  const coveredTopicNames = new Set(
+    events
+      .map((e) => e.topicName?.trim())
+      .filter((n): n is string => Boolean(n)),
+  );
+
+  let totalPlannedTopics = 0;
+  try {
+    const lpRows = await queryAcademic<(RowDataPacket & { cnt: number })[]>(
+      `
+      SELECT COUNT(t.id) AS cnt
+      FROM ap_lesson_plan_topics t
+      INNER JOIN ap_lesson_plans lp ON lp.id = t.lesson_plan_id
+      WHERE lp.status = 'approved'
+        AND lp.subject_id = ?
+        AND lp.branch_id = ?
+        AND (? IS NULL OR lp.year_of_study IS NULL OR lp.year_of_study = ?)
+        AND (? IS NULL OR lp.semester_number IS NULL OR lp.semester_number = ?)
+        AND (? IS NULL OR lp.section_name IS NULL OR lp.section_name = '' OR LOWER(TRIM(lp.section_name)) = LOWER(TRIM(?)))
+      `,
+      [
+        input.subjectId,
+        input.branchId,
+        input.yearOfStudy ?? null,
+        input.yearOfStudy ?? null,
+        input.semesterNumber ?? null,
+        input.semesterNumber ?? null,
+        cleanSec,
+        cleanSec,
+      ],
+    );
+    totalPlannedTopics = Number(lpRows[0]?.cnt ?? 0);
+  } catch {
+    totalPlannedTopics = 0;
+  }
+
+  return {
+    startDate,
+    endDate,
+    today: todayStr,
+    summary: {
+      total: events.filter((e) => e.status !== "cancelled" && e.status !== "holiday").length,
+      posted: events.filter((e) => e.status === "posted").length,
+      adjusted: events.filter((e) => e.isAdjusted).length,
+      scheduled: events.filter((e) => e.status === "scheduled").length,
+      cancelledOrHoliday: events.filter((e) => e.status === "cancelled" || e.status === "holiday").length,
+      topicsCovered: coveredTopicNames.size,
+      totalPlannedTopics,
+    },
+    events,
+  };
+}
+

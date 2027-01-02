@@ -61,7 +61,17 @@ export type AttendanceSessionCard = {
   isMySession?: boolean;
   presentCount: number;
   absentCount: number;
+  lessonPlanTopicName?: string | null;
+  lessonPlanTopicSaved?: boolean;
+  lessonPlanTopicCompletion?: string | null;
 };
+
+function formatTopicCompletion(val: string | null | undefined): string | null {
+  if (val === "partial") return "Partial";
+  if (val === "50_completed") return "50% Completed";
+  if (val === "full_completed") return "Full Completed";
+  return null;
+}
 
 export function formatSectionDisplay(section: string | null | undefined, sections?: string[] | null) {
   if (sections && sections.length > 1) {
@@ -209,6 +219,10 @@ export function AttendanceTodayView() {
   useEffect(() => {
     let cancelled = false;
     async function loadBatches() {
+      if (teachingStaffOnly || viewScope === "mine") {
+        setAllBatchesData([]);
+        return;
+      }
       if (!filters.academicYear) return;
       setAllBatchesData([]);
       try {
@@ -239,6 +253,7 @@ export function AttendanceTodayView() {
 
   // Load attendance sessions
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
     async function load() {
       setLoading(true);
@@ -262,6 +277,7 @@ export function AttendanceTodayView() {
 
         const response = await apiFetch(`/attendance/sessions?${queryParams.toString()}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
         const body = await response.json().catch(() => ({}));
         if (!response.ok) {
@@ -273,6 +289,7 @@ export function AttendanceTodayView() {
         }
         if (!cancelled) setPayload(body as ListResponse);
       } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
         if (!cancelled) {
           setPayload(null);
           setError(err instanceof Error ? err.message : "Failed to load class sessions");
@@ -284,6 +301,7 @@ export function AttendanceTodayView() {
     void load();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [
     date,
@@ -552,46 +570,94 @@ export function AttendanceTodayView() {
         description="Mark and submit class period attendance, or monitor department sessions across active cohorts."
       />
 
-      {/* 1. Page Filters Bar (with Date side-by-side on mobile) */}
-      <div className="mb-3 sm:mb-4 print:hidden">
-        <AcademicFilterBar
-          title="Page filters"
-          collapsibleMobile
-          mobileRightSlot={
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={prevDay}
-                className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 transition-colors"
-                title="Previous Day"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setCalendarOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-50 transition-colors"
-                title="Open Attendance Calendar"
-              >
-                <Calendar className="h-3.5 w-3.5 text-primary shrink-0" />
-                <span>{formatDate(fromYMD(date))}</span>
-              </button>
-              <button
-                type="button"
-                onClick={nextDay}
-                disabled={date >= todayIso()}
-                className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                title="Next Day"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          }
-        />
-      </div>
+      {/* 1. Page Filters Bar (Hidden for teaching staff — they see their assigned periods directly) */}
+      {!teachingStaffOnly ? (
+        <div className="mb-3 sm:mb-4 print:hidden">
+          <AcademicFilterBar
+            title="Page filters"
+            collapsibleMobile
+            mobileRightSlot={
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={prevDay}
+                  className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 transition-colors"
+                  title="Previous Day"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCalendarOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-navy-900 hover:bg-slate-50 transition-colors"
+                  title="Open Attendance Calendar"
+                >
+                  <Calendar className="h-3.5 w-3.5 text-primary shrink-0" />
+                  <span>{formatDate(fromYMD(date))}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={nextDay}
+                  disabled={date >= todayIso()}
+                  className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  title="Next Day"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            }
+          />
+        </div>
+      ) : (
+        <div className="mb-3 flex sm:hidden items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 print:hidden">
+          <span className="text-xs font-bold text-navy-900">Date</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={prevDay}
+              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 transition-colors"
+              title="Previous Day"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCalendarOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-navy-900 hover:bg-slate-50 transition-colors"
+              title="Open Attendance Calendar"
+            >
+              <Calendar className="h-3.5 w-3.5 text-primary shrink-0" />
+              <span>{formatDate(fromYMD(date))}</span>
+            </button>
+            <button
+              type="button"
+              onClick={nextDay}
+              disabled={date >= todayIso()}
+              className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              title="Next Day"
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 2. Unified Date & Context Navigation Banner (Desktop) */}
       <Card className="hidden sm:flex mb-4 flex-wrap items-center justify-between gap-3">
+        {teachingStaffOnly ? (
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-bold text-navy-900">My Assigned Periods</h3>
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-800 border border-indigo-200">
+                <BookOpen className="h-3 w-3" />
+                <span>{selectedDayName}</span>
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Showing your allocated class periods for {formatDate(fromYMD(date))}.
+            </p>
+          </div>
+        ) : (
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-base font-bold text-navy-900">
@@ -624,6 +690,7 @@ export function AttendanceTodayView() {
             )}
           </p>
         </div>
+        )}
 
         <div className="flex items-center gap-2">
           <button
@@ -1046,7 +1113,24 @@ export function AttendanceTodayView() {
                 ) : null}
               </div>
 
-              <div className="mt-2.5 pt-0.5">
+              <div className="mt-2.5 pt-0.5 space-y-1.5">
+                {item.lessonPlanTopicSaved && item.lessonPlanTopicName ? (
+                  <Link
+                    href={`/attendance-posting/${item.id}?date=${encodeURIComponent(date)}&selectTopic=1`}
+                    className="flex items-center justify-between gap-1.5 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10px] sm:text-[11px] text-indigo-900 hover:bg-indigo-100/70 transition-colors"
+                    title={`Topic: ${item.lessonPlanTopicName} (Click to update)`}
+                  >
+                    <span className="truncate">
+                      <span className="font-bold">Topic: </span>
+                      <span className="font-medium">{item.lessonPlanTopicName}</span>
+                    </span>
+                    {formatTopicCompletion(item.lessonPlanTopicCompletion) ? (
+                      <span className="shrink-0 rounded bg-white px-1.5 py-0.2 text-[9px] font-bold text-indigo-800 border border-indigo-200">
+                        {formatTopicCompletion(item.lessonPlanTopicCompletion)}
+                      </span>
+                    ) : null}
+                  </Link>
+                ) : null}
                 {isMyOnlyScope && payload?.staffAbsent?.absent && !item.posted ? (
                   <Button
                     className="w-full h-7.5 sm:h-8 text-xs font-semibold opacity-60 cursor-not-allowed"
@@ -1056,6 +1140,25 @@ export function AttendanceTodayView() {
                   >
                     {payload.staffAbsent.label || "Absent"} — Posting Locked
                   </Button>
+                ) : item.posted && item.lessonPlanTopicName ? (
+                  <div className="flex items-center gap-1.5">
+                    <Link href={`/attendance-posting/${item.id}?date=${encodeURIComponent(date)}`} className="flex-1 min-w-0">
+                      <Button
+                        className="w-full h-7.5 sm:h-8 text-xs font-semibold active:scale-[0.99] transition-transform"
+                        variant="secondary"
+                      >
+                        Review / Edit Attendance
+                      </Button>
+                    </Link>
+                    <Link href={`/attendance-posting/${item.id}?date=${encodeURIComponent(date)}&selectTopic=1`} className="shrink-0">
+                      <Button
+                        className="h-7.5 sm:h-8 px-2.5 text-xs font-semibold active:scale-[0.99] transition-transform"
+                        variant="secondary"
+                      >
+                        {item.lessonPlanTopicSaved ? "Update Topic" : "Select Topic"}
+                      </Button>
+                    </Link>
+                  </div>
                 ) : (
                   <Link href={`/attendance-posting/${item.id}?date=${encodeURIComponent(date)}`} className="block w-full">
                     <Button

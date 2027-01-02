@@ -543,6 +543,7 @@ attendanceRouter.get(
         editReason?: string | null;
         lessonPlanTopicId?: number | null;
         lessonPlanTopicName?: string | null;
+        lessonPlanTopicCompletion?: string | null;
       };
       const isEdit = Boolean(body.editReason?.trim());
       const result = await postAttendance(sessionId, {
@@ -550,6 +551,7 @@ attendanceRouter.get(
         editReason: body.editReason,
         lessonPlanTopicId: body.lessonPlanTopicId ?? null,
         lessonPlanTopicName: body.lessonPlanTopicName ?? null,
+        lessonPlanTopicCompletion: body.lessonPlanTopicCompletion ?? null,
         postedByUserId: req.authUser!.id,
         requiredFacultyStaffLinkId: !isOwnClass ? (facultyStaffLinkId ?? undefined) : undefined,
       });
@@ -609,10 +611,12 @@ attendanceRouter.patch(
       const body = req.body as {
         lessonPlanTopicId?: number | null;
         lessonPlanTopicName?: string | null;
+        lessonPlanTopicCompletion?: string | null;
       };
       const result = await updateAttendanceSessionTopic(sessionId, {
         lessonPlanTopicId: body.lessonPlanTopicId ?? null,
         lessonPlanTopicName: body.lessonPlanTopicName ?? null,
+        lessonPlanTopicCompletion: body.lessonPlanTopicCompletion ?? null,
         requiredFacultyStaffLinkId: !isOwnClass ? (facultyStaffLinkId ?? undefined) : undefined,
       });
       await writeAuditLog({
@@ -623,6 +627,7 @@ attendanceRouter.patch(
         newValue: {
           lessonPlanTopicId: result.lessonPlanTopicId,
           lessonPlanTopicName: result.lessonPlanTopicName,
+          lessonPlanTopicCompletion: result.lessonPlanTopicCompletion,
         },
         ipAddress: req.ip,
       });
