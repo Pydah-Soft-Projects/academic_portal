@@ -1327,7 +1327,7 @@ export function LessonPlanningView() {
       editingPlanStatus === "pending_hod" || editingPlanStatus === "approved";
 
     return (
-      <div className="space-y-4">
+      <div className="space-y-3 pb-20 sm:space-y-4 sm:pb-4">
         {copySourcePromptPlan ? (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
             <div className="w-full max-w-md rounded-2xl border border-border bg-white p-5 shadow-2xl space-y-4">
@@ -1410,21 +1410,24 @@ export function LessonPlanningView() {
         <PageHeader
           title="Create Lesson Plan"
           actions={
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-nowrap items-center gap-1.5 sm:flex-wrap sm:gap-2">
               <Button
                 variant="secondary"
                 size="sm"
+                aria-label="Back to Subjects"
+                className="shrink-0 px-2.5 sm:px-3"
                 onClick={() => {
                   setSelectedSubject(null);
                   setStatusMessage(null);
                 }}
               >
-                <ArrowLeft className="mr-1.5 h-4 w-4" />
-                Back to Subjects
+                <ArrowLeft className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">Back to Subjects</span>
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
+                className="hidden sm:inline-flex"
                 onClick={() =>
                   printLessonPlan({
                     collegeName:
@@ -1454,6 +1457,7 @@ export function LessonPlanningView() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    className="hidden sm:inline-flex"
                     disabled={saving || deleting || resetting}
                     onClick={handleStartOver}
                   >
@@ -1464,6 +1468,7 @@ export function LessonPlanningView() {
                     <Button
                       variant="danger"
                       size="sm"
+                      className="hidden sm:inline-flex"
                       disabled={deleting || saving || resetting}
                       onClick={handleDelete}
                     >
@@ -1474,18 +1479,21 @@ export function LessonPlanningView() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    className="whitespace-nowrap px-2.5 text-xs sm:px-3 sm:text-sm"
                     disabled={saving || deleting || resetting}
                     onClick={() => handleSave("draft")}
                   >
-                    <Save className="mr-1.5 h-4 w-4" />
-                    {saving ? "Saving..." : "Save as Draft"}
+                    <Save className="mr-1 h-3.5 w-3.5 sm:mr-1.5 sm:h-4 sm:w-4" />
+                    <span className="sm:hidden">{saving ? "Saving..." : "Save Draft"}</span>
+                    <span className="hidden sm:inline">{saving ? "Saving..." : "Save as Draft"}</span>
                   </Button>
                   <Button
                     size="sm"
+                    className="whitespace-nowrap px-2.5 text-xs sm:px-3 sm:text-sm"
                     disabled={saving || deleting || resetting}
                     onClick={() => handleSave("pending_hod")}
                   >
-                    <Send className="mr-1.5 h-4 w-4" />
+                    <Send className="mr-1 h-3.5 w-3.5 sm:mr-1.5 sm:h-4 sm:w-4" />
                     {saving ? "Forwarding..." : "Forward to HOD"}
                   </Button>
                 </>
@@ -1498,7 +1506,7 @@ export function LessonPlanningView() {
         <Card className="p-4">
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className="rounded bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
                   {selectedSubject.subjectCode || "SUB"}
                 </span>
@@ -1518,8 +1526,11 @@ export function LessonPlanningView() {
                   {isLabSubject ? "Lab" : "Theory"}
                 </span>
                 {editingPlanId ? renderReviewBadge(editingPlanStatus) : null}
+                <h2 className="text-sm font-semibold text-navy-900 sm:hidden">
+                  {selectedSubject.subjectName}
+                </h2>
               </div>
-              <h2 className="text-lg font-semibold text-navy-900">
+              <h2 className="hidden text-lg font-semibold text-navy-900 sm:block">
                 {selectedSubject.subjectName}
               </h2>
               <p className="text-xs text-text-sub">
@@ -1537,22 +1548,22 @@ export function LessonPlanningView() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="rounded-lg border border-border bg-slate-50 px-3 py-2 text-center">
-                <div className="text-[11px] font-medium uppercase tracking-wide text-text-sub">
-                  {planType === "experiments" ? "Experiments" : "Units"}
+            <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+              <div className="rounded-lg border border-border bg-slate-50 px-1.5 py-1.5 text-center sm:px-3 sm:py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wide text-text-sub sm:text-[11px]">
+                  {planType === "experiments" ? "Exps" : "Units"}
                 </div>
-                <div className="text-base font-bold text-navy-900">{totals.unitCount}</div>
+                <div className="text-sm font-bold text-navy-900 sm:text-base">{totals.unitCount}</div>
               </div>
-              <div className="rounded-lg border border-border bg-slate-50 px-3 py-2 text-center">
-                <div className="text-[11px] font-medium uppercase tracking-wide text-text-sub">
+              <div className="rounded-lg border border-border bg-slate-50 px-1.5 py-1.5 text-center sm:px-3 sm:py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wide text-text-sub sm:text-[11px]">
                   {planType === "experiments" ? "Named" : "Topics"}
                 </div>
-                <div className="text-base font-bold text-navy-900">{totals.topicCount}</div>
+                <div className="text-sm font-bold text-navy-900 sm:text-base">{totals.topicCount}</div>
               </div>
               <div
                 className={cn(
-                  "rounded-lg border px-3 py-2 text-center",
+                  "rounded-lg border px-1.5 py-1.5 text-center sm:px-3 sm:py-2",
                   selectedSubject.timetableActualSlots &&
                     selectedSubject.timetableActualSlots > 0 &&
                     totals.slotCount < selectedSubject.timetableActualSlots
@@ -1562,7 +1573,7 @@ export function LessonPlanningView() {
               >
                 <div
                   className={cn(
-                    "text-[11px] font-medium uppercase tracking-wide",
+                    "text-[10px] font-medium uppercase tracking-wide sm:text-[11px]",
                     selectedSubject.timetableActualSlots &&
                       selectedSubject.timetableActualSlots > 0 &&
                       totals.slotCount < selectedSubject.timetableActualSlots
@@ -1570,11 +1581,12 @@ export function LessonPlanningView() {
                       : "text-primary",
                   )}
                 >
-                  Planned Slots
+                  <span className="sm:hidden">Slots</span>
+                  <span className="hidden sm:inline">Planned Slots</span>
                 </div>
                 <div
                   className={cn(
-                    "text-base font-bold",
+                    "text-sm font-bold sm:text-base",
                     selectedSubject.timetableActualSlots &&
                       selectedSubject.timetableActualSlots > 0 &&
                       totals.slotCount < selectedSubject.timetableActualSlots
@@ -1586,11 +1598,11 @@ export function LessonPlanningView() {
                 </div>
               </div>
               {selectedSubject.timetableActualSlots != null && selectedSubject.timetableActualSlots > 0 ? (
-                <div className="rounded-lg border border-border bg-slate-50 px-3 py-2 text-center">
-                  <div className="text-[11px] font-medium uppercase tracking-wide text-text-sub">
+                <div className="rounded-lg border border-border bg-slate-50 px-1.5 py-1.5 text-center sm:px-3 sm:py-2">
+                  <div className="text-[10px] font-medium uppercase tracking-wide text-text-sub sm:text-[11px]">
                     TT Actual
                   </div>
-                  <div className="text-base font-bold text-navy-900">
+                  <div className="text-sm font-bold text-navy-900 sm:text-base">
                     {selectedSubject.timetableActualIsEstimated ? "~" : ""}
                     {selectedSubject.timetableActualSlots}
                   </div>
@@ -1625,31 +1637,32 @@ export function LessonPlanningView() {
                   or <span className="font-medium text-text-main">Experiments</span> (enter experiment count).
                 </p>
               </div>
-              <div className="inline-flex rounded-lg border border-border bg-slate-100 p-1">
+              <div className="grid grid-cols-2 rounded-lg border border-border bg-slate-100 p-1 sm:inline-flex">
                 <button
                   type="button"
                   onClick={() => handlePlanTypeSwitch("units")}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all",
+                    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition-all sm:px-3",
                     planType === "units"
                       ? "bg-white text-primary shadow-sm"
                       : "text-text-sub hover:text-text-main",
                   )}
                 >
-                  <Layers className="h-3.5 w-3.5" />
-                  Units (5 Default)
+                  <Layers className="h-3.5 w-3.5 shrink-0" />
+                  <span className="sm:hidden">Units (5)</span>
+                  <span className="hidden sm:inline">Units (5 Default)</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handlePlanTypeSwitch("experiments")}
                   className={cn(
-                    "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-all",
+                    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition-all sm:px-3",
                     planType === "experiments"
                       ? "bg-white text-purple-700 shadow-sm"
                       : "text-text-sub hover:text-text-main",
                   )}
                 >
-                  <FlaskConical className="h-3.5 w-3.5" />
+                  <FlaskConical className="h-3.5 w-3.5 shrink-0" />
                   Experiments
                 </button>
               </div>
@@ -1713,7 +1726,7 @@ export function LessonPlanningView() {
                   </button>
                 ) : null}
               </div>
-              <div className="space-y-1.5">
+              <div className="flex gap-2 overflow-x-auto pb-1 lg:block lg:space-y-1.5 lg:overflow-visible lg:pb-0">
                 {units.map((u, idx) => {
                   const isActive = idx === activeUnitIdx;
                   const unitTopicsCount = u.topics.filter((t) => t.topicName.trim()).length;
@@ -1728,22 +1741,22 @@ export function LessonPlanningView() {
                       type="button"
                       onClick={() => setActiveUnitIdx(idx)}
                       className={cn(
-                        "flex w-full items-center justify-between rounded-lg border px-3 py-2.5 text-left transition-all",
+                        "flex shrink-0 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-all lg:w-full lg:py-2.5",
                         isActive
                           ? "border-primary bg-primary/5 ring-1 ring-primary/20"
                           : "border-border bg-white hover:bg-slate-50",
                       )}
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 max-w-[170px] lg:max-w-none">
                         <div
                           className={cn(
-                            "truncate text-sm font-semibold",
+                            "truncate text-xs font-semibold sm:text-sm",
                             isActive ? "text-primary" : "text-navy-900",
                           )}
                         >
                           {u.unitTitle || `Unit ${u.unitNumber}`}
                         </div>
-                        <div className="text-xs text-text-sub">
+                        <div className="text-[11px] text-text-sub sm:text-xs">
                           {u.topics.length === 0
                             ? "Click to enter topics"
                             : `${unitTopicsCount}/${u.topics.length} topics • ${Math.round(unitSlotsCount * 10) / 10} slots`}
@@ -1751,7 +1764,7 @@ export function LessonPlanningView() {
                       </div>
                       <ChevronRight
                         className={cn(
-                          "h-4 w-4 shrink-0",
+                          "hidden h-4 w-4 shrink-0 lg:block",
                           isActive ? "text-primary" : "text-slate-400",
                         )}
                       />
@@ -2077,7 +2090,7 @@ export function LessonPlanningView() {
     const lp = inspectedItem.lessonPlan;
     const isLab = inspectedItem.slotType?.toLowerCase() === "lab";
     return (
-      <div className="space-y-4">
+      <div className="space-y-3 pb-20 sm:space-y-4 sm:pb-4">
         <PageHeader
           title="Lesson Plan Details"
           actions={
