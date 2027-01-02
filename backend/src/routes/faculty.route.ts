@@ -249,7 +249,12 @@ facultyRouter.get(
 
 facultyRouter.get(
   "/subject-calendar",
-  requirePermission("dashboard.view", "my_timetable.view", "attendance.view"),
+  requirePermission(
+    "dashboard.view",
+    "my_timetable.view",
+    "attendance.view",
+    "attendance_analytics.view",
+  ),
   async (req: AuthedRequest, res, next) => {
     try {
       const authz = getAuthz(req);

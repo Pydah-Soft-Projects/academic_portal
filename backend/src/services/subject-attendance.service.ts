@@ -736,6 +736,7 @@ export async function getSubjectAttendanceData(filters: SubjectAttendanceFilter)
         WHERE cs.college_id = ?
           AND cs.branch_id = ?
           AND (cs.semester_number = ? OR cs.semester_number = ?)
+          AND COALESCE(cs.status, '') NOT IN ('cancelled', 'holiday', 'archived')
         GROUP BY aps.student_db_id, cs.subject_id
         `,
         [collegeId, branchId, semester, absSemester],

@@ -15,15 +15,18 @@ import { AcademicFilterBar } from "@/components/layout/AcademicFilterBar";
 import { useAcademicContext } from "@/components/layout/AcademicProvider";
 import { Card } from "@/components/ui/Card";
 import { TableSkeleton } from "@/components/ui/TableSkeleton";
+import { SubjectScheduleCalendarModal } from "@/features/subjects/SubjectScheduleCalendarModal";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/cn";
 
 type Mode = "range" | "month" | "semester";
 
 type SubjectMeta = {
+  subjectId?: number | null;
   subjectName: string;
   subjectCode: string;
   totalSessions: number;
+  postedSessions?: number;
 };
 
 type StudentSubjectMetrics = {
@@ -53,6 +56,13 @@ type SubjectWiseResponse = {
   summary: {
     totalStudents: number;
     totalSubjects: number;
+    totalScheduledHours?: number;
+    totalPostedHours?: number;
+    plannedHours?: number;
+    holidayHours?: number;
+    cancelledHours?: number;
+    specialHours?: number;
+    unpostedHours?: number;
     eligibleCount: number;
     condonationCount: number;
     detainedCount: number;
@@ -84,7 +94,8 @@ function pctTone(pct: number) {
 }
 
 export function SubjectWiseAttendanceView() {
-  const { filters } = useAcademicContext();
+  const { filters, masters } = useAcademicContext();
+  const [calendarSubject, setCalendarSubject] = useState<SubjectMeta | null>(null);
 
   const [mode, setMode] = useState<Mode>("range");
   const [fromDate, setFromDate] = useState<string>(() => daysAgoIso(6));
@@ -412,6 +423,21 @@ export function SubjectWiseAttendanceView() {
           <span className="rounded-lg border border-border bg-white px-2.5 py-1 font-semibold text-slate-700">
             Subjects: <strong className="text-navy-900">{data?.summary.totalSubjects ?? 0}</strong>
           </span>
+          <span className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-900">
+            Today TT Planned: <strong>{data?.summary.plannedHours ?? data?.summary.totalScheduledHours ?? 0}</strong> hrs
+          </span>
+          <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-900">
+            Total Held (Posted): <strong>{data?.summary.totalPostedHours ?? 0}</strong> hrs
+          </span>
+          <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-semibold text-slate-700">
+            Unposted: <strong>{data?.summary.unpostedHours ?? Math.max(0, (data?.summary.totalScheduledHours ?? 0) - (data?.summary.totalPostedHours ?? 0))}</strong> hrs
+          </span>
+          <span className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-900">
+            Holidays/Cancelled: <strong>{(data?.summary.holidayHours ?? 0) + (data?.summary.cancelledHours ?? 0)}</strong> hrs
+          </span>
+          <span className="rounded-lg border border-purple-200 bg-purple-50 px-2.5 py-1 font-semibold text-purple-900">
+            Specials: <strong>{data?.summary.specialHours ?? 0}</strong> hrs
+          </span>
           <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
             ≥ 75%: <strong>{data?.summary.eligibleCount ?? 0}</strong>
           </span>
@@ -478,28 +504,72 @@ export function SubjectWiseAttendanceView() {
             <table className="w-full border-collapse text-xs">
               <thead>
                 <tr className="border-b border-border bg-slate-100/90 text-left text-[11px] font-bold uppercase text-slate-700">
-                  <th className="sticky left-0 z-10 bg-slate-100/95 p-2.5 w-10 text-center border-r border-border">
+                  <th rowSpan={2} className="sticky left-0 z-10 bg-slate-100/95 p-2.5 w-10 text-center border-r border-border">
                     #
                   </th>
-                  <th className="sticky left-10 z-10 bg-slate-100/95 p-2.5 min-w-[110px] border-r border-border">
+                  <th rowSpan={2} className="sticky left-10 z-10 bg-slate-100/95 p-2.5 min-w-[110px] border-r border-border">
                     PIN / Adm No
                   </th>
-                  <th className="p-2.5 min-w-[170px] border-r border-border">Student Name</th>
+                  <th rowSpan={2} className="p-2.5 min-w-[170px] border-r border-border">Student Name</th>
                   {subjects.map((sub) => (
                     <th
                       key={sub.subjectName}
-                      className="p-2.5 min-w-[130px] text-center border-r border-border"
-                      title={sub.subjectCode ? `${sub.subjectCode} — ${sub.subjectName}` : sub.subjectName}
+                      colSpan={3}
+                      onClick={() => {
+                        if (sub.subjectId) setCalendarSubject(sub);
+                      }}
+                      className={cn(
+                        "p-2 min-w-[168px] text-center border-r border-border transition-colors",
+                        sub.subjectId && "cursor-pointer hover:bg-indigo-50/70",
+                      )}
+                      title={
+                        sub.subjectId
+                          ? `${sub.subjectCode ? `${sub.subjectCode} — ` : ""}${sub.subjectName} (Click to view calendar & missing dates)`
+                          : sub.subjectCode
+                            ? `${sub.subjectCode} — ${sub.subjectName}`
+                            : sub.subjectName
+                      }
                     >
                       <div className="line-clamp-2 text-navy-900">{sub.subjectName}</div>
-                      <div className="mt-0.5 text-[10px] font-semibold text-slate-500">
-                        ({sub.totalSessions} {sub.totalSessions === 1 ? "class" : "classes"})
+                      <div className="mt-0.5 inline-flex items-center justify-center gap-1 text-[10px] font-semibold text-slate-500">
+                        {sub.subjectId && <Calendar className="h-3 w-3 text-indigo-600" />}
+                        <span>
+                          {sub.totalSessions} Planned · {sub.postedSessions ?? 0} Held
+                        </span>
                       </div>
                     </th>
                   ))}
-                  <th className="p-2.5 min-w-[110px] text-center bg-slate-200/60">
-                    Overall Total
+                  <th colSpan={3} className="p-2 min-w-[150px] text-center bg-slate-200/60">
+                    <div>Overall</div>
+                    <div className="mt-0.5 text-[10px] font-semibold text-slate-600">
+                      {data?.summary.totalScheduledHours ?? 0} Planned · {data?.summary.totalPostedHours ?? 0} Held
+                    </div>
                   </th>
+                </tr>
+                <tr className="border-b border-border bg-slate-50 text-center text-[10px] font-bold uppercase text-slate-600">
+                  {subjects.flatMap((sub) => [
+                    <th
+                      key={`${sub.subjectName}-held`}
+                      className="py-1.5 px-2 border-r border-border/60 w-12"
+                    >
+                      Held
+                    </th>,
+                    <th
+                      key={`${sub.subjectName}-present`}
+                      className="py-1.5 px-2 border-r border-border/60 w-14"
+                    >
+                      Present
+                    </th>,
+                    <th
+                      key={`${sub.subjectName}-pct`}
+                      className="py-1.5 px-2 border-r border-border w-14"
+                    >
+                      %
+                    </th>,
+                  ])}
+                  <th className="py-1.5 px-2 border-r border-border/60 bg-slate-200/40 w-14">Held</th>
+                  <th className="py-1.5 px-2 border-r border-border/60 bg-slate-200/40 w-16">Present</th>
+                  <th className="py-1.5 px-2 bg-slate-200/40 w-14">%</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
@@ -519,52 +589,74 @@ export function SubjectWiseAttendanceView() {
                         </div>
                       )}
                     </td>
-                    {subjects.map((sub) => {
+                    {subjects.flatMap((sub) => {
                       const m = s.bySubject[sub.subjectName];
                       if (!m || m.total === 0) {
-                        return (
+                        return [
                           <td
-                            key={sub.subjectName}
+                            key={`${sub.subjectName}-h`}
+                            className="p-2 text-center text-slate-400 border-r border-border/60"
+                          >
+                            —
+                          </td>,
+                          <td
+                            key={`${sub.subjectName}-p`}
+                            className="p-2 text-center text-slate-400 border-r border-border/60"
+                          >
+                            —
+                          </td>,
+                          <td
+                            key={`${sub.subjectName}-pct`}
                             className="p-2 text-center text-slate-400 border-r border-border"
                           >
                             —
-                          </td>
-                        );
+                          </td>,
+                        ];
                       }
-                      return (
+                      return [
                         <td
-                          key={sub.subjectName}
+                          key={`${sub.subjectName}-h`}
+                          className="p-2 text-center font-semibold text-slate-700 border-r border-border/60"
+                        >
+                          {m.total}
+                        </td>,
+                        <td
+                          key={`${sub.subjectName}-p`}
+                          className="p-2 text-center font-bold text-slate-800 border-r border-border/60"
+                        >
+                          {m.present}
+                        </td>,
+                        <td
+                          key={`${sub.subjectName}-pct`}
                           className="p-2 text-center border-r border-border"
                         >
-                          <div className="font-bold text-slate-800">
-                            {m.present}/{m.total}
-                          </div>
                           <span
                             className={cn(
-                              "mt-0.5 inline-block rounded border px-1.5 py-0.2 text-[10px] font-bold",
+                              "inline-block rounded border px-1.5 py-0.2 text-[10px] font-bold",
                               pctTone(m.percentage),
                             )}
                           >
                             {m.percentage}%
                           </span>
-                        </td>
-                      );
+                        </td>,
+                      ];
                     })}
+                    <td className="p-2 text-center font-bold text-navy-900 bg-slate-50/70 border-r border-border/60">
+                      {s.overall.total > 0 ? s.overall.total : "—"}
+                    </td>
+                    <td className="p-2 text-center font-bold text-navy-900 bg-slate-50/70 border-r border-border/60">
+                      {s.overall.total > 0 ? s.overall.present : "—"}
+                    </td>
                     <td className="p-2 text-center bg-slate-50/70">
                       {s.overall.total > 0 ? (
-                        <>
-                          <div className="font-bold text-navy-900">
-                            {s.overall.present}/{s.overall.total}
-                          </div>
-                          <span
-                            className={cn(
-                              "mt-0.5 inline-block rounded border px-1.5 py-0.2 text-[10px] font-bold",
-                              pctTone(s.overall.percentage),
-                            )}
-                          >
-                            {s.overall.percentage}%
-                          </span>
-                        </>
+                        <span
+                          className={cn(
+                            "inline-block rounded border px-1.5 py-0.2 text-[10px] font-bold",
+                            pctTone(s.overall.percentage),
+                          )}
+                        >
+                          {s.overall.percentage}%
+                        </span>
                       ) : (
                         <span className="text-slate-400">—</span>
                       )}
@@ -576,6 +668,25 @@ export function SubjectWiseAttendanceView() {
           </div>
         )}
       </Card>
+
+      {calendarSubject && calendarSubject.subjectId && filters.branchId !== "all" && (
+        <SubjectScheduleCalendarModal
+          subjectId={calendarSubject.subjectId}
+          subjectName={calendarSubject.subjectName}
+          subjectCode={calendarSubject.subjectCode}
+          branchId={Number(filters.branchId)}
+          branchName={
+            masters?.branches?.find((b) => Number(b.id) === Number(filters.branchId))?.name ||
+            `Branch ${filters.branchId}`
+          }
+          sectionName={filters.section !== "all" ? String(filters.section) : null}
+          yearOfStudy={filters.year !== "all" ? Number(filters.year) : null}
+          semesterNumber={filters.semester !== "all" ? Number(filters.semester) : null}
+          batch={filters.batch !== "all" ? String(filters.batch) : null}
+          academicYear={filters.academicYear}
+          onClose={() => setCalendarSubject(null)}
+        />
+      )}
     </div>
   );
 }

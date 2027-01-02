@@ -3751,16 +3751,16 @@ export async function getMonthlyAttendanceAnalytics(filters: {
     params.push(filters.yearOfStudy);
   }
   if (filters.semester != null) {
-    where.push("p.semester_number = ?");
-    params.push(filters.semester);
+    where.push("(p.semester_number = ? OR cs.semester_number = ?)");
+    params.push(filters.semester, filters.semester);
   }
   if (filters.section) {
-    where.push("cs.section_name = ?");
+    where.push("COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), '')) = ?");
     params.push(filters.section);
   }
   if (filters.academicYear) {
-    where.push("p.academic_year_label = ?");
-    params.push(filters.academicYear);
+    where.push("(p.academic_year_label = ? OR cs.academic_year_label = ?)");
+    params.push(filters.academicYear, filters.academicYear);
   }
 
   type StudentAggRow = RowDataPacket & {
@@ -4869,66 +4869,61 @@ export async function getSubjectWiseStudentAttendance(filters: {
     studentType: filters.studentType,
   });
 
-  const where = [
-    "cs.status <> 'cancelled'",
-    "COALESCE(p.is_sandbox, 0) = 0",
-    `(
-      (
-        cs.subject_id IS NOT NULL
-        AND cs.subject_id > 0
-        AND LOWER(COALESCE(cs.subject_type_snapshot, '')) NOT IN ('other', 'special')
-        AND UPPER(TRIM(COALESCE(cs.subject_name, ''))) NOT IN ('LIBRARY', 'SPORTS', 'GAMES', 'GENERAL', 'SPECIAL SLOT', 'CRT')
-      )
-      OR (
-        UPPER(TRIM(COALESCE(cs.subject_name, ''))) IN ('APTITUDE', 'SOFT SKILLS', 'SOFT SKILL')
-        AND cs.faculty_staff_link_id IS NOT NULL
-      )
-    )`,
-  ];
-  const params: unknown[] = [];
+  const scopeWhere: string[] = ["COALESCE(cs.status, '') <> 'archived'", "COALESCE(p.is_sandbox, 0) = 0"];
+  const scopeParams: unknown[] = [];
 
   if (mode !== "semester" && startDate && endDate) {
-    where.push("cs.session_date >= ?", "cs.session_date <= ?");
-    params.push(startDate, endDate);
+    scopeWhere.push("cs.session_date >= ?", "cs.session_date <= ?");
+    scopeParams.push(startDate, endDate);
   }
   if (filters.collegeId) {
-    where.push("cs.college_id = ?");
-    params.push(filters.collegeId);
+    scopeWhere.push("cs.college_id = ?");
+    scopeParams.push(filters.collegeId);
   } else if (filters.collegeIds?.length) {
-    where.push(`cs.college_id IN (${filters.collegeIds.map(() => "?").join(",")})`);
-    params.push(...filters.collegeIds);
+    scopeWhere.push(`cs.college_id IN (${filters.collegeIds.map(() => "?").join(",")})`);
+    scopeParams.push(...filters.collegeIds);
   }
   if (filters.courseId) {
-    where.push("p.course_id = ?");
-    params.push(filters.courseId);
+    scopeWhere.push("p.course_id = ?");
+    scopeParams.push(filters.courseId);
   }
   if (filters.branchId) {
-    where.push("cs.branch_id = ?");
-    params.push(filters.branchId);
+    scopeWhere.push("cs.branch_id = ?");
+    scopeParams.push(filters.branchId);
   } else if (filters.branchIds?.length) {
-    where.push(`cs.branch_id IN (${filters.branchIds.map(() => "?").join(",")})`);
-    params.push(...filters.branchIds);
+    scopeWhere.push(`cs.branch_id IN (${filters.branchIds.map(() => "?").join(",")})`);
+    scopeParams.push(...filters.branchIds);
   }
   if (filters.batch) {
-    where.push("p.batch = ?");
-    params.push(filters.batch);
+    scopeWhere.push("p.batch = ?");
+    scopeParams.push(filters.batch);
   }
   if (filters.yearOfStudy != null) {
-    where.push("p.year_of_study = ?");
-    params.push(filters.yearOfStudy);
+    scopeWhere.push("p.year_of_study = ?");
+    scopeParams.push(filters.yearOfStudy);
   }
   if (filters.semester != null) {
-    where.push("p.semester_number = ?");
-    params.push(filters.semester);
+    scopeWhere.push("(p.semester_number = ? OR cs.semester_number = ?)");
+    scopeParams.push(filters.semester, filters.semester);
   }
   if (filters.section) {
-    where.push("cs.section_name = ?");
-    params.push(filters.section);
+    scopeWhere.push("COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), '')) = ?");
+    scopeParams.push(filters.section);
   }
   if (filters.academicYear) {
-    where.push("p.academic_year_label = ?");
-    params.push(filters.academicYear);
+    scopeWhere.push("(p.academic_year_label = ? OR cs.academic_year_label = ?)");
+    scopeParams.push(filters.academicYear, filters.academicYear);
   }
+
+  const where = [
+    ...scopeWhere,
+    "COALESCE(cs.status, '') NOT IN ('cancelled', 'holiday')",
+    "COALESCE(cs.attendance_mandatory, 1) = 1",
+    "cs.subject_id IS NOT NULL",
+    "cs.subject_id > 0",
+    "UPPER(TRIM(COALESCE(cs.subject_name, ''))) NOT IN ('LIBRARY', 'SPORTS', 'APTITUDE', 'SOFT SKILLS', 'SOFT SKILL', 'CRT', 'GAMES', 'GENERAL', 'SPECIAL SLOT')",
+  ];
+  const params: unknown[] = [...scopeParams];
 
   type StudentSubjectRow = RowDataPacket & {
     student_db_id: number;
@@ -4942,12 +4937,21 @@ export async function getSubjectWiseStudentAttendance(filters: {
   };
 
   type SubjectSummaryRow = RowDataPacket & {
+    subject_id: number | null;
     subject_name: string;
     subject_code: string;
     total_sessions: number;
+    posted_sessions: number;
   };
 
-  const [studentSubjectRows, subjectSummaryRows] = await Promise.all([
+  type TallyRow = RowDataPacket & {
+    planned_hours: number;
+    holiday_hours: number;
+    cancelled_hours: number;
+    special_hours: number;
+  };
+
+  const [studentSubjectRows, subjectSummaryRows, tallyRows] = await Promise.all([
     queryAcademic<StudentSubjectRow[]>(
       `
       SELECT
@@ -4962,7 +4966,7 @@ export async function getSubjectWiseStudentAttendance(filters: {
       FROM ap_attendance_post_students aps
       INNER JOIN ap_attendance_posts ap ON ap.id = aps.attendance_post_id
       INNER JOIN ap_class_sessions cs ON cs.id = ap.class_session_id
-      INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
       WHERE ${where.join(" AND ")}
       GROUP BY aps.student_db_id, COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General')
       `,
@@ -4971,25 +4975,59 @@ export async function getSubjectWiseStudentAttendance(filters: {
     queryAcademic<SubjectSummaryRow[]>(
       `
       SELECT
+        MAX(cs.subject_id) AS subject_id,
         COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General') AS subject_name,
         MAX(COALESCE(NULLIF(TRIM(cs.subject_code), ''), '')) AS subject_code,
-        COUNT(DISTINCT cs.id) AS total_sessions
-      FROM ap_attendance_posts ap
-      INNER JOIN ap_class_sessions cs ON cs.id = ap.class_session_id
-      INNER JOIN ap_timetable_plans p ON p.id = cs.plan_id
+        COUNT(DISTINCT cs.id) AS total_sessions,
+        COUNT(DISTINCT CASE WHEN ap.id IS NOT NULL THEN cs.id END) AS posted_sessions
+      FROM ap_class_sessions cs
+      LEFT JOIN ap_attendance_posts ap ON ap.class_session_id = cs.id
+      LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
       WHERE ${where.join(" AND ")}
       GROUP BY COALESCE(NULLIF(TRIM(cs.subject_name), ''), 'General')
       ORDER BY subject_name ASC
       `,
       params,
     ),
+    queryAcademic<TallyRow[]>(
+      `
+      SELECT
+        COUNT(DISTINCT cs.id) AS planned_hours,
+        COUNT(DISTINCT CASE WHEN cs.status = 'holiday' THEN cs.id END) AS holiday_hours,
+        COUNT(DISTINCT CASE WHEN cs.status = 'cancelled' THEN cs.id END) AS cancelled_hours,
+        COUNT(DISTINCT CASE
+          WHEN COALESCE(cs.status, '') NOT IN ('cancelled', 'holiday')
+           AND (
+             COALESCE(cs.attendance_mandatory, 1) = 0
+             OR cs.subject_id IS NULL
+             OR cs.subject_id <= 0
+             OR UPPER(TRIM(COALESCE(cs.subject_name, ''))) IN ('LIBRARY', 'SPORTS', 'APTITUDE', 'SOFT SKILLS', 'SOFT SKILL', 'CRT', 'GAMES', 'GENERAL', 'SPECIAL SLOT')
+           )
+          THEN cs.id
+        END) AS special_hours
+      FROM ap_class_sessions cs
+      LEFT JOIN ap_timetable_plans p ON p.id = cs.plan_id
+      WHERE ${scopeWhere.join(" AND ")}
+      `,
+      scopeParams,
+    ),
   ]);
 
+  const tally = tallyRows[0];
+  const plannedHours = Number(tally?.planned_hours ?? 0);
+  const holidayHours = Number(tally?.holiday_hours ?? 0);
+  const cancelledHours = Number(tally?.cancelled_hours ?? 0);
+  const specialHours = Number(tally?.special_hours ?? 0);
+
   const subjects = subjectSummaryRows.map((row) => ({
+    subjectId: row.subject_id ? Number(row.subject_id) : null,
     subjectName: String(row.subject_name || "General"),
     subjectCode: String(row.subject_code || ""),
     totalSessions: Number(row.total_sessions || 0),
+    postedSessions: Number(row.posted_sessions || 0),
   }));
+  const totalScheduledHours = subjects.reduce((acc, s) => acc + s.totalSessions, 0);
+  const totalPostedHours = subjects.reduce((acc, s) => acc + s.postedSessions, 0);
 
   const rowsByStudent = new Map<number, StudentSubjectRow[]>();
   for (const r of studentSubjectRows) {
@@ -5080,6 +5118,13 @@ export async function getSubjectWiseStudentAttendance(filters: {
     summary: {
       totalStudents: studentItems.length,
       totalSubjects: subjects.length,
+      totalScheduledHours,
+      totalPostedHours,
+      plannedHours,
+      holidayHours,
+      cancelledHours,
+      specialHours,
+      unpostedHours: Math.max(0, totalScheduledHours - totalPostedHours),
       eligibleCount,
       condonationCount,
       detainedCount,
