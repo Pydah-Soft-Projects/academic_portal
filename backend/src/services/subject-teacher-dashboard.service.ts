@@ -2304,6 +2304,7 @@ export async function getSubjectScheduleCalendar(
         id: number;
         session_date: string;
         timing_slot_id: number | null;
+        section_name: string;
         start_time: string | null;
         end_time: string | null;
         slot_label: string | null;
@@ -2322,6 +2323,7 @@ export async function getSubjectScheduleCalendar(
         cs.id,
         DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
         COALESCE(cs.timing_slot_id, cs.period_slot_id) AS timing_slot_id,
+        COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), ''), '') AS section_name,
         cs.start_time,
         cs.end_time,
         ts.label AS slot_label,
@@ -2347,6 +2349,8 @@ export async function getSubjectScheduleCalendar(
       (RowDataPacket & {
         activity_date: string;
         timing_slot_id: number | null;
+        section_name: string;
+        master_subject_id: number | null;
         subject_id: number | null;
         subject_name: string | null;
         change_type: string | null;
@@ -2362,6 +2366,8 @@ export async function getSubjectScheduleCalendar(
       SELECT
         DATE_FORMAT(a.timetable_date, '%Y-%m-%d') AS activity_date,
         a.timing_slot_id,
+        COALESCE(NULLIF(TRIM(a.section_name), ''), '') AS section_name,
+        a.master_subject_id,
         a.new_subject_id AS subject_id,
         a.new_subject_name AS subject_name,
         a.change_type,
@@ -2381,6 +2387,7 @@ export async function getSubjectScheduleCalendar(
       (RowDataPacket & {
         day_of_week: string;
         timing_slot_id: number;
+        section_name: string;
         slot_label: string | null;
         start_time: string | null;
         end_time: string | null;
@@ -2390,6 +2397,7 @@ export async function getSubjectScheduleCalendar(
       SELECT
         te.day_of_week,
         COALESCE(te.timing_slot_id, te.period_slot_id) AS timing_slot_id,
+        COALESCE(NULLIF(TRIM(tp.section_name), ''), '') AS section_name,
         ts.label AS slot_label,
         ts.start_time,
         ts.end_time
@@ -2417,6 +2425,7 @@ export async function getSubjectScheduleCalendar(
       (RowDataPacket & {
         session_date: string;
         timing_slot_id: number | null;
+        section_name: string;
         faculty_name: string | null;
         present_count: number | null;
         absent_count: number | null;
@@ -2428,6 +2437,7 @@ export async function getSubjectScheduleCalendar(
       SELECT
         DATE_FORMAT(cs.session_date, '%Y-%m-%d') AS session_date,
         COALESCE(cs.timing_slot_id, cs.period_slot_id) AS timing_slot_id,
+        COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), ''), '') AS section_name,
         sl.display_name AS faculty_name,
         ap.present_count,
         ap.absent_count,
@@ -2455,14 +2465,21 @@ export async function getSubjectScheduleCalendar(
     ).catch(() => []),
   ]);
 
+  const normSec = (s: string | null | undefined) => (s || "").trim().toUpperCase();
+  const makeSlotKey = (date: string, slotId: number | null, sec: string | null | undefined) =>
+    `${date}|${slotId ?? 0}|${normSec(sec)}`;
+  const getAct = (date: string, slotId: number | null, sec: string | null | undefined) =>
+    activityByDateSlot.get(makeSlotKey(date, slotId, sec)) ??
+    activityByDateSlot.get(`${date}|${slotId ?? 0}|`);
+
   const holidayDates = new Set(holidays.map((h) => h.holidayDate));
   const activityByDateSlot = new Map<string, (typeof activityRows)[number]>();
   for (const act of activityRows) {
-    activityByDateSlot.set(`${act.activity_date}|${act.timing_slot_id ?? 0}`, act);
+    activityByDateSlot.set(makeSlotKey(act.activity_date, act.timing_slot_id, act.section_name), act);
   }
   const slotPostByDateSlot = new Map<string, (typeof slotPostRows)[number]>();
   for (const sp of slotPostRows) {
-    slotPostByDateSlot.set(`${sp.session_date}|${sp.timing_slot_id ?? 0}`, sp);
+    slotPostByDateSlot.set(makeSlotKey(sp.session_date, sp.timing_slot_id, sp.section_name), sp);
   }
 
   type CalendarEvent = {
@@ -2483,8 +2500,8 @@ export async function getSubjectScheduleCalendar(
   const eventsByDate = new Map<string, CalendarEvent[]>();
   const seenDateSlot = new Set<string>();
 
-  const pushEvent = (ev: CalendarEvent, slotId: number | null) => {
-    const key = `${ev.date}|${slotId ?? 0}`;
+  const pushEvent = (ev: CalendarEvent, slotId: number | null, sec?: string | null) => {
+    const key = makeSlotKey(ev.date, slotId, sec);
     seenDateSlot.add(key);
     const list = eventsByDate.get(ev.date) ?? [];
     list.push(ev);
@@ -2492,7 +2509,8 @@ export async function getSubjectScheduleCalendar(
   };
 
   for (const row of sessionRows) {
-    const act = activityByDateSlot.get(`${row.session_date}|${row.timing_slot_id ?? 0}`);
+    const rowKey = makeSlotKey(row.session_date, row.timing_slot_id, row.section_name);
+    const act = getAct(row.session_date, row.timing_slot_id, row.section_name);
     const changeLower = (act?.change_type ?? "").toLowerCase();
     const actNewNameLower = (act?.subject_name ?? "").trim().toLowerCase();
     const isCancelledAct =
@@ -2508,13 +2526,13 @@ export async function getSubjectScheduleCalendar(
       !isCancelledAct &&
       Number(act.subject_id ?? 0) !== Number(input.subjectId)
     ) {
-      seenDateSlot.add(`${row.session_date}|${row.timing_slot_id ?? 0}`);
+      seenDateSlot.add(rowKey);
       continue;
     }
 
     let status: CalendarEvent["status"] = "scheduled";
     if (row.post_id) status = "posted";
-    else if (row.status === "holiday" || changeLower === "holiday" || holidayDates.has(row.session_date)) {
+    else if (row.status === "holiday" || changeLower === "holiday" || actNewNameLower === "declared holiday" || holidayDates.has(row.session_date)) {
       status = "holiday";
     } else if (row.status === "cancelled" || isCancelledAct) {
       status = "cancelled";
@@ -2530,7 +2548,7 @@ export async function getSubjectScheduleCalendar(
     pushEvent(
       {
         date: row.session_date,
-        slotLabel: row.slot_label || "Period",
+        slotLabel: row.section_name ? `${row.slot_label || "Period"} (Sec ${row.section_name})` : row.slot_label || "Period",
         time,
         status,
         isAdjusted: Boolean(act),
@@ -2543,20 +2561,30 @@ export async function getSubjectScheduleCalendar(
         topicCompletion: row.topic_completion ?? null,
       },
       row.timing_slot_id,
+      row.section_name,
     );
   }
 
   // Include any Today Timetable adjustments for this subject/faculty not already in ap_class_sessions
   for (const act of activityByDateSlot.values()) {
-    const key = `${act.activity_date}|${act.timing_slot_id ?? 0}`;
+    const key = makeSlotKey(act.activity_date, act.timing_slot_id, act.section_name);
     if (seenDateSlot.has(key)) continue;
-    const matchesSubject = Number(act.subject_id) === Number(input.subjectId);
+    const changeLower = (act.change_type ?? "").toLowerCase();
+    const actNewNameLower = (act.subject_name ?? "").trim().toLowerCase();
+    const isHolidayOrCancelled =
+      changeLower === "holiday" ||
+      actNewNameLower === "declared holiday" ||
+      changeLower === "cancel" ||
+      changeLower === "cancelled";
+    const matchesSubject =
+      Number(act.subject_id) === Number(input.subjectId) ||
+      (isHolidayOrCancelled && Number(act.master_subject_id) === Number(input.subjectId));
     const matchesFaculty = staffLinkId != null && Number(act.faculty_staff_link_id) === Number(staffLinkId);
     if (!matchesSubject && !matchesFaculty) continue;
 
-    const changeLower = (act.change_type ?? "").toLowerCase();
-    const actNewNameLower = (act.subject_name ?? "").trim().toLowerCase();
-    const slotPost = slotPostByDateSlot.get(key);
+    const slotPost =
+      slotPostByDateSlot.get(key) ??
+      slotPostByDateSlot.get(`${act.activity_date}|${act.timing_slot_id ?? 0}|`);
     const status: CalendarEvent["status"] =
       changeLower === "holiday" || actNewNameLower === "declared holiday"
         ? "holiday"
@@ -2572,7 +2600,7 @@ export async function getSubjectScheduleCalendar(
     pushEvent(
       {
         date: act.activity_date,
-        slotLabel: act.slot_label || "Adjusted",
+        slotLabel: act.section_name ? `${act.slot_label || "Adjusted"} (Sec ${act.section_name})` : act.slot_label || "Adjusted",
         time,
         status,
         isAdjusted: true,
@@ -2585,6 +2613,7 @@ export async function getSubjectScheduleCalendar(
         topicCompletion: slotPost?.topic_completion ?? null,
       },
       act.timing_slot_id,
+      act.section_name,
     );
   }
 
@@ -2611,12 +2640,32 @@ export async function getSubjectScheduleCalendar(
     while (cur <= end) {
       const iso = cur.toISOString().slice(0, 10);
       const utcDay = cur.getUTCDay();
-      if (utcDay !== 0 && !holidayDates.has(iso)) {
+      if (utcDay !== 0) {
         const dayCode = jsDayToCode[utcDay];
         const dayEntries = dayCode ? ttByDay.get(dayCode) ?? [] : [];
+        const isCustomHoliday = holidayDates.has(iso);
         for (const te of dayEntries) {
-          const key = `${iso}|${te.timing_slot_id}`;
+          const key = makeSlotKey(iso, te.timing_slot_id, te.section_name);
           if (seenDateSlot.has(key)) continue;
+          const act = getAct(iso, te.timing_slot_id, te.section_name);
+          const actChangeLower = (act?.change_type ?? "").toLowerCase();
+          const actNameLower = (act?.subject_name ?? "").trim().toLowerCase();
+          const isActHoliday =
+            actChangeLower === "holiday" || actNameLower === "declared holiday";
+          const isActCancelled =
+            actChangeLower === "cancel" || actChangeLower === "cancelled";
+
+          if (
+            act &&
+            actChangeLower === "period_change" &&
+            !isActHoliday &&
+            !isActCancelled &&
+            Number(act.subject_id ?? 0) !== Number(input.subjectId)
+          ) {
+            continue;
+          }
+
+          const isHol = isCustomHoliday || isActHoliday;
           const time =
             te.start_time && te.end_time
               ? `${String(te.start_time).slice(0, 5)}–${String(te.end_time).slice(0, 5)}`
@@ -2624,12 +2673,12 @@ export async function getSubjectScheduleCalendar(
           pushEvent(
             {
               date: iso,
-              slotLabel: te.slot_label || "Period",
+              slotLabel: te.section_name ? `${te.slot_label || "Period"} (Sec ${te.section_name})` : te.slot_label || "Period",
               time,
-              status: "scheduled",
+              status: isHol ? "holiday" : isActCancelled ? "cancelled" : "scheduled",
               isAdjusted: false,
-              adjustmentType: null,
-              adjustmentNote: null,
+              adjustmentType: isHol ? "HOLIDAY" : isActCancelled ? "CANCELLED" : null,
+              adjustmentNote: isHol ? "Declared Holiday" : isActCancelled ? "Cancelled" : null,
               facultyName: null,
               presentCount: null,
               absentCount: null,
@@ -2637,6 +2686,7 @@ export async function getSubjectScheduleCalendar(
               topicCompletion: null,
             },
             te.timing_slot_id,
+            te.section_name,
           );
         }
       }

@@ -4953,7 +4953,7 @@ export async function getSubjectWiseStudentAttendance(filters: {
         OR LOWER(TRIM(dta_h.section_name)) = LOWER(TRIM(COALESCE(NULLIF(TRIM(cs.section_name), ''), NULLIF(TRIM(p.section_name), ''))))
       )
   )`;
-  const isHolidaySql = `(cs.status = 'holiday' OR ${holidayDateCond} OR ${isDailyHolidaySql})`;
+  const isHolidaySql = `(cs.status = 'holiday' OR UPPER(TRIM(COALESCE(cs.subject_name, ''))) = 'DECLARED HOLIDAY' OR ${holidayDateCond} OR ${isDailyHolidaySql})`;
 
   const effectiveSubjectIdExpr =
     "COALESCE(CASE WHEN dta.change_type = 'PERIOD_CHANGE' AND dta.new_subject_id IS NOT NULL THEN dta.new_subject_id END, cs.subject_id)";
