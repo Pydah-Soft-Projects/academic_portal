@@ -155,12 +155,6 @@ export const NAV_GROUPS: NavGroup[] = [
         permissions: ["timetable.view", "combined_timetable.view"],
       },
       {
-        label: "Sandbox Reports",
-        href: "/timetables/sandbox-reports",
-        icon: FileText,
-        permissions: ["timetable.view", "combined_timetable.view", "reports.view"],
-      },
-      {
         label: "Today Timetable",
         href: "/today-timetable",
         icon: CalendarCheck,
@@ -328,6 +322,12 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/reports?tab=feedback-reports",
         icon: MessageSquare,
         permissions: ["reports.view", "settings.view", "today_timetable.view"],
+      },
+      {
+        label: "Sandbox Reports",
+        href: "/reports?tab=sandbox-reports",
+        icon: FileText,
+        permissions: ["timetable.view", "combined_timetable.view", "reports.view"],
       },
     ],
   },

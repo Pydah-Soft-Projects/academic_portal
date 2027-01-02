@@ -4869,7 +4869,22 @@ export async function getSubjectWiseStudentAttendance(filters: {
     studentType: filters.studentType,
   });
 
-  const where = ["cs.status <> 'cancelled'", "COALESCE(p.is_sandbox, 0) = 0"];
+  const where = [
+    "cs.status <> 'cancelled'",
+    "COALESCE(p.is_sandbox, 0) = 0",
+    `(
+      (
+        cs.subject_id IS NOT NULL
+        AND cs.subject_id > 0
+        AND LOWER(COALESCE(cs.subject_type_snapshot, '')) NOT IN ('other', 'special')
+        AND UPPER(TRIM(COALESCE(cs.subject_name, ''))) NOT IN ('LIBRARY', 'SPORTS', 'GAMES', 'GENERAL', 'SPECIAL SLOT', 'CRT')
+      )
+      OR (
+        UPPER(TRIM(COALESCE(cs.subject_name, ''))) IN ('APTITUDE', 'SOFT SKILLS', 'SOFT SKILL')
+        AND cs.faculty_staff_link_id IS NOT NULL
+      )
+    )`,
+  ];
   const params: unknown[] = [];
 
   if (mode !== "semester" && startDate && endDate) {
